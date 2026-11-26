@@ -9,11 +9,13 @@ GET  /queries          — List recent queries
 """
 
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from db import get_db, QueryRecord, RetrievalResult, Chunk
+from db import get_db, QueryRecord, RetrievalResult, Chunk, SessionRecord
+from auth.scope import Scope
+from auth.session import hash_token
 from retrieval.filters import RetrievalFilters
 from retrieval.pipeline import execute_pipeline
 from generation.answer import execute_query
@@ -92,6 +94,7 @@ class CompareRequest(BaseModel):
 @router.post("/query", summary="Execute RAG search and grounded generation or structured computation")
 def query_endpoint(
     req: QueryRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """
@@ -120,6 +123,17 @@ def query_endpoint(
             detail=f"Invalid strategy '{strategy}'. Must be one of {valid_strategies}.",
         )
 
+    # Resolve tenant from active session cookie if present
+    tenant_id = 1
+    session_cookie = request.cookies.get("locus_session")
+    if session_cookie:
+        token_h = hash_token(session_cookie)
+        sess = db.query(SessionRecord).filter(SessionRecord.token_hash == token_h).first()
+        if sess and sess.tenant_id:
+            tenant_id = sess.tenant_id
+
+    scope = Scope(tenant_id=tenant_id)
+
     result = execute_query(
         db=db,
         question=req.question.strip(),
@@ -134,6 +148,7 @@ def query_endpoint(
         min_rerank=req.min_rerank,
         version=req.version,
         pipeline_config_id=req.pipeline_config_id,
+        scope=scope,
     )
     return result
 

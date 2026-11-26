@@ -6,11 +6,22 @@ GET /sources/{source_id}/documents — list documents (no content field)
 GET /sources/{source_id}/quality   — aggregate quality report
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from db import get_db, Source, Document, Record, safe_json
+from db import (
+    get_db,
+    Source,
+    Document,
+    Record,
+    CleaningProposal,
+    TransformLog,
+    QualityReport,
+    FileRecord,
+    safe_json,
+)
+from auth.dependencies import get_current_auth, AuthContext
 from profiler.text_quality import (
     check_exact_duplicate,
     check_near_duplicate,
@@ -26,11 +37,30 @@ router = APIRouter()
 # ─────────────────────────────────────────────────────────────────────────────
 
 @router.get("/sources", summary="List all sources with document and record counts")
-def list_sources(db: Session = Depends(get_db)):
+def list_sources(request: Request, db: Session = Depends(get_db)):
     """
-    Return all sources, each with a count of associated documents and records.
+    Return all sources for the active tenant/workspace, each with a count of associated documents and records.
     """
-    sources = db.query(Source).order_by(Source.id.desc()).all()
+    tenant_id = 1
+    session_cookie = request.cookies.get("locus_session")
+    if session_cookie:
+        from auth.session import hash_token
+        from db import SessionRecord
+        token_h = hash_token(session_cookie)
+        sess = db.query(SessionRecord).filter(SessionRecord.token_hash == token_h).first()
+        if sess and sess.tenant_id:
+            tenant_id = sess.tenant_id
+
+    from db import SpaceSource
+    space_source_ids = {r[0] for r in db.query(SpaceSource.source_id).filter(SpaceSource.tenant_id == tenant_id).all()}
+
+    query = db.query(Source)
+    if tenant_id != 1:
+        query = query.filter((Source.tenant_id == tenant_id) | (Source.id.in_(space_source_ids)))
+    else:
+        query = query.filter((Source.tenant_id == 1) | (Source.tenant_id.is_(None)) | (Source.id.in_(space_source_ids)))
+
+    sources = query.order_by(Source.id.desc()).all()
     result = []
 
     for s in sources:
@@ -261,3 +291,56 @@ def _summarise_quality(quality: dict) -> dict:
         "short_content":     (quality.get("short_content") or {}).get("flag"),
         "injection_suspect": (quality.get("injection_suspect") or {}).get("flag"),
     }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DELETE /sources/{source_id}
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.delete(
+    "/sources/{source_id}",
+    summary="Delete a source and all associated documents, records, and index chunks",
+)
+def delete_source(
+    source_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    """Permanently delete a source belonging to the active tenant."""
+    if auth.role not in ("owner", "admin", "member"):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to delete sources.")
+
+    query = db.query(Source).filter(Source.id == source_id)
+    if auth.tenant_id == 1:
+        query = query.filter((Source.tenant_id == 1) | (Source.tenant_id.is_(None)))
+    else:
+        query = query.filter(Source.tenant_id == auth.tenant_id)
+
+    source = query.first()
+    if not source:
+        raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
+
+    # transform_log.proposal_id lacks ON DELETE CASCADE in 003_phase3.sql
+    proposal_ids = [
+        r[0]
+        for r in db.query(CleaningProposal.id).filter(CleaningProposal.source_id == source_id).all()
+    ]
+    if proposal_ids:
+        db.query(TransformLog).filter(TransformLog.proposal_id.in_(proposal_ids)).delete(
+            synchronize_session=False
+        )
+
+    file_id = source.file_id
+    db.delete(source)
+    db.flush()
+
+    if file_id:
+        db.query(QualityReport).filter(QualityReport.file_id == file_id).delete(
+            synchronize_session=False
+        )
+        db.query(FileRecord).filter(FileRecord.id == file_id).delete(
+            synchronize_session=False
+        )
+
+    db.commit()
+    return {"deleted": True, "source_id": source_id}

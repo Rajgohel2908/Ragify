@@ -21,6 +21,11 @@ LOCUS uses a **hybrid migration strategy**: SQLAlchemy ORM `create_all` for Phas
 | `009_phase7_doctor.sql` | Phase 7 Stage 2 | `doctor_reports`, `doctor_findings`, `pipeline_configs.kind` check extended |
 | `010_phase7_1.sql` | Phase 7.1 | `doctor_findings.counterfactual`, evidence_level check ('observed','counterfactual','measured_effect','hypothesis') |
 | `011_phase8_1.sql` | Phase 8.1 | `eval_items.split` ('dev'\|'holdout'\|NULL), `doctor_findings.status` extended with 'verified_inconclusive_small_n' |
+| `012_auth.sql` | Stage 1 Foundation | `tenants`, `users`, `memberships`, `sessions`, `email_tokens`, `mfa_totp`, `auth_events` |
+| `013_tenants_rls.sql` | Stage 2 Multi-Tenancy | `tenant_id` NOT NULL on all tables, RLS enabled, `tenant_isolation_policy`, DB roles |
+| `014_spaces_assistants_keys.sql` | Stage 3 Spaces & Assistants | `spaces`, `space_sources`, `assistants`, `assistant_spaces`, `api_keys`, `chat_sessions`, `rate_limit_events`, scoped RLS |
+| `015_connectors_vault.sql` | Stage A Connectors & Vault | `tenant_keys`, `connectors`, `sync_runs`, `connector_audit`, RLS and locus_app grants |
+| `016_semantic_layer.sql` | Stages C & D Semantic Layer | `semantic_tables`, `semantic_columns`, `metrics`, `assistants.user_token_config`, RLS and locus_app grants |
 
 ---
 

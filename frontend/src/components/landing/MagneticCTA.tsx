@@ -97,7 +97,7 @@ export default function MagneticCTA() {
           viewport={{ once: true }}
           transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
         >
-          Ready to build your RAG pipeline?
+          Ready to build your AI assistant?
         </motion.h2>
 
         <motion.p
@@ -107,7 +107,7 @@ export default function MagneticCTA() {
           viewport={{ once: true }}
           transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1], delay: 0.08 }}
         >
-          Connect your data, vectorize, and start chatting — in 5 minutes.
+          Upload your files, organize them cleanly, and share your assistant — in minutes.
         </motion.p>
 
         {/* Principle 13: Fitts's Law + Principle 1: Squash & Stretch + Principle 10: Exaggerated Feedback */}
@@ -123,7 +123,7 @@ export default function MagneticCTA() {
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
             onClick={() => {
-              window.location.href = "/sources";
+              window.location.href = "/signup";
             }}
             /* Magnetic translation with spring physics */
             animate={{
@@ -154,14 +154,14 @@ export default function MagneticCTA() {
 
         {/* Principle 14: Bigger Hit Area on Link */}
         <motion.a
-          href="/sources"
+          href="/login"
           className="relative mt-7 text-sm font-mono text-white/50 hover:text-white transition-colors duration-150 p-2 -m-2"
           initial={{ opacity: 0 }}
           whileInView={{ opacity: 1 }}
           viewport={{ once: true }}
           transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay: 0.25 }}
         >
-          Explore Sandbox Sources →
+          Already have an account? Sign in →
         </motion.a>
       </div>
     </section>

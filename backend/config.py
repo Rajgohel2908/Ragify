@@ -49,6 +49,47 @@ GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "30"))
 
+# Stage 3: LLM Tier Guard & Public Chat Priors
+LLM_TIER: str = os.getenv("LLM_TIER", "unpaid").lower()  # paid | unpaid
+FREE_TIER_MODEL: str = os.getenv("FREE_TIER_MODEL", "gemini-3.5-flash-lite")
+LOCUS_CHAT_SESSION_LIFETIME_SECS: int = int(os.getenv("LOCUS_CHAT_SESSION_LIFETIME_SECS", "3600"))  # 1 hour
+LOCUS_DEFAULT_RPM: int = int(os.getenv("LOCUS_DEFAULT_RPM", "60"))
+LOCUS_DEFAULT_RPD: int = int(os.getenv("LOCUS_DEFAULT_RPD", "1000"))
+LOCUS_HOSTED_RPM: int = int(os.getenv("LOCUS_HOSTED_RPM", "15"))
+
+# Stage 1: Authentication & Security Priors
+# Argon2id password hashing parameters (RFC 9106 recommended)
+LOCUS_ARGON2_TIME_COST: int = int(os.getenv("LOCUS_ARGON2_TIME_COST", "3"))
+LOCUS_ARGON2_MEMORY_COST: int = int(os.getenv("LOCUS_ARGON2_MEMORY_COST", "65536"))  # 64 MiB
+LOCUS_ARGON2_PARALLELISM: int = int(os.getenv("LOCUS_ARGON2_PARALLELISM", "4"))
+LOCUS_PASSWORD_MIN_LENGTH: int = int(os.getenv("LOCUS_PASSWORD_MIN_LENGTH", "10"))
+LOCUS_PASSWORD_MAX_LENGTH: int = int(os.getenv("LOCUS_PASSWORD_MAX_LENGTH", "128"))
+LOCUS_ZXCVBN_MIN_SCORE: int = int(os.getenv("LOCUS_ZXCVBN_MIN_SCORE", "3"))
+
+# Session & Cookie configuration
+LOCUS_SESSION_COOKIE_NAME: str = os.getenv("LOCUS_SESSION_COOKIE_NAME", "locus_session")
+LOCUS_CSRF_COOKIE_NAME: str = os.getenv("LOCUS_CSRF_COOKIE_NAME", "locus_csrf")
+LOCUS_SESSION_IDLE_TIMEOUT_SECS: int = int(os.getenv("LOCUS_SESSION_IDLE_TIMEOUT_SECS", "3600"))        # 1 hour
+LOCUS_SESSION_ABSOLUTE_LIFETIME_SECS: int = int(os.getenv("LOCUS_SESSION_ABSOLUTE_LIFETIME_SECS", "86400"))  # 24 hours
+LOCUS_SESSION_TOUCH_INTERVAL_SECS: int = int(os.getenv("LOCUS_SESSION_TOUCH_INTERVAL_SECS", "60"))     # 60s throttle
+LOCUS_COOKIE_SECURE: bool = os.getenv("LOCUS_COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
+
+# Account lockout & Brute-force protection
+LOCUS_MAX_FAILED_LOGIN_ATTEMPTS: int = int(os.getenv("LOCUS_MAX_FAILED_LOGIN_ATTEMPTS", "5"))
+LOCUS_ACCOUNT_LOCKOUT_BASE_SECS: int = int(os.getenv("LOCUS_ACCOUNT_LOCKOUT_BASE_SECS", "300"))       # 5 minutes base
+
+# Mailer configuration
+LOCUS_MAILER_BACKEND: str = os.getenv("LOCUS_MAILER_BACKEND", "console")  # console | smtp
+LOCUS_SMTP_HOST: str = os.getenv("LOCUS_SMTP_HOST", "")
+LOCUS_SMTP_PORT: int = int(os.getenv("LOCUS_SMTP_PORT", "587"))
+LOCUS_SMTP_USER: str = os.getenv("LOCUS_SMTP_USER", "")
+LOCUS_SMTP_PASSWORD: str = os.getenv("LOCUS_SMTP_PASSWORD", "")
+LOCUS_SMTP_FROM: str = os.getenv("LOCUS_SMTP_FROM", "noreply@locus.local")
+
+# MFA TOTP secret encryption key (AES-GCM / Fernet)
+LOCUS_MFA_ENCRYPTION_KEY: str = os.getenv("LOCUS_MFA_ENCRYPTION_KEY", "locus_mfa_key_change_in_prod_32b!")
+
+
 
 def validate_embed_dim(actual_dim: int) -> None:
     """

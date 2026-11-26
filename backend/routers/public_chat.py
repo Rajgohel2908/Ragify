@@ -1,0 +1,390 @@
+"""
+routers/public_chat.py — Public Chat API and Hosted Assistant Chat for Locus.
+
+Endpoints:
+- POST /v1/session       — Exchange locus_pk_ with Origin check for short-lived session token
+- POST /v1/chat          — Scoped RAG chat (JSON or SSE stream) with session token or locus_sk_
+- GET  /v1/limits        — Rate limit status check
+- POST /v1/hosted/{slug}/chat — Hosted chat endpoint for public assistants (IP rate limited)
+"""
+
+import json
+import secrets
+import hashlib
+from typing import Optional, List, Dict, Any, Tuple
+from datetime import datetime, timezone, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Header, Request, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+from sqlalchemy import text
+
+import config
+from db import get_db, Assistant, AssistantSpace, ApiKey, ChatSession, QueryRecord, set_tenant_context
+from auth.keys import validate_api_key, hash_key
+from auth.scope import Scope
+from auth.atomic_limiter import check_rate_limit
+from generation.answer import execute_query
+
+router = APIRouter(prefix="/v1", tags=["public-chat"])
+
+
+class SessionExchangeRequest(BaseModel):
+    publishable_key: Optional[str] = None
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class ChatRequest(BaseModel):
+    assistant_slug: str
+    message: str
+    history: Optional[List[ChatMessage]] = Field(default_factory=list)
+    stream: Optional[bool] = False
+
+
+class HostedChatRequest(BaseModel):
+    message: str
+    fingerprint: Optional[str] = None
+    history: Optional[List[ChatMessage]] = Field(default_factory=list)
+
+
+TONE_INSTRUCTIONS = {
+    "professional": "Use a clear, polite, professional tone.",
+    "friendly": "Use a warm, approachable, helpful tone.",
+    "concise": "Keep answers brief, direct, and easy to scan.",
+}
+
+
+def _format_assistant_guidelines(raw_system_prompt: Optional[str]) -> Optional[str]:
+    if not raw_system_prompt:
+        return None
+    try:
+        parsed = json.loads(raw_system_prompt)
+        if isinstance(parsed, dict):
+            tone_key = parsed.get("tone", "professional")
+            parts = [TONE_INSTRUCTIONS.get(tone_key, TONE_INSTRUCTIONS["professional"])]
+            info = (parsed.get("business_info") or "").strip()
+            if info:
+                parts.append(f"Business context / guidelines: {info}")
+            return "\n".join(parts)
+    except Exception:
+        pass
+    return raw_system_prompt
+
+
+def _get_auth_header(request: Request, body_key: Optional[str] = None) -> str:
+    """Extract token or key from Authorization header or body."""
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        return auth_header[len("Bearer "):].strip()
+    key_header = request.headers.get("X-Locus-Api-Key", "")
+    if key_header:
+        return key_header.strip()
+    if body_key:
+        return body_key.strip()
+    return ""
+
+
+def _resolve_session_or_key(
+    request: Request,
+    db: Session,
+) -> Tuple[int, Optional[int], Optional[int]]:
+    """
+    Resolve client authentication from Bearer token or secret key.
+    Returns (tenant_id, api_key_id, chat_session_id).
+    """
+    token_str = _get_auth_header(request)
+    if not token_str:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing authentication credentials. Provide a session token or secret key (locus_sk_)."
+        )
+
+    # 1. If it's a secret key (locus_sk_)
+    if token_str.startswith("locus_sk_"):
+        key_record = validate_api_key(db, token_str, expected_kind="sk")
+        # Apply rate limiting
+        check_rate_limit(db, f"api_key:{key_record.id}", key_record.rate_limit_rpm)
+        return key_record.tenant_id, key_record.id, None
+
+    # 2. Block publishable key on /v1/chat
+    if token_str.startswith("locus_pk_"):
+        raise HTTPException(
+            status_code=403,
+            detail="Publishable API keys (locus_pk_) cannot call /v1/chat directly. Exchange for a session token at POST /v1/session first."
+        )
+
+    # 3. Otherwise, treat as chat session token
+    t_hash = hash_key(token_str)
+    session_rec = db.query(ChatSession).filter(ChatSession.token_hash == t_hash).first()
+    if not session_rec:
+        raise HTTPException(status_code=401, detail="Invalid or expired chat session token")
+
+    now = datetime.now(timezone.utc)
+    exp = session_rec.expires_at
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    if exp < now:
+        raise HTTPException(status_code=401, detail="Chat session token has expired")
+
+    # Rate limit by chat session
+    check_rate_limit(db, f"chat_session:{session_rec.id}", config.LOCUS_DEFAULT_RPM)
+    return session_rec.tenant_id, session_rec.api_key_id, session_rec.id
+
+
+# ── 1. POST /v1/session ──────────────────────────────────────────────────────────
+
+@router.post("/session", summary="Exchange publishable API key for a short-lived chat session token")
+def create_chat_session(
+    request: Request,
+    body: Optional[SessionExchangeRequest] = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Exchange locus_pk_ for a short-lived session token (1 hour).
+    Validates Origin against the publishable key's allowed_origins.
+    """
+    raw_pk = _get_auth_header(request, body.publishable_key if body else None)
+    if not raw_pk or not raw_pk.startswith("locus_pk_"):
+        raise HTTPException(status_code=401, detail="Valid publishable key (locus_pk_) required")
+
+    origin = request.headers.get("Origin") or request.headers.get("Referer")
+    key_record = validate_api_key(db, raw_pk, expected_kind="pk", origin=origin)
+
+    # Check key rate limit
+    limit_info = check_rate_limit(db, f"api_key:{key_record.id}", key_record.rate_limit_rpm)
+
+    # Generate session token
+    raw_token = f"locus_cs_{secrets.token_urlsafe(32)}"
+    t_hash = hash_key(raw_token)
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=config.LOCUS_CHAT_SESSION_LIFETIME_SECS)
+
+    session_rec = ChatSession(
+        tenant_id=key_record.tenant_id,
+        api_key_id=key_record.id,
+        token_hash=t_hash,
+        origin=origin,
+        expires_at=expires_at,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(session_rec)
+    db.commit()
+
+    return {
+        "session_token": raw_token,
+        "expires_at": expires_at.isoformat(),
+        "remaining_rpm": limit_info["remaining"],
+    }
+
+
+# ── 2. POST /v1/chat ─────────────────────────────────────────────────────────────
+
+@router.post("/chat", summary="Public scoped RAG chat endpoint")
+def chat_endpoint(
+    req: ChatRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """
+    Public chat API: requires chat session token or secret key (locus_sk_).
+    Binds Scope to assistant's spaces, applies LLM tier guard, logs to queries.
+    """
+    tenant_id, api_key_id, session_id = _resolve_session_or_key(request, db)
+    set_tenant_context(db, tenant_id)
+
+    # 1. Resolve Assistant
+    assistant = (
+        db.query(Assistant)
+        .filter(Assistant.tenant_id == tenant_id, Assistant.slug == req.assistant_slug)
+        .first()
+    )
+    if not assistant:
+        raise HTTPException(status_code=404, detail=f"Assistant '{req.assistant_slug}' not found")
+
+    # If assistant is not public, session token (from publishable key) cannot access it
+    if not assistant.is_public and session_id is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="Assistant is private and cannot be accessed via publishable client session"
+        )
+
+    # 2. LLM Tier Guard
+    target_model = assistant.model
+    if config.LLM_TIER == "unpaid" and target_model != config.FREE_TIER_MODEL:
+        target_model = config.FREE_TIER_MODEL
+        response.headers["X-Locus-Model-Downgraded"] = "true"
+
+    # 3. Resolve Spaces for Assistant
+    space_links = (
+        db.query(AssistantSpace.space_id)
+        .filter(AssistantSpace.tenant_id == tenant_id, AssistantSpace.assistant_id == assistant.id)
+        .all()
+    )
+    space_ids = [s[0] for s in space_links]
+
+    # Bind Scope to assistant's spaces
+    scope = Scope(tenant_id=tenant_id, space_ids=space_ids)
+
+    # Resolve sources bound to assistant's spaces
+    source_ids = []
+    if space_ids:
+        from db import SpaceSource
+        source_ids = [r[0] for r in db.query(SpaceSource.source_id).filter(SpaceSource.space_id.in_(space_ids), SpaceSource.tenant_id == tenant_id).all()]
+
+    # 4. Execute Scoped Query
+    result = execute_query(
+        db=db,
+        question=req.message,
+        source_ids=source_ids,
+        top_k=assistant.retrieval_k,
+        min_score=assistant.min_score,
+        strategy=assistant.strategy,
+        scope=scope,
+        assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
+    )
+
+    # 5. Log to queries with tenant_id, space_id, assistant_id, api_key_id
+    try:
+        primary_space_id = space_ids[0] if space_ids else None
+        q_record = (
+            db.query(QueryRecord)
+            .filter(QueryRecord.id == result.get("query_id"))
+            .first()
+        )
+        if q_record:
+            q_record.space_id = primary_space_id
+            q_record.assistant_id = assistant.id
+            q_record.api_key_id = api_key_id
+            db.commit()
+    except Exception:
+        db.rollback()
+
+    if req.stream:
+        # SSE Streaming response
+        def sse_generator():
+            full_answer = result.get("answer", "")
+            # Chunk the answer into streamable tokens
+            words = full_answer.split(" ")
+            for i, w in enumerate(words):
+                token = w + (" " if i < len(words) - 1 else "")
+                data = json.dumps({"delta": token})
+                yield f"data: {data}\n\n"
+            # Final event with citations
+            final_data = json.dumps({
+                "citations": result.get("citations", []),
+                "status": result.get("status", "answered"),
+                "model_used": target_model,
+            })
+            yield f"data: {final_data}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(sse_generator(), media_type="text/event-stream")
+
+    return {
+        "answer": result.get("answer"),
+        "citations": result.get("citations", []),
+        "status": result.get("status"),
+        "assistant": {
+            "id": assistant.id,
+            "slug": assistant.slug,
+            "name": assistant.name,
+        },
+        "model_used": target_model,
+        "latency_ms": result.get("latency_ms", {}),
+    }
+
+
+# ── 3. GET /v1/limits ────────────────────────────────────────────────────────────
+
+@router.get("/limits", summary="Check rate limit status for current key or session")
+def get_rate_limits(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Return rate limit quota and remaining requests."""
+    tenant_id, api_key_id, session_id = _resolve_session_or_key(request, db)
+    key_or_session = f"api_key:{api_key_id}" if api_key_id else f"chat_session:{session_id}"
+    limit_info = check_rate_limit(db, key_or_session, config.LOCUS_DEFAULT_RPM)
+    return {
+        "limit_rpm": limit_info["limit"],
+        "remaining_rpm": limit_info["remaining"],
+        "reset_seconds": limit_info["reset"],
+    }
+
+
+# ── 4. POST /v1/hosted/{slug}/chat ───────────────────────────────────────────────
+
+@router.post("/hosted/{slug}/chat", summary="Hosted assistant chat page endpoint")
+def hosted_chat_endpoint(
+    slug: str,
+    req: HostedChatRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """
+    Hosted chat endpoint for public assistants:
+    - Origin check bypassed/wildcard
+    - Rate limited by client IP and fingerprint
+    - Public assistants only
+    """
+    # 1. Resolve Assistant (unscoped by tenant, but must be public)
+    assistant = (
+        db.query(Assistant)
+        .filter(Assistant.slug == slug, Assistant.is_public == True)
+        .first()
+    )
+    if not assistant:
+        raise HTTPException(status_code=404, detail="Assistant not found or is private")
+
+    # 2. Rate limit by client IP and fingerprint
+    client_ip = request.client.host if request.client else "unknown_ip"
+    fp = req.fingerprint or "default"
+    bucket = f"hosted:{assistant.id}:{client_ip}:{fp}"
+    check_rate_limit(db, bucket, config.LOCUS_HOSTED_RPM)
+
+    # Set tenant context
+    set_tenant_context(db, assistant.tenant_id)
+
+    # 3. LLM Tier Guard
+    target_model = assistant.model
+    if config.LLM_TIER == "unpaid" and target_model != config.FREE_TIER_MODEL:
+        target_model = config.FREE_TIER_MODEL
+        response.headers["X-Locus-Model-Downgraded"] = "true"
+
+    # 4. Resolve Spaces for Assistant
+    space_links = (
+        db.query(AssistantSpace.space_id)
+        .filter(AssistantSpace.assistant_id == assistant.id)
+        .all()
+    )
+    space_ids = [s[0] for s in space_links]
+    scope = Scope(tenant_id=assistant.tenant_id, space_ids=space_ids)
+
+    # 5. Execute Scoped Query
+    result = execute_query(
+        db=db,
+        question=req.message,
+        source_ids=[],
+        top_k=assistant.retrieval_k,
+        min_score=assistant.min_score,
+        strategy=assistant.strategy,
+        scope=scope,
+        assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
+    )
+
+    return {
+        "answer": result.get("answer"),
+        "citations": result.get("citations", []),
+        "status": result.get("status"),
+        "assistant": {
+            "name": assistant.name,
+            "slug": assistant.slug,
+            "description": assistant.description,
+        },
+        "model_used": target_model,
+    }

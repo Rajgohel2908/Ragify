@@ -12,10 +12,10 @@ export default function NotFound() {
         The requested resource or page does not exist in LOCUS.
       </p>
       <Link
-        href="/sources"
+        href="/console"
         className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate border border-graphite text-xs font-mono text-electric hover:text-fg transition-colors mt-2"
       >
-        <ArrowLeft className="w-3.5 h-3.5" /> Return to Sources
+        <ArrowLeft className="w-3.5 h-3.5" /> Return to Dashboard
       </Link>
     </div>
   );

@@ -157,6 +157,7 @@ def execute_pipeline(
     lexical_retriever: Optional[LexicalRetriever] = None,
     reranker: Optional[Reranker] = None,
     index_run_ids: Optional[List[int]] = None,
+    scope: Optional[Any] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, float], List[int]]:
     """
     Execute end-to-end multi-strategy retrieval pipeline.
@@ -182,6 +183,23 @@ def execute_pipeline(
         "fuse": 0.0,
         "rerank": 0.0,
     }
+
+    # Scope binding to prevent cross-space or cross-tenant leakage
+    if scope is not None:
+        allowed_sources = scope.resolve_allowed_source_ids(db)
+        if source_ids:
+            source_ids = [s for s in source_ids if s in allowed_sources]
+        else:
+            source_ids = list(allowed_sources)
+        if not source_ids:
+            evidence = {
+                "passed": False,
+                "strategy": strategy,
+                "signal": "none",
+                "values": {},
+                "thresholds": {"min_score": th_score, "min_bm25": th_bm25, "min_rerank": th_rerank},
+            }
+            return [], evidence, latency_ms, []
 
     # 1. Resolve index runs
     from db import IndexRun

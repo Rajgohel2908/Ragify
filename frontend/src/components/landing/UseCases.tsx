@@ -7,45 +7,45 @@ import { GraduationCap, Microscope, Bot, CheckCircle2, ArrowRight } from "lucide
 const tabs = [
   {
     id: "student",
-    label: "Student",
+    label: "Students",
     icon: GraduationCap,
-    title: "Study Smarter with Verifiable Notes",
-    desc: "Upload syllabi, lecture slides, and voluminous textbooks. Ask complex conceptual questions and receive exact page-level citations to prepare for examinations with confidence.",
+    title: "Study Smarter with Your Own Notes",
+    desc: "Upload syllabi, lecture slides, and textbooks. Ask tough questions and get exact page references so you can double-check every answer.",
     features: [
-      "Sub-second PDF, CSV & DOCX ingestion",
-      "Instant page-level citations & highlight snippets",
-      "Interactive knowledge recall with pgvector search"
+      "Upload PDF, CSV, and Word files in seconds",
+      "Fast answers grounded strictly in your notes",
+      "Check source pages to study with confidence"
     ],
     pattern: "student",
     badge: "EXAM READY",
   },
   {
     id: "researcher",
-    label: "Researcher",
+    label: "Teams & Research",
     icon: Microscope,
-    title: "Cross-Reference Literature at Scale",
-    desc: "Index hundreds of arXiv preprints, technical whitepapers, and scientific datasets. Uncover non-obvious correlations across papers with dense 384-dimensional semantic similarity.",
+    title: "Find Answers Across Hundreds of Files",
+    desc: "Keep company handbooks, reports, and spreadsheets organized in separate folders. Ask questions across all your documents in seconds.",
     features: [
-      "Multi-document cosine cluster analysis",
-      "Verbatim mathematical & technical quote extraction",
-      "Seamless export of structured markdown citations"
+      "Search across multiple documents at once",
+      "Exact calculations on spreadsheets and CSVs",
+      "Separate folders for team privacy"
     ],
     pattern: "researcher",
-    badge: "MULTI-DOC RAG",
+    badge: "MULTI-DOC SEARCH",
   },
   {
     id: "support",
-    label: "Engineer / Bot",
+    label: "Customer Support",
     icon: Bot,
-    title: "Deploy Verified Production Bots",
-    desc: "Connect your API documentation, release notes, and troubleshooting runbooks. Embed a low-latency chat widget that answers customer inquiries without hallucinations.",
+    title: "Share a Helpful Assistant Link",
+    desc: "Turn your help docs, FAQs, and website pages into a shareable assistant link that answers customer questions without guessing.",
     features: [
-      "FastAPI streaming SSE endpoints with API keys",
-      "Embeddable zero-config React component",
-      "Strict grounding in company knowledge base"
+      "One-click shareable chat page for customers",
+      "Locked guardrails stop the bot from making things up",
+      "Runs on Google Gemini with zero coding required"
     ],
     pattern: "support",
-    badge: "PRODUCTION API",
+    badge: "HOSTED CHAT",
   },
 ] as const;
 
@@ -164,12 +164,12 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
   if (pattern === "researcher") {
     // Dynamic Constellation Graph oscillating in arcs
     const nodes = [
-      { id: 0, x: 120, y: 40, r: 7, label: "arXiv:2401" },
-      { id: 1, x: 50, y: 90, r: 5, label: "BERT" },
+      { id: 0, x: 120, y: 40, r: 7, label: "Handbook" },
+      { id: 1, x: 50, y: 90, r: 5, label: "Q3 Sheet" },
       { id: 2, x: 190, y: 80, r: 6, label: "Gemini" },
-      { id: 3, x: 80, y: 160, r: 7, label: "MiniLM" },
-      { id: 4, x: 160, y: 150, r: 8, label: "pgvector" },
-      { id: 5, x: 120, y: 200, r: 5, label: "Cosine" },
+      { id: 3, x: 80, y: 160, r: 7, label: "Policies" },
+      { id: 4, x: 160, y: 150, r: 8, label: "Search" },
+      { id: 5, x: 120, y: 200, r: 5, label: "Website" },
     ];
 
     const edges = [
@@ -239,8 +239,8 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
           transition={{ delay: 0.3, duration: 0.4 }}
           className="absolute bottom-4 left-6 right-6 bg-[#0B0B0B]/90 backdrop-blur-md border border-white/10 px-3 py-2 rounded-xl flex items-center justify-between text-xs font-mono shadow-xl"
         >
-          <span className="text-white/80 font-mono">148 Papers Indexed</span>
-          <span className="text-[#C8F432]">d = 384</span>
+          <span className="text-white/80 font-mono">Organized by Folder</span>
+          <span className="text-[#C8F432]">Team Safe</span>
         </motion.div>
       </div>
     );
@@ -288,7 +288,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
           transition={{ duration: 0.3 }}
           className="bg-white/[0.08] border border-white/15 p-2.5 rounded-xl rounded-tl-sm text-xs font-mono text-white/90 max-w-[85%]"
         >
-          <span className="text-[#C8F432]">User:</span> How do I authenticate?
+          <span className="text-[#C8F432]">Visitor:</span> What are your support hours?
         </motion.div>
 
         <motion.div
@@ -297,8 +297,8 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
           transition={{ duration: 0.3, delay: 0.15 }}
           className="bg-[#C8F432]/10 border border-[#C8F432]/30 p-2.5 rounded-xl rounded-tr-sm text-xs font-mono text-white max-w-[90%] ml-auto"
         >
-          <span className="text-[#C8F432] font-semibold">LOCUS:</span> Pass Bearer token via Authorization header.
-          <span className="block mt-1 text-[10px] text-[#C8F432]/70">Source: auth_v1.md #L42</span>
+          <span className="text-[#C8F432] font-semibold">LOCUS:</span> Our team is online Monday–Saturday, 9 AM to 6 PM IST.
+          <span className="block mt-1 text-[10px] text-[#C8F432]/70">From: help-center.pdf</span>
         </motion.div>
       </div>
 
@@ -306,9 +306,9 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
       <div className="mt-3 bg-[#0B0B0B]/90 border border-white/10 px-3 py-1.5 rounded-lg flex items-center justify-between text-[11px] font-mono text-white/40">
         <span className="flex items-center gap-1.5 text-white/70">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-          FastAPI SSE Streaming
+          Hosted Assistant Link
         </span>
-        <span className="text-[#C8F432]">32ms TTFT</span>
+        <span className="text-[#C8F432]">Ready to share</span>
       </div>
     </div>
   );
@@ -426,13 +426,13 @@ export default function UseCases() {
               {/* Bottom CTA link */}
               <div className="mt-8 pt-5 border-t border-white/5 flex items-center justify-between">
                 <a
-                  href="/playground"
+                  href="/signup"
                   className="inline-flex items-center gap-2 text-xs font-mono text-[#C8F432] hover:underline"
                 >
-                  <span>Experience interactive mode</span>
+                  <span>Create your first assistant</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </a>
-                <span className="text-white/30 text-xs font-mono">PostgreSQL pgvector</span>
+                <span className="text-white/30 text-xs font-mono">Powered by Google Gemini</span>
               </div>
             </div>
 

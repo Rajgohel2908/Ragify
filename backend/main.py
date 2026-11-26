@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import List
 
 import pandas as pd
-from fastapi import FastAPI, File, UploadFile, HTTPException, Depends
+from fastapi import FastAPI, File, UploadFile, HTTPException, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -84,6 +84,17 @@ from routers.recommender import router as recommender_router
 from routers.eval import router as eval_router
 from routers.doctor import router as doctor_router
 
+# Stage 1: Auth router
+from routers.auth import router as auth_router, canonical_router as canonical_auth_router
+
+# Stage 3: Spaces, Assistants, API Keys & Public Chat routers
+from routers.public_chat import router as public_chat_router
+from routers.spaces import router as spaces_router
+from routers.assistants import router as assistants_router
+from routers.api_keys import router as api_keys_router
+from routers.connectors import router as connectors_router
+from routers.access import router as access_router
+
 # ── Constants ─────────────────────────────────────────────────────────────────
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
 
@@ -116,6 +127,14 @@ app = FastAPI(
 )
 
 # Register routers
+app.include_router(auth_router)                # Stage 1 Auth (/api/v1/auth)
+app.include_router(canonical_auth_router)       # Stage 1 Auth canonical (/auth)
+app.include_router(public_chat_router) # Stage 3 Public Chat & Hosted
+app.include_router(spaces_router)      # Stage 3 Spaces
+app.include_router(assistants_router)  # Stage 3 Assistants
+app.include_router(api_keys_router)    # Stage 3 API Keys
+app.include_router(connectors_router)  # Stage A Connectors & Vault
+app.include_router(access_router)      # Stages C & D Access & Semantic Layer
 app.include_router(ingest_router)
 app.include_router(sources_router)
 app.include_router(documents_router)
@@ -125,6 +144,38 @@ app.include_router(rag_router)        # Phase 4
 app.include_router(recommender_router) # Phase 6B
 app.include_router(eval_router)        # Phase 7 Stage 1
 app.include_router(doctor_router)      # Phase 7 Stage 2
+
+
+# ── Security Headers Middleware ───────────────────────────────────────────────
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """
+    Apply standard security hardening headers to all responses:
+    - HSTS (when served over HTTPS or cookie secure mode enabled)
+    - X-Frame-Options: DENY (anti-clickjacking)
+    - X-Content-Type-Options: nosniff (anti-MIME-confusion)
+    - Referrer-Policy: strict-origin-when-cross-origin
+    - Permissions-Policy: disable unused browser sensors
+    - Content-Security-Policy (CSP)
+    """
+    response = await call_next(request)
+
+    if request.url.scheme == "https" or config.LOCUS_COOKIE_SECURE:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "img-src 'self' data: https:; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "font-src 'self' https: data:; "
+        "connect-src 'self' http: https:;"
+    )
+    return response
 
 
 @app.get("/", include_in_schema=False)
@@ -315,7 +366,7 @@ def detect_format(filename: str) -> str:
 
 # ── Phase 2 persistence helpers ───────────────────────────────────────────────
 
-def _persist_structured(db: Session, file_id: int, filename: str, df) -> int:
+def _persist_structured(db: Session, file_id: int, filename: str, df, tenant_id: int = 1) -> int:
     """
     Persist CSV/XLSX data:
       - One sources row (source_type='file')
@@ -323,7 +374,7 @@ def _persist_structured(db: Session, file_id: int, filename: str, df) -> int:
 
     Returns the new source_id.
     """
-    source = Source(source_type="file", name=filename, file_id=file_id)
+    source = Source(tenant_id=tenant_id, source_type="file", name=filename, file_id=file_id)
     db.add(source)
     db.flush()
 
@@ -358,7 +409,7 @@ def _persist_structured(db: Session, file_id: int, filename: str, df) -> int:
     return source.id
 
 
-def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict) -> int:
+def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict, tenant_id: int = 1) -> int:
     """
     Persist PDF content:
       - One sources row
@@ -366,7 +417,7 @@ def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict) -> int:
 
     Returns source_id.
     """
-    source = Source(source_type="file", name=filename, file_id=file_id)
+    source = Source(tenant_id=tenant_id, source_type="file", name=filename, file_id=file_id)
     db.add(source)
     db.flush()
 
@@ -388,12 +439,12 @@ def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict) -> int:
     return source.id
 
 
-def _persist_docx(db: Session, file_id: int, filename: str, parsed: dict) -> int:
+def _persist_docx(db: Session, file_id: int, filename: str, parsed: dict, tenant_id: int = 1) -> int:
     """
     Persist DOCX content as one documents row.
     Returns source_id.
     """
-    source = Source(source_type="file", name=filename, file_id=file_id)
+    source = Source(tenant_id=tenant_id, source_type="file", name=filename, file_id=file_id)
     db.add(source)
     db.flush()
 
@@ -414,12 +465,12 @@ def _persist_docx(db: Session, file_id: int, filename: str, parsed: dict) -> int
     return source.id
 
 
-def _persist_image(db: Session, file_id: int, filename: str, parsed: dict) -> int:
+def _persist_image(db: Session, file_id: int, filename: str, parsed: dict, tenant_id: int = 1) -> int:
     """
     Persist image OCR content as one documents row.
     Returns source_id.
     """
-    source = Source(source_type="file", name=filename, file_id=file_id)
+    source = Source(tenant_id=tenant_id, source_type="file", name=filename, file_id=file_id)
     db.add(source)
     db.flush()
 
@@ -447,6 +498,7 @@ def _persist_image(db: Session, file_id: int, filename: str, parsed: dict) -> in
 
 @app.post("/upload", summary="Upload a file and receive a quality report")
 async def upload_file(
+    request: Request,
     file: UploadFile = File(...),
     db:   Session    = Depends(get_db),
 ):
@@ -459,6 +511,17 @@ async def upload_file(
     5. Persist content to sources/documents/records (Phase 2 backfill).
     6. Return the report as JSON (now includes source_id).
     """
+    # ── Resolve tenant from session cookie if present ─────────────────────────
+    tenant_id = 1
+    session_cookie = request.cookies.get("locus_session")
+    if session_cookie:
+        from auth.session import hash_token
+        from db import SessionRecord
+        token_h = hash_token(session_cookie)
+        sess = db.query(SessionRecord).filter(SessionRecord.token_hash == token_h).first()
+        if sess and sess.tenant_id:
+            tenant_id = sess.tenant_id
+
     # ── 1. Sanitize filename and validate extension ───────────────────────────
     cleaned_filename = sanitize_filename(file.filename)
     fmt = detect_format(cleaned_filename)
@@ -556,13 +619,25 @@ async def upload_file(
     source_id = None
     try:
         if fmt in ("csv", "xlsx"):
-            source_id = _persist_structured(db, file_record.id, cleaned_filename, df)
+            source_id = _persist_structured(db, file_record.id, cleaned_filename, df, tenant_id=tenant_id)
         elif fmt == "pdf":
-            source_id = _persist_pdf(db, file_record.id, cleaned_filename, parsed)
+            source_id = _persist_pdf(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
         elif fmt == "docx":
-            source_id = _persist_docx(db, file_record.id, cleaned_filename, parsed)
+            source_id = _persist_docx(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
         elif fmt == "image":
-            source_id = _persist_image(db, file_record.id, cleaned_filename, parsed)
+            source_id = _persist_image(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
+
+        if source_id:
+            from db import Space, SpaceSource
+            space = db.query(Space).filter(Space.tenant_id == tenant_id).first()
+            if space:
+                existing_ss = db.query(SpaceSource).filter(
+                    SpaceSource.tenant_id == tenant_id,
+                    SpaceSource.space_id == space.id,
+                    SpaceSource.source_id == source_id,
+                ).first()
+                if not existing_ss:
+                    db.add(SpaceSource(tenant_id=tenant_id, space_id=space.id, source_id=source_id))
     except Exception as e:
         # Phase 2 persistence failure must NOT break the Phase 1 response
         print(f"[WARN] Phase 2 content persistence failed: {e}")

@@ -1,0 +1,185 @@
+"use client";
+
+import React, { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Crosshair, Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
+import { setCsrfToken } from "@/lib/auth";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [needsMfa, setNeedsMfa] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+
+    try {
+      const payload: Record<string, string> = { email, password };
+      if (needsMfa) {
+        payload.totp_code = totpCode;
+      }
+
+      const res = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        let msg = "Invalid email or password";
+        try {
+          const data = await res.json();
+          if (res.status === 429) {
+            msg = "Too many login attempts. Please wait a few minutes before retrying.";
+          } else {
+            msg = data.detail || msg;
+          }
+        } catch {
+          msg = `Server returned ${res.status}: ${res.statusText || "Internal Error"}`;
+        }
+        setError(msg);
+        setLoading(false);
+        return;
+      }
+
+      const data = await res.json();
+
+      if (data.mfa_required) {
+        setNeedsMfa(true);
+        setLoading(false);
+        return;
+      }
+
+      // Successful login
+      if (data.csrf_token) {
+        setCsrfToken(data.csrf_token);
+      }
+      router.push("/console");
+    } catch (err: any) {
+      setError(err?.message || "Network error connecting to service. Please check your connection.");
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#080808] text-white flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
+        <Link href="/" className="inline-flex items-center gap-2 group mb-4">
+          <div className="w-10 h-10 rounded-xl bg-[#131316] border border-[#1E1E22] flex items-center justify-center text-[#C8F432] group-hover:border-[#C8F432]/40 transition-colors">
+            <Crosshair className="w-5 h-5" />
+          </div>
+          <span className="font-heading font-bold text-2xl tracking-tight text-white">
+            LOCUS
+          </span>
+        </Link>
+        <h2 className="text-xl font-heading font-semibold text-white tracking-tight">
+          Sign in to your account
+        </h2>
+        <p className="mt-1 text-xs text-[#A1A1AA]">
+          Grounded knowledge retrieval and structured verification
+        </p>
+      </div>
+
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
+        <div className="bg-[#0E0E10] py-8 px-6 border border-[#1E1E22] rounded-2xl shadow-card sm:px-10">
+          {error && (
+            <div className="mb-6 p-3 rounded-lg bg-red-950/40 border border-red-800/50 flex items-start gap-2.5 text-xs text-red-300">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <form className="space-y-5" onSubmit={handleSubmit}>
+            <div>
+              <label className="block text-xs font-medium text-[#A1A1AA] mb-1.5">
+                Email
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2.5 bg-[#131316] border border-[#1E1E22] rounded-xl text-sm text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432] transition-colors"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-[#A1A1AA]">
+                  Password
+                </label>
+                <Link
+                  href="/forgot-password"
+                  className="text-xs text-[#C8F432] hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className="w-full px-3.5 py-2.5 bg-[#131316] border border-[#1E1E22] rounded-xl text-sm text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432] transition-colors pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-white transition-colors"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {needsMfa && (
+              <div>
+                <label className="block text-xs font-medium text-[#C8F432] mb-1.5">
+                  Two-Factor Authentication Code
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.trim())}
+                  placeholder="6-digit code or recovery key"
+                  className="w-full px-3.5 py-2.5 bg-[#131316] border border-[#C8F432]/50 rounded-xl text-sm text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432] transition-colors"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 px-4 bg-[#C8F432] text-black font-semibold rounded-xl text-sm hover:bg-[#b5e025] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              {needsMfa ? "Verify & Continue" : "Sign In"}
+            </button>
+          </form>
+
+          <div className="mt-6 pt-6 border-t border-[#1E1E22] text-center">
+            <p className="text-xs text-[#A1A1AA]">
+              Don&apos;t have an account?{" "}
+              <Link href="/signup" className="text-[#C8F432] font-medium hover:underline">
+                Create a workspace
+              </Link>
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

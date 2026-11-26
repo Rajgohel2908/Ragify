@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { motion } from "framer-motion";
 import { FileText, Sparkles, ArrowRight, Play, ChevronDown } from "lucide-react";
 
@@ -32,11 +33,6 @@ const DOT_COORDS = [
 ];
 
 export default function Hero() {
-  const scrollToPlayground = () => {
-    const el = document.getElementById("playground");
-    if (el) el.scrollIntoView({ behavior: "smooth" });
-  };
-
   const scrollToHowItWorks = () => {
     const el = document.getElementById("how-it-works");
     if (el) el.scrollIntoView({ behavior: "smooth" });
@@ -65,18 +61,6 @@ export default function Hero() {
       <div className="relative z-20 max-w-7xl mx-auto w-full px-6 grid md:grid-cols-2 gap-12 lg:gap-16 items-center">
         {/* ---- LEFT: Copy ---- */}
         <div>
-          {/* Badge */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            /* Principle 6: Slow in & slow out */
-            transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-            className="inline-flex items-center gap-2 bg-white/[0.06] border border-white/10 rounded-full px-3.5 py-1 text-xs text-white/70 mb-6 font-mono"
-          >
-            <span className="w-2 h-2 bg-[#C8F432] rounded-full animate-pulse shadow-[0_0_8px_#C8F432]" />
-            Final Year Project • Live at Exhibition
-          </motion.div>
-
           {/* Heading with Principle 16: Miller's Law (Chunked structure) */}
           <motion.h1
             initial={{ opacity: 0, y: 20 }}
@@ -86,7 +70,7 @@ export default function Hero() {
           >
             Turn your files
             <br />
-            into a RAG
+            into an AI
             <br />
             <span className="text-white/40">that answers.</span>
           </motion.h1>
@@ -98,7 +82,7 @@ export default function Hero() {
             transition={{ delay: 0.16, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
             className="mt-6 text-white/60 text-base md:text-lg max-w-md font-body leading-relaxed"
           >
-            Connect DBs, PDFs, CSVs. We chunk, embed, and make it chat-ready with citations.
+            Upload PDFs, spreadsheets, Word files, or website links. Build a custom assistant that answers using only your data.
           </motion.p>
 
           {/* CTA Buttons — Principle 13: Fitts's Law + Principle 15: Hick's Law (Clear choice) */}
@@ -109,24 +93,25 @@ export default function Hero() {
             className="mt-8 flex flex-wrap items-center gap-3.5"
           >
             {/* Primary CTA with Principle 1: Squash & stretch + Principle 2: Anticipation */}
-            <motion.button
-              onClick={scrollToPlayground}
-              whileHover={{ scale: 1.025 }}
-              whileTap={{ scaleX: 1.06, scaleY: 0.92 }}
-              transition={{ type: "spring", stiffness: 500, damping: 22 }}
-              className="group relative bg-[#C8F432] text-black px-7 py-3.5 rounded-full font-semibold font-body text-sm hover:brightness-105 active:brightness-95 transition-all shadow-[0_0_24px_rgba(200,244,50,0.35)] flex items-center gap-2 cursor-pointer overflow-hidden"
-            >
-              <span>Try Playground</span>
-              {/* Principle 2: Anticipation wind-up on arrow */}
-              <motion.div
-                className="flex items-center"
-                initial={{ x: 0 }}
-                whileHover={{ x: [0, -2, 4] }}
-                transition={{ duration: 0.22, ease: "easeInOut" }}
+            <Link href="/signup">
+              <motion.button
+                whileHover={{ scale: 1.025 }}
+                whileTap={{ scaleX: 1.06, scaleY: 0.92 }}
+                transition={{ type: "spring", stiffness: 500, damping: 22 }}
+                className="group relative bg-[#C8F432] text-black px-7 py-3.5 rounded-full font-semibold font-body text-sm hover:brightness-105 active:brightness-95 transition-all shadow-[0_0_24px_rgba(200,244,50,0.35)] flex items-center gap-2 cursor-pointer overflow-hidden"
               >
-                <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" strokeWidth={1.8} />
-              </motion.div>
-            </motion.button>
+                <span>Get Started — Free</span>
+                {/* Principle 2: Anticipation wind-up on arrow */}
+                <motion.div
+                  className="flex items-center"
+                  initial={{ x: 0 }}
+                  whileHover={{ x: [0, -2, 4] }}
+                  transition={{ duration: 0.22, ease: "easeInOut" }}
+                >
+                  <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" strokeWidth={1.8} />
+                </motion.div>
+              </motion.button>
+            </Link>
 
             {/* Secondary CTA — Principle 14: Bigger Hit Area */}
             <motion.button
@@ -244,7 +229,7 @@ export default function Hero() {
               </motion.span>
             </div>
             <div className="text-[12px] text-black font-medium leading-snug font-body">
-              Based on your file, the answer is on page 3 with verified cosine evidence.
+              Based on your file, full-time staff receive 24 days of annual leave (page 3).
             </div>
             {/* Principle 5: Follow-through settlement */}
             <motion.div
@@ -254,9 +239,9 @@ export default function Hero() {
               className="mt-3 text-[10px] text-black/60 flex items-center gap-2 font-mono"
             >
               <span className="bg-black text-[#C8F432] px-2 py-0.5 rounded-full font-medium shadow-sm">
-                report.pdf
+                handbook.pdf
               </span>
-              <span>p.3 • citation</span>
+              <span>Page 3</span>
             </motion.div>
           </motion.div>
         </div>

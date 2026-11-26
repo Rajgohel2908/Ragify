@@ -72,3 +72,4 @@ frontend/.env*
 !frontend/.env*.example
 backend/sample_data/
 backend/uploads/
+docs/

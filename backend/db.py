@@ -11,10 +11,11 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 from sqlalchemy import (
     create_engine, text,
-    Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, UniqueConstraint, JSON
+    Column, Integer, String, Text, DateTime, ForeignKey, Float, Boolean, UniqueConstraint, JSON, LargeBinary
 )
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.dialects.postgresql import JSONB as PG_JSONB
@@ -29,7 +30,7 @@ class JSONB(TypeDecorator):
             return dialect.type_descriptor(PG_JSONB())
         return dialect.type_descriptor(JSON())
 
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from dotenv import load_dotenv
 
 # Load .env from backend directory or project root if present
@@ -60,6 +61,7 @@ class FileRecord(Base):
     __tablename__ = "files"
 
     id          = Column(Integer, primary_key=True, index=True)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     filename    = Column(Text, nullable=False)
     format      = Column(String(20), nullable=False)   # csv / xlsx / pdf / docx / image
     uploaded_at = Column(DateTime, default=datetime.utcnow)
@@ -69,10 +71,11 @@ class QualityReport(Base):
     """One row per quality report, linked to a file."""
     __tablename__ = "quality_reports"
 
-    id         = Column(Integer, primary_key=True, index=True)
-    file_id    = Column(Integer, ForeignKey("files.id"), nullable=False)
-    report     = Column(JSONB, nullable=False)          # full profiler output
-    created_at = Column(DateTime, default=datetime.utcnow)
+    id          = Column(Integer, primary_key=True, index=True)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    file_id     = Column(Integer, ForeignKey("files.id"), nullable=False)
+    report      = Column(JSONB, nullable=False)          # full profiler output
+    created_at  = Column(DateTime, default=datetime.utcnow)
 
 
 # ── Phase 2 Table Models ──────────────────────────────────────────────────────
@@ -86,6 +89,7 @@ class Source(Base):
     __tablename__ = "sources"
 
     id          = Column(Integer, primary_key=True, index=True)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     source_type = Column(Text, nullable=False)   # 'file' | 'web'
     name        = Column(Text)                   # filename or seed URL label
     origin      = Column(Text)                   # base URL for web; NULL for file
@@ -104,6 +108,7 @@ class Document(Base):
     __tablename__ = "documents"
 
     id                    = Column(Integer, primary_key=True, index=True)
+    tenant_id             = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     source_id             = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     modality              = Column(Text)          # 'text' | 'ocr' | 'ocr_low_confidence' | 'web'
     title                 = Column(Text)
@@ -130,6 +135,7 @@ class Record(Base):
     __tablename__ = "records"
 
     id         = Column(Integer, primary_key=True, index=True)
+    tenant_id  = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     source_id  = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     row_index  = Column(Integer)
     data       = Column(JSONB)
@@ -151,6 +157,7 @@ class SourceVersion(Base):
     __table_args__ = (UniqueConstraint("source_id", "version_no", name="uq_source_version"),)
 
     id             = Column(Integer, primary_key=True, index=True)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     source_id      = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     version_no     = Column(Integer, nullable=False)
     parent_version = Column(Integer, nullable=True)  # NULL for version 1
@@ -183,6 +190,7 @@ class CleaningProposal(Base):
     __tablename__ = "cleaning_proposals"
 
     id           = Column(Integer, primary_key=True, index=True)
+    tenant_id    = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     source_id    = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     base_version = Column(Integer, nullable=False)
     kind         = Column(Text, nullable=False)
@@ -203,6 +211,7 @@ class TransformLog(Base):
     __tablename__ = "transform_log"
 
     id            = Column(Integer, primary_key=True, index=True)
+    tenant_id     = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     proposal_id   = Column(Integer, ForeignKey("cleaning_proposals.id"), nullable=False)
     version_from  = Column(Integer, nullable=False)
     version_to    = Column(Integer, nullable=False)
@@ -242,6 +251,17 @@ class IntArray(TypeDecorator):
         return dialect.type_descriptor(JSON())
 
 
+class TextArray(TypeDecorator):
+    """TEXT[] for PostgreSQL, JSON for SQLite (enables unit testing)."""
+    impl = JSON
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(ARRAY(Text))
+        return dialect.type_descriptor(JSON())
+
+
 class IndexRun(Base):
     """
     One row per indexing run for a source.
@@ -250,6 +270,7 @@ class IndexRun(Base):
     __tablename__ = "index_runs"
 
     id             = Column(Integer, primary_key=True, index=True)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     source_id      = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     source_version = Column(Integer, nullable=False)
     embed_model    = Column(Text, nullable=False)
@@ -270,6 +291,7 @@ class Chunk(Base):
     __tablename__ = "chunks"
 
     id             = Column(Integer, primary_key=True, index=True)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     index_run_id   = Column(Integer, ForeignKey("index_runs.id", ondelete="CASCADE"), nullable=False, index=True)
     source_id      = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True)
     document_id    = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=True)
@@ -289,6 +311,7 @@ class QueryRecord(Base):
     __tablename__ = "queries"
 
     id             = Column(Integer, primary_key=True, index=True)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     question       = Column(Text, nullable=False)
     source_ids     = Column(IntArray, nullable=False)
     index_run_ids  = Column(IntArray, nullable=False)
@@ -303,6 +326,9 @@ class QueryRecord(Base):
     answer         = Column(Text, nullable=True)
     latency_ms     = Column(JSONB, default=dict)
     pipeline_config_id = Column(Integer, nullable=True)
+    space_id       = Column(Integer, ForeignKey("spaces.id", ondelete="SET NULL"), nullable=True)
+    assistant_id   = Column(Integer, ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True)
+    api_key_id     = Column(Integer, ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True)
     created_at     = Column(DateTime, default=datetime.utcnow)
 
 
@@ -313,6 +339,7 @@ class RetrievalResult(Base):
     __tablename__ = "retrieval_results"
 
     id             = Column(Integer, primary_key=True, index=True)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     query_id       = Column(Integer, ForeignKey("queries.id", ondelete="CASCADE"), nullable=False, index=True)
     chunk_id       = Column(Integer, ForeignKey("chunks.id", ondelete="CASCADE"), nullable=False)
     rank           = Column(Integer, nullable=False)
@@ -333,6 +360,7 @@ class DocumentOverride(Base):
     __tablename__ = "document_overrides"
 
     id           = Column(Integer, primary_key=True, index=True)
+    tenant_id    = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     document_id  = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
     published_at = Column(DateTime, nullable=True)
     title        = Column(Text, nullable=True)
@@ -349,6 +377,7 @@ class Recommendation(Base):
     __tablename__ = "recommendations"
 
     id              = Column(Integer, primary_key=True, index=True)
+    tenant_id       = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     source_ids      = Column(IntArray, nullable=False)
     goal            = Column(Text, nullable=False)
     rules_version   = Column(Text, nullable=False)
@@ -370,6 +399,7 @@ class PipelineConfig(Base):
     __tablename__ = "pipeline_configs"
 
     id                = Column(Integer, primary_key=True, index=True)
+    tenant_id         = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     name              = Column(Text, nullable=False)
     kind              = Column(Text, nullable=False)  # baseline | recommended
     source_ids        = Column(IntArray, nullable=False)
@@ -387,6 +417,7 @@ class EvalSuite(Base):
     __tablename__ = "eval_suites"
 
     id          = Column(Integer, primary_key=True, index=True)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     name        = Column(Text, nullable=False)
     description = Column(Text, nullable=True)
     source_ids  = Column(IntArray, nullable=False)
@@ -399,6 +430,7 @@ class EvalItem(Base):
     __tablename__ = "eval_items"
 
     id                = Column(Integer, primary_key=True, index=True)
+    tenant_id         = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     suite_id          = Column(Integer, ForeignKey("eval_suites.id", ondelete="CASCADE"), nullable=False, index=True)
     position          = Column(Integer, nullable=False, default=0)
     question          = Column(Text, nullable=False)
@@ -420,6 +452,7 @@ class EvalRun(Base):
     __tablename__ = "eval_runs"
 
     id                 = Column(Integer, primary_key=True, index=True)
+    tenant_id          = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     suite_id           = Column(Integer, ForeignKey("eval_suites.id", ondelete="CASCADE"), nullable=False, index=True)
     name               = Column(Text, nullable=False)
     variant            = Column(JSONB, nullable=False)
@@ -448,6 +481,7 @@ class EvalResult(Base):
     )
 
     id          = Column(Integer, primary_key=True, index=True)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     run_id      = Column(Integer, ForeignKey("eval_runs.id", ondelete="CASCADE"), nullable=False, index=True)
     item_id     = Column(Integer, ForeignKey("eval_items.id", ondelete="CASCADE"), nullable=False)
     query_id    = Column(Integer, ForeignKey("queries.id", ondelete="SET NULL"), nullable=True)
@@ -472,6 +506,7 @@ class DoctorReport(Base):
     __tablename__ = "doctor_reports"
 
     id         = Column(Integer, primary_key=True, index=True)
+    tenant_id  = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     run_ids    = Column(IntArray, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     summary    = Column(JSONB, nullable=False, default=dict)
@@ -482,6 +517,7 @@ class DoctorFinding(Base):
     __tablename__ = "doctor_findings"
 
     id                  = Column(Integer, primary_key=True, index=True)
+    tenant_id           = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     report_id           = Column(Integer, ForeignKey("doctor_reports.id", ondelete="CASCADE"), nullable=False, index=True)
     rule_id             = Column(Text, nullable=False)
     severity            = Column(Text, nullable=False)      # critical / warning / info
@@ -497,6 +533,316 @@ class DoctorFinding(Base):
     applied_config_id   = Column(Integer, ForeignKey("pipeline_configs.id"), nullable=True)
     verification_run_id = Column(Integer, ForeignKey("eval_runs.id"), nullable=True)
     created_at          = Column(DateTime, default=datetime.utcnow)
+
+
+# ── Stage 1: Auth Models ──────────────────────────────────────────────────────
+
+class Tenant(Base):
+    __tablename__ = "tenants"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(Text, nullable=False)
+    slug = Column(Text, nullable=False, unique=True, index=True)
+    plan = Column(Text, nullable=False, default="free")
+    status = Column(Text, nullable=False, default="active")
+    limits = Column(JSONB, nullable=False, default=dict)
+    support_access_until = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(Text, nullable=False, unique=True)
+    email_verified_at = Column(DateTime, nullable=True)
+    password_hash = Column(Text, nullable=False)
+    display_name = Column(Text, nullable=False)
+    status = Column(Text, nullable=False, default="active")
+    is_platform_admin = Column(Boolean, nullable=False, default=False)
+    failed_login_count = Column(Integer, nullable=False, default=0)
+    locked_until = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_login_at = Column(DateTime, nullable=True)
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class SessionRecord(Base):
+    __tablename__ = "sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True)
+    token_hash = Column(Text, nullable=False, unique=True, index=True)
+    csrf_token_hash = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    idle_expires_at = Column(DateTime, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    ip = Column(Text, nullable=True)
+    user_agent = Column(Text, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+
+class EmailToken(Base):
+    __tablename__ = "email_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True)
+    purpose = Column(Text, nullable=False)
+    email = Column(Text, nullable=False)
+    role = Column(Text, nullable=True)
+    token_hash = Column(Text, nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class MfaTotp(Base):
+    __tablename__ = "mfa_totp"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    secret_ciphertext = Column(Text, nullable=False)
+    confirmed_at = Column(DateTime, nullable=True)
+    recovery_code_hashes = Column(JSONB, nullable=False, default=list)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AuthEvent(Base):
+    __tablename__ = "auth_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ts = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    event = Column(Text, nullable=False)
+    ip = Column(Text, nullable=True)
+    user_agent = Column(Text, nullable=True)
+    details = Column(JSONB, nullable=False, default=dict)
+
+
+# ── Stage 3 Table Models ─────────────────────────────────────────────────────────
+
+class Space(Base):
+    __tablename__ = "spaces"
+    __table_args__ = (UniqueConstraint("tenant_id", "slug", name="uq_spaces_tenant_slug"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(Text, nullable=False)
+    slug = Column(Text, nullable=False, index=True)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class SpaceSource(Base):
+    __tablename__ = "space_sources"
+    __table_args__ = (UniqueConstraint("space_id", "source_id", name="uq_space_sources_space_source"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    space_id = Column(Integer, ForeignKey("spaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_id = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class Assistant(Base):
+    __tablename__ = "assistants"
+    __table_args__ = (UniqueConstraint("tenant_id", "slug", name="uq_assistants_tenant_slug"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(Text, nullable=False)
+    slug = Column(Text, nullable=False, index=True)
+    description = Column(Text, nullable=True)
+    system_prompt = Column(Text, nullable=True)
+    model = Column(Text, nullable=False, default="gemini-3.5-flash-lite")
+    retrieval_k = Column(Integer, nullable=False, default=5)
+    min_score = Column(Float, nullable=False, default=0.3)
+    strategy = Column(Text, nullable=False, default="hybrid")
+    answer_type = Column(Text, nullable=False, default="grounded")
+    is_public = Column(Boolean, nullable=False, default=False)
+    allowed_origins = Column(TextArray, nullable=False, default=list)
+    user_token_config = Column(JSONB, nullable=False, default=dict)
+    rate_limit_rpm = Column(Integer, nullable=False, default=60)
+    rate_limit_rpd = Column(Integer, nullable=False, default=1000)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AssistantSpace(Base):
+    __tablename__ = "assistant_spaces"
+    __table_args__ = (UniqueConstraint("assistant_id", "space_id", name="uq_assistant_spaces_pair"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    assistant_id = Column(Integer, ForeignKey("assistants.id", ondelete="CASCADE"), nullable=False, index=True)
+    space_id = Column(Integer, ForeignKey("spaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    key_hash = Column(String(64), nullable=False, unique=True, index=True)
+    key_prefix = Column(String(16), nullable=False)
+    name = Column(Text, nullable=False)
+    kind = Column(String(4), nullable=False)  # 'pk' or 'sk'
+    allowed_origins = Column(TextArray, nullable=False, default=list)
+    rate_limit_rpm = Column(Integer, nullable=False, default=60)
+    expires_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_used_at = Column(DateTime, nullable=True)
+
+
+class ChatSession(Base):
+    __tablename__ = "chat_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    api_key_id = Column(Integer, ForeignKey("api_keys.id", ondelete="CASCADE"), nullable=True, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    origin = Column(Text, nullable=True)
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class RateLimitEvent(Base):
+    __tablename__ = "rate_limit_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    bucket_key = Column(String(128), nullable=False, index=True)
+    window_minute = Column(DateTime, nullable=False, index=True)
+    request_count = Column(Integer, nullable=False, default=1)
+
+
+# ── Stage A: Connectors & Vault Models ────────────────────────────────────────
+
+class TenantKey(Base):
+    """Per-tenant data key encrypted by master key (envelope encryption)."""
+    __tablename__ = "tenant_keys"
+    __table_args__ = (UniqueConstraint("tenant_id", "master_key_id", name="uq_tenant_keys_tenant_master"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    encrypted_data_key = Column(LargeBinary, nullable=False)
+    data_key_nonce = Column(LargeBinary, nullable=False)
+    master_key_id = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class Connector(Base):
+    """External data connector configuration and secret references."""
+    __tablename__ = "connectors"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    type = Column(Text, nullable=False)  # 'postgres', etc.
+    name = Column(Text, nullable=False)
+    space_id = Column(Integer, ForeignKey("spaces.id", ondelete="SET NULL"), nullable=True, index=True)
+    config = Column(JSONB, nullable=False, default=dict)
+    secret_ciphertext = Column(LargeBinary, nullable=False)
+    secret_nonce = Column(LargeBinary, nullable=False)
+    key_id = Column(Text, nullable=False)
+    secret_fingerprint = Column(Text, nullable=False)
+    status = Column(Text, nullable=False, default="active")  # 'active', 'paused', 'error'
+    schedule = Column(Text, nullable=False, default="manual")  # 'manual', 'hourly', 'daily'
+    last_sync_at = Column(DateTime, nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class SyncRun(Base):
+    """Sync execution run for a connector."""
+    __tablename__ = "sync_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    connector_id = Column(Integer, ForeignKey("connectors.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    finished_at = Column(DateTime, nullable=True)
+    status = Column(Text, nullable=False)  # 'running', 'success', 'failed'
+    stats = Column(JSONB, nullable=False, default=lambda: {"added": 0, "changed": 0, "removed": 0, "unchanged": 0})
+    error = Column(Text, nullable=True)
+    source_version_ids = Column(JSONB, nullable=False, default=list)
+
+
+class ConnectorAudit(Base):
+    """Audit log for connector changes, secrets access, and sync operations."""
+    __tablename__ = "connector_audit"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    connector_id = Column(Integer, ForeignKey("connectors.id", ondelete="CASCADE"), nullable=True, index=True)
+    event = Column(Text, nullable=False)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    details = Column(JSONB, nullable=False, default=dict)
+    ts = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# ── Stage D: Semantic Layer Models ───────────────────────────────────────────
+
+class SemanticTable(Base):
+    """Catalog table metadata with access class and row-level ownership mapping."""
+    __tablename__ = "semantic_tables"
+    __table_args__ = (UniqueConstraint("tenant_id", "table_name", name="uq_semantic_tables_tenant_name"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    source_id = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=True, index=True)
+    table_name = Column(Text, nullable=False)
+    access_class = Column(Text, nullable=False, default="private")  # 'public', 'user_scoped', 'private'
+    owner_key_column = Column(Text, nullable=True)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class SemanticColumn(Base):
+    """Catalog column metadata with synonyms and dimensional semantics."""
+    __tablename__ = "semantic_columns"
+    __table_args__ = (UniqueConstraint("table_id", "column_name", name="uq_semantic_columns_table_col"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    table_id = Column(Integer, ForeignKey("semantic_tables.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    column_name = Column(Text, nullable=False)
+    data_type = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    synonyms = Column(TextArray, nullable=False, default=list)
+    is_dimension = Column(Boolean, nullable=False, default=False)
+    is_measure = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class Metric(Base):
+    """Calculated metric with aggregation formula and access class."""
+    __tablename__ = "metrics"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_metrics_tenant_name"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    name = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    formula = Column(Text, nullable=False)
+    table_id = Column(Integer, ForeignKey("semantic_tables.id", ondelete="CASCADE"), nullable=True, index=True)
+    access_class = Column(Text, nullable=False, default="private")  # 'public', 'user_scoped', 'private'
+    filters = Column(JSONB, nullable=False, default=dict)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 # ── Init ──────────────────────────────────────────────────────────────────────
@@ -526,7 +872,7 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
     # Apply each SQL migration in order (all use IF NOT EXISTS / ON CONFLICT)
-    for fname in ("002_phase2.sql", "003_phase3.sql", "004_phase4.sql", "005_phase5.sql", "006_phase6.sql", "007_phase6b.sql", "008_phase7_eval.sql", "009_phase7_doctor.sql", "010_phase7_1.sql", "011_phase8_1.sql"):
+    for fname in ("002_phase2.sql", "003_phase3.sql", "004_phase4.sql", "005_phase5.sql", "006_phase6.sql", "007_phase6b.sql", "008_phase7_eval.sql", "009_phase7_doctor.sql", "010_phase7_1.sql", "011_phase8_1.sql", "012_auth.sql", "013_tenants_rls.sql", "014_spaces_assistants_keys.sql", "015_connectors_vault.sql"):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():
             sql = migration_path.read_text(encoding="utf-8-sig")
@@ -569,10 +915,23 @@ def _split_sql(sql: str) -> list:
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+def set_tenant_context(session: Session, tenant_id: Optional[int] = None) -> None:
+    """
+    Set PostgreSQL configuration locus.tenant_id for the current session.
+    If tenant_id is None, sets sentinel value -1 to fail closed (zero rows returned).
+    """
+    tid_val = str(int(tenant_id)) if (tenant_id is not None and int(tenant_id) > 0) else "-1"
+    try:
+        session.execute(text("SELECT set_config('locus.tenant_id', :tid, false)"), {"tid": tid_val})
+    except Exception:
+        pass
+
+
 def get_db():
     """FastAPI dependency: yields a DB session and closes it after the request."""
     db = SessionLocal()
     try:
+        set_tenant_context(db, None)
         yield db
     finally:
         db.close()

@@ -8,7 +8,7 @@ Falls back to numpy cosine calculation when running tests on SQLite.
 from typing import List, Dict, Any, Optional, Tuple, Set
 import numpy as np
 from sqlalchemy.orm import Session
-from sqlalchemy import text
+from sqlalchemy import text, func
 
 from db import Chunk, IndexRun
 from indexing.embedder import Embedder, get_embedder
@@ -30,17 +30,17 @@ def resolve_index_run_ids(
             return []
         return [run.id]
 
-    resolved = []
-    for sid in source_ids:
-        latest = (
-            db.query(IndexRun)
-            .filter(IndexRun.source_id == sid, IndexRun.status == "completed")
-            .order_by(IndexRun.id.desc())
-            .first()
-        )
-        if latest:
-            resolved.append(latest.id)
-    return resolved
+    if not source_ids:
+        return []
+
+    # Batch query: get max id per source_id in one single query
+    subq = (
+        db.query(IndexRun.source_id, func.max(IndexRun.id).label("max_id"))
+        .filter(IndexRun.source_id.in_(source_ids), IndexRun.status == "completed")
+        .group_by(IndexRun.source_id)
+        .all()
+    )
+    return [row.max_id for row in subq]
 
 
 def retrieve_dense(

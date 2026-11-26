@@ -249,7 +249,7 @@ function ApiReadyAnimation({ hovered }: { hovered: boolean }) {
   return (
     <div className="relative w-12 h-12 flex items-center justify-center overflow-hidden">
       <span className="text-[6.5px] font-mono font-medium text-[#C8F432] whitespace-nowrap bg-black/40 px-1 py-0.5 rounded border border-white/10">
-        {hovered ? text.slice(0, chars) : ">_ SDK"}
+        {hovered ? text.slice(0, chars) : ">_ API"}
         {hovered && chars < text.length && (
           <motion.span
             className="text-white"
@@ -318,9 +318,9 @@ const features: Feature[] = [
   {
     id: "api-ready",
     badge: "06",
-    title: "Production REST & SDK",
+    title: "Developer REST API",
     description:
-      "FastAPI backend with streaming SSE endpoints, Bearer auth, and typed client libraries.",
+      "FastAPI backend with SSE event-stream endpoints and Bearer authentication.",
     Animation: ApiReadyAnimation,
   },
 ];

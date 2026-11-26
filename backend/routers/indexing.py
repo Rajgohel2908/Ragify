@@ -59,7 +59,9 @@ def perform_indexing(
     config.validate_embed_dim(embedder.dimension)
 
     # 1. Create index_runs row in 'running' status
+    t_id = getattr(source, "tenant_id", None) or 1
     run = IndexRun(
+        tenant_id=t_id,
         source_id=source_id,
         source_version=target_version,
         embed_model=config.EMBED_MODEL,
@@ -126,6 +128,7 @@ def perform_indexing(
 
             for c_data, emb in zip(chunks_data, embeddings):
                 chunk_record = Chunk(
+                    tenant_id=t_id,
                     index_run_id=run.id,
                     source_id=source_id,
                     document_id=c_data["document_id"],

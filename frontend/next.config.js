@@ -1,16 +1,70 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Strict Security Headers
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          {
+            key: 'Content-Security-Policy',
+            value: "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://api.fontshare.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.fontshare.com; img-src 'self' data: blob: https:; connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; frame-ancestors 'none';",
+          },
+        ],
+      },
+    ];
+  },
+  // Explicit proxy allowlist (never wide-open)
   async rewrites() {
     const backendUrl = process.env.BACKEND_URL || 'http://127.0.0.1:8000';
     return [
-      {
-        source: '/api/:path*',
-        destination: `${backendUrl}/:path*`,
-      },
+      // Auth routes - support both /api/v1/auth and /auth
+      { source: '/api/v1/auth/:path*', destination: `${backendUrl}/api/v1/auth/:path*` },
+      { source: '/auth/:path*', destination: `${backendUrl}/auth/:path*` },
+      // Public Chat API & Hosted Chat routes
+      { source: '/api/v1/:path*', destination: `${backendUrl}/v1/:path*` },
+      // Spaces & Assistants routes
+      { source: '/api/spaces/:path*', destination: `${backendUrl}/spaces/:path*` },
+      { source: '/api/spaces', destination: `${backendUrl}/spaces` },
+      { source: '/api/assistants/:path*', destination: `${backendUrl}/assistants/:path*` },
+      { source: '/api/assistants', destination: `${backendUrl}/assistants` },
+      { source: '/api/api-keys/:path*', destination: `${backendUrl}/api-keys/:path*` },
+      { source: '/api/api-keys', destination: `${backendUrl}/api-keys` },
+      // Tenant routes
+      { source: '/api/tenants/:path*', destination: `${backendUrl}/tenants/:path*` },
+      // Core RAG & Ingestion routes
+      { source: '/api/sources/:path*', destination: `${backendUrl}/sources/:path*` },
+      { source: '/api/sources', destination: `${backendUrl}/sources` },
+      { source: '/api/documents/:path*', destination: `${backendUrl}/documents/:path*` },
+      { source: '/api/upload', destination: `${backendUrl}/upload` },
+      { source: '/api/reports/:path*', destination: `${backendUrl}/reports/:path*` },
+      { source: '/api/proposals/:path*', destination: `${backendUrl}/proposals/:path*` },
+      { source: '/api/index/:path*', destination: `${backendUrl}/index/:path*` },
+      { source: '/api/index-runs/:path*', destination: `${backendUrl}/index-runs/:path*` },
+      { source: '/api/retrieve/:path*', destination: `${backendUrl}/retrieve/:path*` },
+      { source: '/api/kb-profile', destination: `${backendUrl}/kb-profile` },
+      { source: '/api/pipeline-configs/:path*', destination: `${backendUrl}/pipeline-configs/:path*` },
+      { source: '/api/pipeline-configs', destination: `${backendUrl}/pipeline-configs` },
+      { source: '/api/recommendations/:path*', destination: `${backendUrl}/recommendations/:path*` },
+      { source: '/api/recommendations', destination: `${backendUrl}/recommendations` },
+      { source: '/api/ingest/:path*', destination: `${backendUrl}/ingest/:path*` },
+      { source: '/api/query', destination: `${backendUrl}/query` },
+      { source: '/api/queries/:path*', destination: `${backendUrl}/queries/:path*` },
+      { source: '/api/queries', destination: `${backendUrl}/queries` },
+      { source: '/api/eval/:path*', destination: `${backendUrl}/eval/:path*` },
+      { source: '/api/doctor/:path*', destination: `${backendUrl}/doctor/:path*` },
+      { source: '/api/recommender/:path*', destination: `${backendUrl}/recommender/:path*` },
+      // Connectors & Access routes
+      { source: '/api/v1/connectors/:path*', destination: `${backendUrl}/connectors/:path*` },
+      { source: '/api/v1/connectors', destination: `${backendUrl}/connectors` },
+      { source: '/console/access/:path*', destination: `${backendUrl}/console/access/:path*` },
+      { source: '/console/access', destination: `${backendUrl}/console/access` },
     ];
   },
 };
 
 module.exports = nextConfig;
-

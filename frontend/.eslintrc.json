@@ -1,4 +1,26 @@
 {
-  "extends": "next/core-web-vitals"
+  "extends": "next/core-web-vitals",
+  "overrides": [
+    {
+      "files": [
+        "src/lib/api.ts",
+        "src/app/sources/**/*.tsx",
+        "src/app/ask/**/*.tsx",
+        "src/app/compare/**/*.tsx",
+        "src/app/pipeline/**/*.tsx",
+        "src/app/evaluation/**/*.tsx",
+        "src/app/doctor/**/*.tsx",
+        "src/app/console/**/*.tsx"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Use authFetch() from @/lib/auth (or api.*) instead of raw fetch() so X-Locus-CSRF headers are attached."
+          }
+        ]
+      }
+    }
+  ]
 }
-

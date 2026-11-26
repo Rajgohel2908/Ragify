@@ -8,9 +8,8 @@ import { ArrowUpRight } from "lucide-react";
 const navLinks = [
   { label: "Features", href: "#features" },
   { label: "How it Works", href: "#how-it-works" },
-  { label: "Vector DB", href: "#vector-viewer" },
-  { label: "Playground", href: "#playground" },
   { label: "Use Cases", href: "#use-cases" },
+  { label: "Docs", href: "/docs" },
 ];
 
 export default function Navbar() {
@@ -95,16 +94,22 @@ export default function Navbar() {
             ))}
           </div>
 
-          {/* Principle 13: Fitts's Law + Principle 1: Squash & Stretch + Principle 2: Anticipation */}
+          {/* Action buttons */}
           <div className="flex items-center gap-2">
-            <Link href="/sources">
+            <Link
+              href="/login"
+              className="px-3.5 py-2 text-xs font-medium text-white/75 hover:text-white transition-colors"
+            >
+              Sign In
+            </Link>
+            <Link href="/signup">
               <motion.button
                 whileHover={{ scale: 1.03 }}
                 whileTap={{ scaleX: 1.05, scaleY: 0.92 }}
                 transition={{ type: "spring", stiffness: 500, damping: 22 }}
                 className="group relative bg-[#C8F432] text-black text-xs font-semibold px-4 py-2.5 rounded-full font-body hover:brightness-110 active:brightness-95 transition-all shadow-[0_0_20px_rgba(200,244,50,0.3)] flex items-center gap-1.5 cursor-pointer overflow-hidden"
               >
-                <span>Launch Studio</span>
+                <span>Get Started</span>
                 {/* Principle 2: Anticipation windup — arrow pulls back slightly then drives forward */}
                 <motion.div
                   className="flex items-center"

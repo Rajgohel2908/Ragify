@@ -3,17 +3,14 @@ import "./globals.css";
 import AppShell from "@/components/AppShell";
 
 export const metadata: Metadata = {
-  title: "LOCUS — Train, Embed, Retrieve",
+  title: "LOCUS — AI Assistant Built From Your Files",
   description:
-    "LOCUS — Place where knowledge lives. Train, embed, retrieve your files into RAG.",
+    "LOCUS — Turn your PDFs, spreadsheets, Word files, and website links into an AI assistant you can share.",
   keywords: [
     "LOCUS",
-    "RAG",
-    "Vector Database",
-    "Embedding",
-    "Retrieval",
-    "Knowledge Engine",
-    "Qdrant",
+    "AI Assistant",
+    "Knowledge Base",
+    "Document Chat",
   ],
   authors: [{ name: "LOCUS Team" }],
   icons: {
@@ -27,9 +24,9 @@ export const metadata: Metadata = {
   },
   manifest: "/site.webmanifest",
   openGraph: {
-    title: "LOCUS — Train, Embed, Retrieve",
+    title: "LOCUS — AI Assistant Built From Your Files",
     description:
-      "LOCUS — Place where knowledge lives. Train, embed, retrieve your files into RAG.",
+      "Turn your PDFs, spreadsheets, Word files, and website links into an AI assistant you can share.",
     url: "https://locus.ai",
     siteName: "LOCUS",
     images: [
@@ -45,9 +42,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "LOCUS — Train, Embed, Retrieve",
+    title: "LOCUS — AI Assistant Built From Your Files",
     description:
-      "LOCUS — Place where knowledge lives. Train, embed, retrieve your files into RAG.",
+      "Turn your PDFs, spreadsheets, Word files, and website links into an AI assistant you can share.",
     images: ["/apple-touch-icon.png"],
   },
 };

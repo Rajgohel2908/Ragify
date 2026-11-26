@@ -38,3 +38,13 @@ rank-bm25==0.2.2
 # Config & utilities
 python-dotenv==1.2.2
 pydantic==2.12.5
+
+# Authentication & Security
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+zxcvbn==4.5.0
+pyotp==2.12.0
+cryptography==50.0.2
+email-validator==2.4.0
+dnspython==2.9.2
+pyjwt==2.6.0

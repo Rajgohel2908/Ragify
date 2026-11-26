@@ -4,10 +4,10 @@ import { motion } from "framer-motion";
 import { Star } from "lucide-react";
 
 const footerLinks = [
-  { label: "Documentation", href: "#features" },
-  { label: "Vector Studio", href: "/playground" },
-  { label: "Architecture", href: "#how-it-works" },
-  { label: "Open Source", href: "#open-source" },
+  { label: "Documentation", href: "/docs" },
+  { label: "Features", href: "#features" },
+  { label: "How it Works", href: "#how-it-works" },
+  { label: "Use Cases", href: "#use-cases" },
 ];
 
 function GitHubStarButton() {
@@ -86,11 +86,11 @@ export default function Footer() {
         {/* Bottom row */}
         <div className="mt-12 pt-6 border-t border-white/5 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-[11px] text-white/30 font-mono text-center sm:text-left">
-            &copy; 2024 LOCUS &bull; Place where knowledge lives &bull; Open source under MIT.
+            &copy; 2026 LOCUS &bull; Place where knowledge lives.
           </p>
           <div className="flex items-center gap-2 text-[11px] font-mono text-white/40">
             <span className="w-1.5 h-1.5 rounded-full bg-[#C8F432] animate-pulse" />
-            <span>PostgreSQL pgvector • Gemini • FastAPI</span>
+            <span>Powered by Google Gemini</span>
           </div>
         </div>
       </div>

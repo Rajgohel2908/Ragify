@@ -12,6 +12,7 @@ import {
   ArrowRight,
   Database,
   ExternalLink,
+  Trash2,
 } from "lucide-react";
 import { api, SourceItem } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
@@ -30,6 +31,7 @@ export default function SourcesPage() {
   const [urlInput, setUrlInput] = useState<string>("");
   const [maxPages, setMaxPages] = useState<number>(10);
   const [ingesting, setIngesting] = useState<boolean>(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   // Toast state
   const [toast, setToast] = useState<{
@@ -110,6 +112,26 @@ export default function SourcesPage() {
       });
     } finally {
       setIngesting(false);
+    }
+  }
+
+  async function handleDeleteSource(sourceId: number, sourceName: string) {
+    if (!confirm(`Permanently delete "${sourceName}" and all indexed data?`)) return;
+    try {
+      setDeletingId(sourceId);
+      await api.deleteSource(sourceId);
+      await loadSources();
+      setToast({
+        message: `Deleted "${sourceName}"`,
+        type: "success",
+      });
+    } catch (err: any) {
+      setToast({
+        message: err.message || "Failed to delete source.",
+        type: "error",
+      });
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -349,21 +371,33 @@ export default function SourcesPage() {
                       </td>
                       <td className="py-4 px-6 text-xs text-muted font-mono">
                         {isStructured ? (
-                          <span>{s.records_count ?? "n/a"} rows</span>
+                          <span>{(s as any).records_count ?? (s as any).record_count ?? "n/a"} rows</span>
                         ) : (
-                          <span>{s.documents_count ?? "n/a"} docs</span>
+                          <span>{(s as any).documents_count ?? (s as any).document_count ?? "n/a"} docs</span>
                         )}
                       </td>
                       <td className="py-4 px-6 text-xs text-muted font-mono">
                         {s.created_at ? new Date(s.created_at).toLocaleDateString() : "n/a"}
                       </td>
                       <td className="py-4 px-6 text-right">
-                        <Link
-                          href={`/sources/${s.id}`}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-electric hover:underline"
-                        >
-                          Details <ArrowRight className="w-3.5 h-3.5" />
-                        </Link>
+                        <div className="inline-flex items-center gap-3">
+                          <Link
+                            href={`/sources/${s.id}`}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-electric hover:underline"
+                          >
+                            Details <ArrowRight className="w-3.5 h-3.5" />
+                          </Link>
+                          <button
+                            type="button"
+                            disabled={deletingId === s.id}
+                            onClick={() => handleDeleteSource(s.id, s.name)}
+                            className="p-1.5 rounded-lg text-muted hover:text-crimson hover:bg-crimson/10 transition-colors disabled:opacity-40"
+                            title={`Delete ${s.name}`}
+                            aria-label={`Delete ${s.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
