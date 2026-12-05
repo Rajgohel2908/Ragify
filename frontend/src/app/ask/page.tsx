@@ -80,8 +80,8 @@ export default function WorkspaceChatPage() {
   const [selectedSourceIds, setSelectedSourceIds] = useState<number[]>([]);
   const [scopePickerOpen, setScopePickerOpen] = useState(false);
 
-  // Sidebar & Editing
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Sidebar & Editing (closed by default on mobile; auto-opened on desktop post-mount)
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [threadSearch, setThreadSearch] = useState("");
   const [editingThreadId, setEditingThreadId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -130,11 +130,17 @@ export default function WorkspaceChatPage() {
   };
 
   useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth >= 768) {
+      setSidebarOpen(true);
+    }
     loadInitialData();
   }, []);
 
   const selectThread = async (threadId: number) => {
     setActiveThreadId(threadId);
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
     setLoadingMessages(true);
     try {
       const res = await authFetch(`/api/workspace-chat/threads/${threadId}`);
@@ -159,6 +165,9 @@ export default function WorkspaceChatPage() {
     setSelectedSpaceId(null);
     setSelectedSourceIds([]);
     setInput("");
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
   };
 
   const handleUpdateScope = async (
@@ -394,7 +403,7 @@ export default function WorkspaceChatPage() {
               </div>
 
               {!isEditing && (
-                <div className="hidden group-hover:flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                <div className="flex md:hidden md:group-hover:flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
                     onClick={() => {
@@ -424,19 +433,37 @@ export default function WorkspaceChatPage() {
   };
 
   return (
-    <div className="h-[calc(100vh-5.5rem)] max-w-7xl mx-auto flex rounded-2xl border border-[#1E1E22] bg-[#080808] overflow-hidden shadow-2xl relative">
-      {/* Left History Sidebar */}
+    <div className="h-[calc(100dvh-5.25rem)] md:h-[calc(100vh-5.5rem)] max-w-7xl mx-auto flex rounded-2xl border border-[#1E1E22] bg-[#080808] overflow-hidden shadow-2xl relative">
+      {/* Mobile Backdrop for History Drawer */}
       {sidebarOpen && (
-        <aside className="w-64 sm:w-72 border-r border-[#1E1E22] bg-[#0B0B0D] flex flex-col shrink-0">
+        <div
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm z-30 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Left History Sidebar (Slide-over drawer on mobile, inline on desktop) */}
+      {sidebarOpen && (
+        <aside className="fixed md:static inset-y-0 left-0 z-40 w-72 max-w-[85vw] border-r border-[#1E1E22] bg-[#0B0B0D] flex flex-col shrink-0 shadow-2xl md:shadow-none">
           <div className="p-3 border-b border-[#1E1E22] space-y-2.5">
-            <button
-              type="button"
-              onClick={handleNewChat}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-colors cursor-pointer shadow-[0_0_15px_rgba(200,244,50,0.12)]"
-            >
-              <Plus className="w-4 h-4" />
-              New Chat
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleNewChat}
+                className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-colors cursor-pointer shadow-[0_0_15px_rgba(200,244,50,0.12)]"
+              >
+                <Plus className="w-4 h-4" />
+                New Chat
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                className="md:hidden p-2 rounded-xl bg-[#131316] border border-[#1E1E22] text-muted hover:text-white"
+                aria-label="Close History"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
@@ -477,12 +504,12 @@ export default function WorkspaceChatPage() {
       {/* Main Chat Area */}
       <div className="flex-1 flex flex-col min-w-0 bg-[#080808]">
         {/* Top Chat Header */}
-        <header className="h-14 px-4 border-b border-[#1E1E22] bg-[#0E0E10] flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="h-14 px-3 sm:px-4 border-b border-[#1E1E22] bg-[#0E0E10] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setSidebarOpen((p) => !p)}
-              className="p-1.5 rounded-lg bg-[#131316] border border-[#1E1E22] text-muted hover:text-white transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg bg-[#131316] border border-[#1E1E22] text-muted hover:text-white transition-colors cursor-pointer shrink-0"
               title="Toggle Chat History"
             >
               <PanelLeft className="w-4 h-4" />
@@ -493,31 +520,31 @@ export default function WorkspaceChatPage() {
                   ? threads.find((t) => t.id === activeThreadId)?.title || "Workspace Chat"
                   : "New Workspace Chat"}
               </h1>
-              <p className="text-[11px] text-muted truncate">
+              <p className="hidden sm:block text-[11px] text-muted truncate">
                 Chat directly with your uploaded knowledge base
               </p>
             </div>
           </div>
 
           {/* Scope Picker Button */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               type="button"
               onClick={() => setScopePickerOpen((p) => !p)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#131316] border border-[#1E1E22] hover:border-[#C8F432]/50 text-xs text-white transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#131316] border border-[#1E1E22] hover:border-[#C8F432]/50 text-xs text-white transition-colors cursor-pointer"
             >
               {scopeMode === "space" ? (
-                <Folder className="w-3.5 h-3.5 text-[#C8F432]" />
+                <Folder className="w-3.5 h-3.5 text-[#C8F432] shrink-0" />
               ) : scopeMode === "sources" ? (
-                <FileText className="w-3.5 h-3.5 text-electric" />
+                <FileText className="w-3.5 h-3.5 text-electric shrink-0" />
               ) : (
-                <Globe className="w-3.5 h-3.5 text-[#C8F432]" />
+                <Globe className="w-3.5 h-3.5 text-[#C8F432] shrink-0" />
               )}
-              <span className="max-w-[140px] sm:max-w-[200px] truncate">{activeScopeLabel}</span>
+              <span className="max-w-[110px] sm:max-w-[200px] truncate">{activeScopeLabel}</span>
             </button>
 
             {scopePickerOpen && (
-              <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-[#0E0E10] border border-[#27272A] shadow-2xl p-3 z-30 space-y-3 text-xs">
+              <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-72 max-w-xs rounded-2xl bg-[#0E0E10] border border-[#27272A] shadow-2xl p-3 z-30 space-y-3 text-xs">
                 <div className="flex items-center justify-between pb-2 border-b border-[#1E1E22]">
                   <span className="font-heading font-semibold text-white">Knowledge Scope</span>
                   <button
@@ -767,8 +794,8 @@ export default function WorkspaceChatPage() {
               </button>
             </div>
             <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] font-mono text-muted">
-              <span>Press Enter to send &bull; Shift+Enter for new line</span>
-              <span>Click any [chunk] badge to inspect exact evidence</span>
+              <span className="hidden sm:inline">Press Enter to send &bull; Shift+Enter for new line</span>
+              <span>Tap any [chunk] badge to inspect evidence</span>
             </div>
           </div>
         </div>
