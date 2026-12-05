@@ -1,5 +1,5 @@
 """
-backend/tests/test_vault.py — Comprehensive tests for Locus Vault envelope encryption:
+backend/tests/test_vault.py — Comprehensive tests for Ragify Vault envelope encryption:
 - AES-256-GCM envelope encryption
 - AAD enforcement: ciphertext cannot be decrypted if tenant_id, connector_id, or purpose changes
 - Wrong tenant cannot decrypt another tenant's secrets

@@ -4,9 +4,9 @@ backend/scripts/make_client_db.py — Synthetic client test database and roles s
 Creates:
 - Database: client_test_db (on PostgreSQL 8887)
 - Roles:
-  - client_superuser: elevated SUPERUSER role (must be REFUSED by Locus)
-  - client_writer: role with write permissions (must be REFUSED by Locus)
-  - client_readonly: least-privilege role with only SELECT on 4 tables (must be ACCEPTED by Locus)
+  - client_superuser: elevated SUPERUSER role (must be REFUSED by Ragify)
+  - client_writer: role with write permissions (must be REFUSED by Ragify)
+  - client_readonly: least-privilege role with only SELECT on 4 tables (must be ACCEPTED by Ragify)
 - Tables:
   - customers (id, name, email, created_at)
   - orders (id, customer_id, amount, order_date)

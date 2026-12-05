@@ -17,7 +17,7 @@
 }
 
 /*
- * LOCUS — Wine Burgundy theme tokens.
+ * Ragify — Wine Burgundy theme tokens.
  * Values are space-separated RGB channels so Tailwind opacity modifiers
  * (e.g. bg-primary/10) work: rgb(var(--primary) / <alpha>).
  * Dark is the default, also used before the theme script runs.

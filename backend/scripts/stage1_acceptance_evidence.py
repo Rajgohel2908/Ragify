@@ -76,7 +76,7 @@ def main():
         "email": "stage1_demo@locusapp.io",
         "password": "UltraSecureP@ssword2026!",
         "display_name": "Stage One Lead",
-        "tenant_name": "Locus Demo Org",
+        "tenant_name": "Ragify Demo Org",
     }
     t0 = time.perf_counter()
     res = client.post("/api/v1/auth/signup", json=signup_payload)

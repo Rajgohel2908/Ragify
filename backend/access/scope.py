@@ -1,6 +1,6 @@
 """
 backend/access/scope.py — Scope resolver and access boundary.
-Stage C of LOCUS Connections.
+Stage C of Ragify Connections.
 
 Controls what data classes ('public', 'user_scoped', 'private') each caller can reach
 and enforces row-level ownership on user_scoped tables.

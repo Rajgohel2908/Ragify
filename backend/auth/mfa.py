@@ -44,7 +44,7 @@ def decrypt_mfa_secret(secret_ciphertext: str) -> str:
     return cipher.decrypt(secret_ciphertext.encode("utf-8")).decode("utf-8")
 
 
-def generate_totp_setup(email: str, issuer: str = "LOCUS") -> Tuple[str, str]:
+def generate_totp_setup(email: str, issuer: str = "Ragify") -> Tuple[str, str]:
     """
     Generate a new TOTP base32 secret and provisioning URI.
     Returns: (secret, provisioning_uri)

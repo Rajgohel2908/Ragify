@@ -243,7 +243,7 @@ export default function HostedChatPage() {
         <div className="max-w-3xl mx-auto flex items-center justify-center gap-1.5 mt-2">
           <LocusMark size={14} className="opacity-70" />
           <p className="text-[11px] text-subtle">
-            Powered by <span className="text-fg/90 font-medium">LOCUS</span> &bull; Verified AI Assistant
+            Powered by <span className="text-fg/90 font-medium">Ragify</span> &bull; Verified AI Assistant
           </p>
         </div>
       </footer>

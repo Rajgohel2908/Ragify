@@ -200,7 +200,7 @@ const steps = [
     stepNumber: "01",
     title: "Upload & Connect Files",
     description:
-      "Upload your PDFs, documents, spreadsheets, or link live websites. LOCUS extracts clean, readable text automatically—no manual formatting cleanup needed.",
+      "Upload your PDFs, documents, spreadsheets, or link live websites. Ragify extracts clean, readable text automatically—no manual formatting cleanup needed.",
     icon: FileUp,
     animation: <IngestionProgress />,
   },
@@ -374,7 +374,7 @@ export default function HowItWorks() {
             STEP-BY-STEP PIPELINE
           </div>
           <h2 className="text-3xl md:text-4xl font-heading font-bold text-fg tracking-tight">
-            How LOCUS indexes knowledge
+            How Ragify indexes knowledge
           </h2>
           <p className="mt-3 text-fg/50 font-body text-sm md:text-base leading-relaxed">
             Three deterministic stages: from raw heterogeneous documents to citation-backed intelligence.

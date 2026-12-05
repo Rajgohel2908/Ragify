@@ -1,5 +1,5 @@
 """
-stage2_acceptance_evidence.py - Collects raw Stage 2 acceptance outputs for Locus RLS.
+stage2_acceptance_evidence.py - Collects raw Stage 2 acceptance outputs for Ragify RLS.
 """
 import os
 import sys

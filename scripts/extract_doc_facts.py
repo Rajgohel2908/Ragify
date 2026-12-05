@@ -1,5 +1,5 @@
 """
-scripts/extract_doc_facts.py — Code-derived Facts Registry for Locus Documentation.
+scripts/extract_doc_facts.py — Code-derived Facts Registry for Ragify Documentation.
 
 Imports backend code directly to ensure all documented numbers, limits, prefixes,
 and algorithms are 100% true to the codebase and never manually fabricated.

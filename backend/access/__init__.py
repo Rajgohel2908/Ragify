@@ -1,6 +1,6 @@
 """
 backend/access — Data Access Model, End-User Tokens & Scope Resolution.
-Stage C of LOCUS Connections.
+Stage C of Ragify Connections.
 """
 from access.tokens import (
     UserTokenConfig,

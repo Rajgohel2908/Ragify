@@ -1,6 +1,6 @@
 """
 backend/access/tokens.py — End-user token verification.
-Stage C of LOCUS Connections.
+Stage C of Ragify Connections.
 
 Supports RS256, ES256, EdDSA (and HS256 strictly in dev/test with ALLOW_INSECURE_DEV_TOKENS=1).
 Validates exp, nbf, iss, aud. Fails closed with TokenValidationError.
@@ -38,7 +38,7 @@ class UserTokenConfig(BaseModel):
     public_key: Optional[str] = None       # PEM encoded public key or secret for HS256
     jwks_url: Optional[str] = None         # Remote JWKS endpoint
     user_id_claim: str = "sub"             # Claim representing the user ID (e.g. sub, uid, customer_id)
-    claims_map: Optional[Dict[str, str]] = None  # Mapping of client claims to Locus claims
+    claims_map: Optional[Dict[str, str]] = None  # Mapping of client claims to Ragify claims
 
 
 @dataclass

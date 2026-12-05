@@ -406,7 +406,7 @@ function FeatureCard({
 
         {/* Bottom subtle baseline status */}
         <div className="mt-5 pt-3.5 border-t border-fg/[0.05] flex items-center justify-between text-[11px] font-mono text-fg/30">
-          <span className="group-hover:text-fg/50 transition-colors">LOCUS CORE</span>
+          <span className="group-hover:text-fg/50 transition-colors">Ragify CORE</span>
           <span className="text-primary/80 opacity-0 group-hover:opacity-100 transition-opacity duration-200">Active</span>
         </div>
       </div>

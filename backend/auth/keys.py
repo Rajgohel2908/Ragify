@@ -1,5 +1,5 @@
 """
-keys.py — API key issuance, hashing, and validation for Locus.
+keys.py — API key issuance, hashing, and validation for Ragify.
 
 Key formats:
 - Publishable: locus_pk_<base62> (client-side, restricted to allowed_origins)

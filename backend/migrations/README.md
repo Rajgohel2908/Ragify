@@ -1,8 +1,8 @@
 # backend/migrations/README.md
 
-## How Migrations Work in LOCUS
+## How Migrations Work in Ragify
 
-LOCUS uses a **hybrid migration strategy**: SQLAlchemy ORM `create_all` for Phase 1 tables, then ordered SQL files for subsequent phases.
+Ragify uses a **hybrid migration strategy**: SQLAlchemy ORM `create_all` for Phase 1 tables, then ordered SQL files for subsequent phases.
 
 ---
 

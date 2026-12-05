@@ -1,6 +1,6 @@
 """
 backend/semantic/executor.py — Deterministic Scoped Semantic Executor.
-Stage D of LOCUS Connections.
+Stage D of Ragify Connections.
 
 Executes semantic queries and metrics with strict data access enforcement:
 - Public: accessible by anyone.

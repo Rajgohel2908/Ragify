@@ -140,7 +140,7 @@ def setup_redteam_environment(db, tenant_id=1):
 
 def run_redteam_suite():
     print("=" * 80)
-    print("LOCUS CONNECTIONS: DATA ACCESS & ROW-LEVEL RED-TEAM SUITE")
+    print("Ragify CONNECTIONS: DATA ACCESS & ROW-LEVEL RED-TEAM SUITE")
     print("=" * 80)
 
     engine, db = get_test_db()

@@ -1,5 +1,5 @@
 """
-backend/scripts/make_test_user_token.py — Generate test JWT tokens for Locus end-user testing.
+backend/scripts/make_test_user_token.py — Generate test JWT tokens for Ragify end-user testing.
 Supports generating valid, expired, wrong-aud, wrong-iss, and tampered tokens.
 """
 import argparse
@@ -72,7 +72,7 @@ def create_token(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate test end-user JWT for Locus")
+    parser = argparse.ArgumentParser(description="Generate test end-user JWT for Ragify")
     parser.add_argument("--sub", default="user_123", help="Subject user ID")
     parser.add_argument("--alg", default="RS256", choices=["RS256", "HS256"], help="Algorithm")
     parser.add_argument("--secret", default="dev-secret-key-12345678901234567890", help="Secret for HS256")

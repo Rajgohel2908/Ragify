@@ -297,7 +297,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
           transition={{ duration: 0.3, delay: 0.15 }}
           className="bg-primary/10 border border-primary/30 p-2.5 rounded-xl rounded-tr-sm text-xs font-mono text-fg max-w-[90%] ml-auto"
         >
-          <span className="text-primary font-semibold">LOCUS:</span> Our team is online Monday–Saturday, 9 AM to 6 PM IST.
+          <span className="text-primary font-semibold">Ragify:</span> Our team is online Monday–Saturday, 9 AM to 6 PM IST.
           <span className="block mt-1 text-[10px] text-primary/70">From: help-center.pdf</span>
         </motion.div>
       </div>

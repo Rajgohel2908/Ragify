@@ -1,7 +1,7 @@
-# LOCUS PHASES 1–4 APPLICATION SECURITY & QA AUDIT REPORT
+# Ragify PHASES 1–4 APPLICATION SECURITY & QA AUDIT REPORT
 
 **Date:** 2026-10-15  
-**Target:** LOCUS RAG Backend (FastAPI + PostgreSQL 16 pgvector)  
+**Target:** Ragify RAG Backend (FastAPI + PostgreSQL 16 pgvector)  
 **Assessor:** Senior Application Security Engineer & QA Lead  
 **Scope:** Phases 1–4 (File Ingestion & Profiling, Canonical Store & Web Ingestion, Cleaning & Versioning, Baseline Dense RAG)  
 **Environment:** Isolated test instance on port 8001 against test database `ragstudio_test`.
@@ -10,7 +10,7 @@
 
 ## 1. Executive Summary
 
-A comprehensive, adversarial Application Security and QA evaluation was conducted across all four development phases of the LOCUS backend. Testing covered dynamic penetration tests, input fuzzing, SSRF edge cases, transactional data immutability verification, adversarial prompt injection defense, vector index integrity, and static analysis (Bandit, pip-audit, Git secrets scanning).
+A comprehensive, adversarial Application Security and QA evaluation was conducted across all four development phases of the Ragify backend. Testing covered dynamic penetration tests, input fuzzing, SSRF edge cases, transactional data immutability verification, adversarial prompt injection defense, vector index integrity, and static analysis (Bandit, pip-audit, Git secrets scanning).
 
 | Total Tests | PASS | FAIL (Vulnerabilities / Bugs) | BLOCKED | PASS Rate |
 | :---: | :---: | :---: | :---: | :---: |

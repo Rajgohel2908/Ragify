@@ -15,10 +15,10 @@ interface LocusLogoProps {
   tagline?: boolean;
 }
 
-/** LOCUS mark — same geometry as /locus-icon.svg, drawn inline so it follows the theme. */
+/** Ragify mark — same geometry as /locus-icon.svg, drawn inline so it follows the theme. */
 export function LocusMark({ size = 32, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg viewBox="0 0 48 48" width={size} height={size} fill="none" role="img" aria-label="LOCUS" className={`text-fg ${className}`}>
+    <svg viewBox="0 0 48 48" width={size} height={size} fill="none" role="img" aria-label="Ragify" className={`text-fg ${className}`}>
       <circle cx="24" cy="24" r="21.5" stroke="currentColor" strokeOpacity="0.9" strokeWidth="1" />
       <circle cx="24" cy="24" r="11" stroke="currentColor" strokeOpacity="0.4" strokeWidth="0.5" />
       <circle cx="24" cy="24" r="4" className="fill-primary" />
@@ -34,7 +34,7 @@ export function LocusWordmark({
   size = "md",
   className = "",
 }: LocusWordmarkProps) {
-  // Proportions tuned specifically for Niconne 'L' + Satoshi 'OCUS'
+  // Proportions tuned specifically for Niconne "R" + Satoshi "AGIFY"
   const config = {
     sm: {
       lSize: "text-[23px]",
@@ -69,7 +69,7 @@ export function LocusWordmark({
         }}
         className={`${config.lSize} font-normal text-fg leading-none ${config.niconneOffset}`}
       >
-        L
+        R
       </span>
       <span
         style={{
@@ -79,7 +79,7 @@ export function LocusWordmark({
         }}
         className={`${config.ocusSize} ${config.spacing} uppercase leading-none text-fg/95 font-light`}
       >
-        OCUS
+        AGIFY
       </span>
     </span>
   );

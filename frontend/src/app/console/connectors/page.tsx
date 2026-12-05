@@ -327,7 +327,7 @@ export default function ConnectorsPage() {
             </div>
             <h3 className="font-medium text-sm text-fg mb-1">No connectors created</h3>
             <p className="text-xs text-subtle max-w-sm mx-auto mb-5">
-              Connect PostgreSQL snapshot databases to ingest tables into your Locus Knowledge Spaces with zero plaintext credentials stored.
+              Connect PostgreSQL snapshot databases to ingest tables into your Ragify Knowledge Spaces with zero plaintext credentials stored.
             </p>
             <button
               onClick={() => {

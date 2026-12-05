@@ -1,5 +1,5 @@
 """
-backend/scripts/rotate_master_key.py — Master key rotation CLI script for Locus Vault.
+backend/scripts/rotate_master_key.py — Master key rotation CLI script for Ragify Vault.
 Re-encrypts all tenant data keys in tenant_keys using a new master key ID from LOCUS_MASTER_KEYS.
 """
 
@@ -24,7 +24,7 @@ from vault.keys import get_master_keyring, rotate_tenant_keys
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Rotate Locus tenant data keys to a new master key ID.")
+    parser = argparse.ArgumentParser(description="Rotate Ragify tenant data keys to a new master key ID.")
     parser.add_argument("--new-key-id", required=True, help="New master key ID present in LOCUS_MASTER_KEYS.")
     args = parser.parse_args()
 

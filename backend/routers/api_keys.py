@@ -1,5 +1,5 @@
 """
-routers/api_keys.py — API Key management endpoints for Locus Console.
+routers/api_keys.py — API Key management endpoints for Ragify Console.
 """
 
 from typing import List, Optional

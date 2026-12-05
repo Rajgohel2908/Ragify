@@ -64,7 +64,7 @@ export default function Navbar() {
               style={{ fontFamily: 'var(--font-locus-l, "Niconne", cursive)' }}
               className="text-[29px] font-normal text-fg -translate-y-[1px]"
             >
-              L
+              R
             </span>
             <span
               style={{
@@ -74,7 +74,7 @@ export default function Navbar() {
               }}
               className="text-[18px] ml-[3px] uppercase text-fg/95 font-light"
             >
-              OCUS
+              AGIFY
             </span>
           </span>
         </Link>

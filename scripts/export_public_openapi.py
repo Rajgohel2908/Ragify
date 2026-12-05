@@ -24,9 +24,9 @@ from routers.public_chat import router as public_chat_router
 def export_public_openapi() -> dict:
     """Generate filtered OpenAPI spec for public chat endpoints."""
     app = FastAPI(
-        title="Locus Public Chat API",
+        title="Ragify Public Chat API",
         version="1.0.0",
-        description="Public RAG chat, session token exchange, and hosted query endpoints for Locus.",
+        description="Public RAG chat, session token exchange, and hosted query endpoints for Ragify.",
         docs_url=None,
         redoc_url=None,
     )
@@ -42,7 +42,7 @@ def export_public_openapi() -> dict:
     # Clean up schema: ensure servers list
     schema["servers"] = [
         {"url": "http://127.0.0.1:8000", "description": "Local development"},
-        {"url": "https://api.locus.dev", "description": "Locus Cloud API"},
+        {"url": "https://api.locus.dev", "description": "Ragify Cloud API"},
     ]
 
     return schema

@@ -141,7 +141,7 @@ export default function AcceptInvitePage() {
           Workspace Invitation
         </h2>
         <p className="mt-1 text-xs text-muted">
-          You have been invited to collaborate on a Locus workspace
+          You have been invited to collaborate on a Ragify workspace
         </p>
       </div>
 

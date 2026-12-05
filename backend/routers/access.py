@@ -1,6 +1,6 @@
 """
 backend/routers/access.py — Console Access Management and "Simulate As" Debug API.
-Stages C, D, and E of LOCUS Connections.
+Stages C, D, and E of Ragify Connections.
 """
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status

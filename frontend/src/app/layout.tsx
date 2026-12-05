@@ -5,16 +5,16 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { themeInitScript } from "@/lib/theme";
 
 export const metadata: Metadata = {
-  title: "LOCUS — AI Assistant Built From Your Files",
+  title: "Ragify — AI Assistant Built From Your Files",
   description:
-    "LOCUS — Turn your PDFs, spreadsheets, Word files, and website links into an AI assistant you can share.",
+    "Ragify — Turn your PDFs, spreadsheets, Word files, and website links into an AI assistant you can share.",
   keywords: [
-    "LOCUS",
+    "Ragify",
     "AI Assistant",
     "Knowledge Base",
     "Document Chat",
   ],
-  authors: [{ name: "LOCUS Team" }],
+  authors: [{ name: "Ragify Team" }],
   icons: {
     icon: [
       { url: "/favicon.ico" },
@@ -26,17 +26,17 @@ export const metadata: Metadata = {
   },
   manifest: "/site.webmanifest",
   openGraph: {
-    title: "LOCUS — AI Assistant Built From Your Files",
+    title: "Ragify — AI Assistant Built From Your Files",
     description:
       "Turn your PDFs, spreadsheets, Word files, and website links into an AI assistant you can share.",
     url: "https://locus.ai",
-    siteName: "LOCUS",
+    siteName: "Ragify",
     images: [
       {
         url: "/apple-touch-icon.png",
         width: 180,
         height: 180,
-        alt: "LOCUS Logo",
+        alt: "Ragify Logo",
       },
     ],
     locale: "en_US",
@@ -44,7 +44,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "LOCUS — AI Assistant Built From Your Files",
+    title: "Ragify — AI Assistant Built From Your Files",
     description:
       "Turn your PDFs, spreadsheets, Word files, and website links into an AI assistant you can share.",
     images: ["/apple-touch-icon.png"],

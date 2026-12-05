@@ -1,5 +1,5 @@
 """
-routers/public_chat.py — Public Chat API and Hosted Assistant Chat for Locus.
+routers/public_chat.py — Public Chat API and Hosted Assistant Chat for Ragify.
 
 Endpoints:
 - POST /v1/session       — Exchange locus_pk_ with Origin check for short-lived session token

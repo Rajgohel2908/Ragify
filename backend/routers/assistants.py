@@ -1,5 +1,5 @@
 """
-routers/assistants.py — Assistant management endpoints for Locus Console.
+routers/assistants.py — Assistant management endpoints for Ragify Console.
 """
 
 import json

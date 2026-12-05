@@ -14,7 +14,7 @@ const footerLinks = [
 function GitHubStarButton() {
   return (
     <motion.a
-      href="https://github.com/Rajgohel2908/locus"
+      href="https://github.com/Rajgohel2908/Ragify"
       target="_blank"
       rel="noopener noreferrer"
       whileHover={{ scale: 1.04 }}
@@ -23,7 +23,7 @@ function GitHubStarButton() {
       className="relative inline-flex items-center gap-2 border border-fg/10 hover:border-primary/50 bg-fg/[0.04] hover:bg-fg/[0.08] rounded-full px-5 py-2.5 text-xs text-fg/70 hover:text-fg transition-colors duration-200 font-mono shadow-md before:absolute before:-inset-1 before:content-['']"
     >
       <Star className="w-3.5 h-3.5 text-primary fill-primary" />
-      <span>Star LOCUS on GitHub</span>
+      <span>Star Ragify on GitHub</span>
     </motion.a>
   );
 }
@@ -43,7 +43,7 @@ export default function Footer() {
                   style={{ fontFamily: 'var(--font-locus-l, "Niconne", cursive)' }}
                   className="text-[26px] font-normal text-fg -translate-y-[1px]"
                 >
-                  L
+                  R
                 </span>
                 <span
                   style={{
@@ -53,7 +53,7 @@ export default function Footer() {
                   }}
                   className="text-[15px] ml-[2.5px] uppercase text-fg/95 font-light"
                 >
-                  OCUS
+                  AGIFY
                 </span>
               </span>
             </div>
@@ -87,7 +87,7 @@ export default function Footer() {
         {/* Bottom row */}
         <div className="mt-12 pt-6 border-t border-fg/5 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-[11px] text-fg/30 font-mono text-center sm:text-left">
-            &copy; 2026 LOCUS &bull; Place where knowledge lives.
+            &copy; 2026 Ragify &bull; Place where knowledge lives.
           </p>
           <div className="flex items-center gap-2 text-[11px] font-mono text-fg/40">
             <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />

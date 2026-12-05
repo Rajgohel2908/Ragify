@@ -1,5 +1,5 @@
 """
-backend/tests/test_stage3_public_api.py — Stage 3 Test Suite for Locus.
+backend/tests/test_stage3_public_api.py — Stage 3 Test Suite for Ragify.
 
 Tests:
 1. Key issuance, prefixing, and SHA-256 hashing (raw key never stored in DB).

@@ -1,6 +1,6 @@
 """
 backend/semantic — Semantic Layer Catalog & Structured Executor.
-Stage D of LOCUS Connections.
+Stage D of Ragify Connections.
 """
 from semantic.catalog import (
     COMMON_SYNONYMS,

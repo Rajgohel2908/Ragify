@@ -1,7 +1,7 @@
 {
-  "name": "LOCUS — Place where knowledge lives",
-  "short_name": "LOCUS",
-  "description": "LOCUS — Place where knowledge lives. Train, embed, retrieve your files into RAG.",
+  "name": "Ragify — Place where knowledge lives",
+  "short_name": "Ragify",
+  "description": "Ragify — Place where knowledge lives. Train, embed, retrieve your files into RAG.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#080808",

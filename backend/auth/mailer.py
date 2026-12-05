@@ -42,12 +42,12 @@ class ConsoleMailer(Mailer):
     ) -> None:
         logger.info(
             "\n" + "=" * 60 + "\n"
-            f"[LOCUS ConsoleMailer] TO: {to_email}\n"
+            f"[Ragify ConsoleMailer] TO: {to_email}\n"
             f"SUBJECT: {subject}\n"
             f"BODY:\n{text_body}\n"
             + "=" * 60
         )
-        print(f"\n[LOCUS ConsoleMailer] Outgoing email to {to_email} | Subject: {subject}\n{text_body}\n")
+        print(f"\n[Ragify ConsoleMailer] Outgoing email to {to_email} | Subject: {subject}\n{text_body}\n")
 
 
 class SmtpMailer(Mailer):

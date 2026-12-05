@@ -1,6 +1,6 @@
 """
 backend/semantic/catalog.py — Semantic Layer Catalog.
-Stage D of LOCUS Connections.
+Stage D of Ragify Connections.
 
 Manages semantic_tables, semantic_columns, metrics, synonyms (including Hinglish/alternate spellings),
 and default private import behaviors.

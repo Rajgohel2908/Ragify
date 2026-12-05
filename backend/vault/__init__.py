@@ -1,5 +1,5 @@
 """
-backend/vault — Encrypted credentials vault for Locus connectors.
+backend/vault — Encrypted credentials vault for Ragify connectors.
 Provides envelope encryption with AES-256-GCM, AAD verification, and master key rotation.
 """
 from .keys import (

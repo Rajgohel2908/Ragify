@@ -28,7 +28,7 @@ from auth.password import hash_password, validate_password_strength
 
 def create_platform_admin():
     print("=" * 60)
-    print("LOCUS — Initial Platform Administrator Bootstrap")
+    print("Ragify — Initial Platform Administrator Bootstrap")
     print("=" * 60)
 
     email = os.getenv("LOCUS_ADMIN_EMAIL")

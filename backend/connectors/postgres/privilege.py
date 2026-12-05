@@ -11,7 +11,7 @@ Enforces least-privilege principles:
 from typing import List, Optional, Tuple
 import psycopg2
 
-LEAST_PRIVILEGE_REMEDIATION_SNIPPET = """-- Create dedicated read-only role for Locus:
+LEAST_PRIVILEGE_REMEDIATION_SNIPPET = """-- Create dedicated read-only role for Ragify:
 CREATE ROLE locus_reader WITH LOGIN PASSWORD '<STRONG_PASSWORD>';
 GRANT USAGE ON SCHEMA public TO locus_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO locus_reader;
@@ -58,7 +58,7 @@ def check_connection_privileges(conn: psycopg2.extensions.connection, target_sch
         if violations:
             msg = (
                 f"Connection refused: Database role '{rolname}' has administrative privileges "
-                f"({', '.join(violations)}). Locus requires a dedicated least-privilege read-only role."
+                f"({', '.join(violations)}). Ragify requires a dedicated least-privilege read-only role."
             )
             raise PrivilegeRefusalError(msg)
 
@@ -77,7 +77,7 @@ def check_connection_privileges(conn: psycopg2.extensions.connection, target_sch
         sample_grants = [f"{r[0]}.{r[1]} ({r[2]})" for r in write_grants[:3]]
         msg = (
             f"Connection refused: Database user has write privileges on target tables "
-            f"(e.g. {', '.join(sample_grants)}). Locus requires strict read-only access."
+            f"(e.g. {', '.join(sample_grants)}). Ragify requires strict read-only access."
         )
         raise PrivilegeRefusalError(msg)
 

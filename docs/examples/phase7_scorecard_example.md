@@ -1,4 +1,4 @@
-# LOCUS Reproducible Evaluation Scorecard
+# Ragify Reproducible Evaluation Scorecard
 
 > [!WARNING]
 > **sample KB, agent-drafted labels, exploratory, not evidence of quality**

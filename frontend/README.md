@@ -1,10 +1,10 @@
-# LOCUS Frontend
+# Ragify Frontend
 
-**LOCUS — Place where knowledge lives. Train, embed, retrieve your files into RAG.**
+**Ragify — Place where knowledge lives. Train, embed, retrieve your files into RAG.**
 
 Built with Next.js 14 (App Router), TypeScript, Tailwind CSS, Framer Motion, and Lucide React.
 
-- **Brand**: LOCUS
+- **Brand**: Ragify
 - **Tagline**: TRAIN &bull; EMBED &bull; RETRIEVE
 - **Color System**: Background `#080808`, White `#FFFFFF`, Lime Accent `#C8F432`
 
@@ -14,7 +14,7 @@ Built with Next.js 14 (App Router), TypeScript, Tailwind CSS, Framer Motion, and
 
 ### Prerequisites
 - Node.js &ge; 18.x
-- Running LOCUS Backend (`http://127.0.0.1:8000`)
+- Running Ragify Backend (`http://127.0.0.1:8000`)
 
 ### Installation & Run
 ```bash
@@ -60,7 +60,7 @@ cp .env.local.example .env.local
 
 ## 3. Design System & Tokens
 
-Adheres strictly to the LOCUS Dark Theme design system (`docs/design.md`):
+Adheres strictly to the Ragify Dark Theme design system (`docs/design.md`):
 
 | Token | Hex | Role |
 | :--- | :--- | :--- |

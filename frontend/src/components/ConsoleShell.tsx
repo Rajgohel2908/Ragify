@@ -84,7 +84,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
     return (
       <div className="min-h-screen bg-obsidian flex flex-col items-center justify-center gap-3 font-mono text-xs text-fg/70">
         <Loader2 className="w-6 h-6 animate-spin text-primary" />
-        <span>Authenticating Locus workspace...</span>
+        <span>Authenticating Ragify workspace...</span>
       </div>
     );
   }
@@ -262,7 +262,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
         <div className="bg-purple-950/80 border-b border-purple-800/80 px-4 py-2 flex items-center justify-between text-xs text-purple-200 shrink-0">
           <div className="flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-purple-400" />
-            <span className="font-semibold">Locus Support Access Active</span>
+            <span className="font-semibold">Ragify Support Access Active</span>
             <span className="text-purple-300">
               — An operator is currently authorized to inspect this workspace.
             </span>

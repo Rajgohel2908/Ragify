@@ -13,7 +13,7 @@ export default function NotFound() {
       </div>
       <h2 className="font-heading font-bold text-2xl text-fg tracking-tight">Page Not Found</h2>
       <p className="text-sm text-muted max-w-md">
-        The requested resource or page does not exist in LOCUS.
+        The requested resource or page does not exist in Ragify.
       </p>
       <Link
         href="/console"

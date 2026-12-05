@@ -1,7 +1,7 @@
 """
 backend/connectors/pipeline.py — Connector Synchronization Pipeline.
 
-Manages data ingestion from external connectors into Locus:
+Manages data ingestion from external connectors into Ragify:
 - Decrypts connector credentials in-memory for the run duration only
 - Streams rows in chunks under read-only transaction
 - Creates immutable SourceVersion per sync run

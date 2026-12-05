@@ -1,5 +1,5 @@
 """
-routers/spaces.py — Spaces management endpoints for Locus Console.
+routers/spaces.py — Spaces management endpoints for Ragify Console.
 """
 
 from typing import List, Optional

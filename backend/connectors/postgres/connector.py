@@ -78,7 +78,7 @@ class PostgresConnector(BaseConnector):
             allow_insecure = os.getenv("ALLOW_INSECURE_DB", "0").lower() in ("1", "true", "yes")
             if not allow_insecure:
                 raise ValueError(
-                    "sslmode='disable' is not permitted in Locus. Use 'require' or 'verify-full'. "
+                    "sslmode='disable' is not permitted in Ragify. Use 'require' or 'verify-full'. "
                     "To override in development environments, set ALLOW_INSECURE_DB=1."
                 )
 

@@ -587,7 +587,7 @@ def forgot_password(
         mailer = get_mailer()
         mailer.send_email(
             to_email=user.email,
-            subject="Reset your LOCUS password",
+            subject="Reset your Ragify password",
             text_body=(
                 f"Hello {user.display_name},\n\n"
                 f"A password reset was requested. Use this reset token:\n{raw_reset_token}\n\n"
@@ -721,9 +721,9 @@ def invite_user(
     mailer = get_mailer()
     mailer.send_email(
         to_email=target_email,
-        subject=f"Invitation to join {auth.tenant.name} on LOCUS",
+        subject=f"Invitation to join {auth.tenant.name} on Ragify",
         text_body=(
-            f"You have been invited to join {auth.tenant.name} on LOCUS as a {req.role}.\n\n"
+            f"You have been invited to join {auth.tenant.name} on Ragify as a {req.role}.\n\n"
             f"Accept your invitation with this token:\n{raw_invite_token}\n\n"
             "This invitation will expire in 7 days."
         ),
@@ -821,7 +821,7 @@ def mfa_setup(
     db: Session = Depends(get_db),
 ):
     """Generate TOTP secret and provisioning URI for setup."""
-    secret, uri = generate_totp_setup(email=auth.user.email, issuer="LOCUS")
+    secret, uri = generate_totp_setup(email=auth.user.email, issuer="Ragify")
     return {
         "secret": secret,
         "provisioning_uri": uri,

@@ -1,4 +1,4 @@
-# Root conftest.py for LOCUS
+# Root conftest.py for Ragify
 # Ensures all test runs point DATABASE_URL exclusively to TEST_DATABASE_URL (ragstudio_test)
 
 import os
