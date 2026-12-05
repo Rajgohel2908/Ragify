@@ -278,49 +278,49 @@ const features: Feature[] = [
   {
     id: "ingestion",
     badge: "01",
-    title: "Multi-Source Ingestion",
+    title: "Multi-Source Support",
     description:
-      "Stream PDFs, DOCX, CSVs, and markdown through automated Trafilatura parsers.",
+      "Upload PDFs, Word documents, spreadsheets, text files, or link live websites with zero formatting hassle.",
     Animation: MultiSourceAnimation,
   },
   {
     id: "chunking",
     badge: "02",
-    title: "Smart Semantic Splitting",
+    title: "Smart Content Structuring",
     description:
-      "LangChain recursive character chunking with dynamic overlap control and boundary preservation.",
+      "Intelligently splits long documents by topics and paragraphs so responses retain their full natural context.",
     Animation: SmartChunkingAnimation,
   },
   {
     id: "vector-space",
     badge: "03",
-    title: "Vector Space Inspector",
+    title: "Instant Semantic Search",
     description:
-      "Explore 384-dimensional embeddings visually in PostgreSQL pgvector with real-time similarity metrics.",
+      "Matches user questions to exact relevant document paragraphs in milliseconds with zero keyword guesswork.",
     Animation: VectorSpaceAnimation,
   },
   {
     id: "embeddings",
     badge: "04",
-    title: "Dual Model Pipelines",
+    title: "Powered by Gemini AI",
     description:
-      "Instant synthesis via Google Gemini and dense neural embeddings with sentence-transformers.",
+      "High-accuracy responses synthesized with cutting-edge Gemini AI models tailored directly to your files.",
     Animation: MultipleEmbeddingsAnimation,
   },
   {
     id: "chat-playground",
     badge: "05",
-    title: "Verified Citations",
+    title: "100% Grounded Citations",
     description:
-      "Sub-second RAG response generation backed by verbatim source chunks and cosine relevance confidence.",
+      "Every answer includes verifiable citations pointing directly back to the original source document page.",
     Animation: ChatPlaygroundAnimation,
   },
   {
     id: "api-ready",
     badge: "06",
-    title: "Developer REST API",
+    title: "Share & Embed Anywhere",
     description:
-      "FastAPI backend with SSE event-stream endpoints and Bearer authentication.",
+      "Share public or private assistant links instantly, or embed interactive chat widgets right into your site.",
     Animation: ApiReadyAnimation,
   },
 ];
@@ -440,14 +440,14 @@ export default function FeaturesGrid() {
         >
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] border border-white/10 text-[#C8F432] text-xs font-mono mb-4">
             <Cpu className="w-3.5 h-3.5" />
-            <span>ARCHITECTURAL CAPABILITIES</span>
+            <span>BUILT FOR TRUST</span>
           </div>
 
           <h2 className="font-heading text-3xl md:text-4xl font-bold text-white tracking-tight mb-4">
-            Everything you need for verified RAG
+            Everything you need for trusted AI answers
           </h2>
           <p className="font-body text-white/50 text-sm md:text-base leading-relaxed">
-            From ingestion pipelines to interactive vector inspection and low-latency inference, built for accuracy.
+            From seamless document uploads to instant, cited answers your team and customers can trust.
           </p>
         </motion.div>
 

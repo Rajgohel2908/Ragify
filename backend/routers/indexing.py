@@ -25,6 +25,7 @@ class IndexRequest(BaseModel):
     version: Optional[int] = None
     chunk_size: Optional[int] = None
     chunk_overlap: Optional[int] = None
+    chunk_strategy: Optional[str] = "paragraph"
 
 
 def perform_indexing(
@@ -33,6 +34,7 @@ def perform_indexing(
     version: Optional[int] = None,
     chunk_size: Optional[int] = None,
     chunk_overlap: Optional[int] = None,
+    chunk_strategy: Optional[str] = "paragraph",
 ) -> IndexRun:
     """
     Perform indexing of active content for a source version into pgvector.
@@ -119,6 +121,7 @@ def perform_indexing(
             chunk_size=c_size,
             chunk_overlap=c_overlap,
             overrides=overrides_map,
+            chunk_strategy=chunk_strategy or "paragraph",
         )
 
         # 4. Embed chunks in batches of 32
@@ -178,6 +181,7 @@ def create_index_run(
         version=req.version,
         chunk_size=req.chunk_size,
         chunk_overlap=req.chunk_overlap,
+        chunk_strategy=req.chunk_strategy or "paragraph",
     )
     return {
         "id": run.id,

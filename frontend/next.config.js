@@ -25,8 +25,15 @@ const nextConfig = {
       // Auth routes - support both /api/v1/auth and /auth
       { source: '/api/v1/auth/:path*', destination: `${backendUrl}/api/v1/auth/:path*` },
       { source: '/auth/:path*', destination: `${backendUrl}/auth/:path*` },
+      // Connectors routes (must precede /api/v1/:path* catch-all)
+      { source: '/api/v1/connectors/:path*', destination: `${backendUrl}/connectors/:path*` },
+      { source: '/api/v1/connectors', destination: `${backendUrl}/connectors` },
       // Public Chat API & Hosted Chat routes
       { source: '/api/v1/:path*', destination: `${backendUrl}/v1/:path*` },
+      // Persistent Workspace Chat & Insights routes
+      { source: '/api/workspace-chat/:path*', destination: `${backendUrl}/workspace-chat/:path*` },
+      { source: '/api/workspace-chat', destination: `${backendUrl}/workspace-chat` },
+      { source: '/api/insights/:path*', destination: `${backendUrl}/insights/:path*` },
       // Spaces & Assistants routes
       { source: '/api/spaces/:path*', destination: `${backendUrl}/spaces/:path*` },
       { source: '/api/spaces', destination: `${backendUrl}/spaces` },
@@ -58,9 +65,7 @@ const nextConfig = {
       { source: '/api/eval/:path*', destination: `${backendUrl}/eval/:path*` },
       { source: '/api/doctor/:path*', destination: `${backendUrl}/doctor/:path*` },
       { source: '/api/recommender/:path*', destination: `${backendUrl}/recommender/:path*` },
-      // Connectors & Access routes
-      { source: '/api/v1/connectors/:path*', destination: `${backendUrl}/connectors/:path*` },
-      { source: '/api/v1/connectors', destination: `${backendUrl}/connectors` },
+      // Access routes
       { source: '/console/access/:path*', destination: `${backendUrl}/console/access/:path*` },
       { source: '/console/access', destination: `${backendUrl}/console/access` },
     ];

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
+import { motion } from "framer-motion";
 import {
   ArrowLeft,
   Activity,
@@ -18,6 +19,8 @@ import {
   Sliders,
   ExternalLink,
   Info,
+  Loader2,
+  Cpu,
 } from "lucide-react";
 import {
   api,
@@ -84,6 +87,9 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const [chunkSizeInput, setChunkSizeInput] = useState<number>(800);
   const [chunkOverlapInput, setChunkOverlapInput] = useState<number>(120);
+  const [chunkStrategy, setChunkStrategy] = useState<"paragraph" | "fixed">("paragraph");
+  const [isIndexing, setIsIndexing] = useState<boolean>(false);
+  const [indexingStep, setIndexingStep] = useState<number>(0);
 
   // Load Source & Trust Strip
   async function loadSourceData() {
@@ -315,17 +321,33 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
   }
 
   async function handleStartIndex() {
+    setIsIndexing(true);
+    setIndexingStep(0);
+    const t1 = setTimeout(() => setIndexingStep(1), 400);
+    const t2 = setTimeout(() => setIndexingStep(2), 1100);
+
     try {
       await api.startIndexRun(sourceId, {
         version: currentVersion,
         chunk_size: chunkSizeInput,
         chunk_overlap: chunkOverlapInput,
+        chunk_strategy: chunkStrategy,
       });
+      clearTimeout(t1);
+      clearTimeout(t2);
+      setIndexingStep(2);
+      await new Promise((r) => setTimeout(r, 400));
+
       const irList = await api.getIndexRuns(sourceId);
       setIndexRuns(irList);
       if (irList.length > 0) loadChunks(irList[0].id);
     } catch (err: any) {
-      alert(err.message);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      alert(err.message || "Failed to trigger indexing run.");
+    } finally {
+      setIsIndexing(false);
+      setIndexingStep(0);
     }
   }
 
@@ -367,12 +389,12 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
 
       {/* Header & Source Title */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="font-heading font-bold text-2xl text-fg tracking-tight">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-heading font-bold text-xl sm:text-2xl text-fg tracking-tight break-all">
               {source.name}
             </h1>
-            <span className="px-2.5 py-0.5 rounded bg-slate border border-graphite text-xs font-mono text-muted">
+            <span className="px-2.5 py-0.5 rounded bg-slate border border-graphite text-xs font-mono text-muted shrink-0">
               {source.source_type}
             </span>
           </div>
@@ -383,14 +405,14 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
 
         <button
           onClick={loadSourceData}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate border border-graphite text-xs font-medium text-muted hover:text-fg font-mono"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate border border-graphite text-xs font-medium text-muted hover:text-fg font-mono self-start md:self-auto shrink-0"
         >
           <RefreshCw className="w-3.5 h-3.5" /> Refresh
         </button>
       </div>
 
-      {/* Persistent TRUST STRIP */}
-      <div className="p-4 rounded-card border border-graphite bg-carbon grid grid-cols-2 sm:grid-cols-4 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-graphite">
+      {/* Persistent TRUST STRIP (Dynamic for structured vs document files) */}
+      <div className="p-4 rounded-card border border-graphite bg-carbon grid grid-cols-2 sm:grid-cols-4 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-graphite overflow-hidden">
         <div className="flex flex-col px-3">
           <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
             Version
@@ -400,49 +422,92 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
           </span>
         </div>
 
-        <div className="flex flex-col px-3 pt-2 sm:pt-0">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
-            Active / Quarantined
-          </span>
-          <div className="flex items-center gap-2 mt-0.5">
-            <span className="font-heading font-semibold text-lg text-emerald">
-              {activeCount}
-            </span>
-            <span className="text-muted">/</span>
-            <span className={`font-heading font-semibold text-lg ${typeof quarantinedCount === "number" && quarantinedCount > 0 ? "text-crimson" : "text-muted"}`}>
-              {quarantinedCount}
-            </span>
-          </div>
-        </div>
+        {isStructured ? (
+          <>
+            <div className="flex flex-col px-3 pt-2 sm:pt-0">
+              <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
+                Active / Quarantined
+              </span>
+              <div className="flex items-center gap-2 mt-0.5">
+                <span className="font-heading font-semibold text-lg text-emerald">
+                  {activeCount}
+                </span>
+                <span className="text-muted">/</span>
+                <span className={`font-heading font-semibold text-lg ${typeof quarantinedCount === "number" && quarantinedCount > 0 ? "text-crimson" : "text-muted"}`}>
+                  {quarantinedCount}
+                </span>
+              </div>
+            </div>
 
-        <div className="flex flex-col px-3 pt-2 sm:pt-0">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
-            Pending Critical
-          </span>
-          <span
-            className={`font-heading font-semibold text-lg mt-0.5 ${
-              typeof pendingCritCount === "number" && pendingCritCount > 0 ? "text-crimson" : "text-muted"
-            }`}
-          >
-            {pendingCritCount}
-          </span>
-        </div>
+            <div className="flex flex-col px-3 pt-2 sm:pt-0">
+              <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
+                Pending Critical
+              </span>
+              <span
+                className={`font-heading font-semibold text-lg mt-0.5 ${
+                  typeof pendingCritCount === "number" && pendingCritCount > 0 ? "text-crimson" : "text-muted"
+                }`}
+              >
+                {pendingCritCount}
+              </span>
+            </div>
 
-        <div className="flex flex-col px-3 pt-2 sm:pt-0">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
-            Freshness Summary
-          </span>
-          <span className="font-heading font-medium text-xs text-muted mt-1 font-mono">
-            {freshnessSummary}
-          </span>
-        </div>
+            <div className="flex flex-col px-3 pt-2 sm:pt-0">
+              <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
+                Freshness Summary
+              </span>
+              <span className="font-heading font-medium text-xs text-muted mt-1 font-mono">
+                {freshnessSummary}
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-col px-3 pt-2 sm:pt-0">
+              <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
+                Pages / Sections
+              </span>
+              <span className="font-heading font-semibold text-lg text-emerald mt-0.5">
+                {documents.length || activeCount || 1}
+              </span>
+            </div>
+
+            <div className="flex flex-col px-3 pt-2 sm:pt-0">
+              <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
+                Vector Index
+              </span>
+              <span className="mt-1">
+                {indexRuns.length > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald/10 border border-emerald/30 text-emerald text-xs font-mono">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald" />
+                    Indexed
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber/10 border border-amber/30 text-amber text-xs font-mono">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber animate-pulse" />
+                    Unindexed
+                  </span>
+                )}
+              </span>
+            </div>
+
+            <div className="flex flex-col px-3 pt-2 sm:pt-0">
+              <span className="text-[11px] font-mono uppercase tracking-wider text-muted">
+                Total Chunks
+              </span>
+              <span className="font-heading font-semibold text-lg text-fg mt-0.5 font-mono">
+                {indexRuns[0]?.chunks_created ?? 0}
+              </span>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Tabs Navigation (Horizontally scrollable on mobile) */}
       <div className="border-b border-graphite flex gap-4 sm:gap-6 text-xs sm:text-sm font-medium overflow-x-auto whitespace-nowrap pb-0.5">
         {[
           { id: "health", label: "Health", icon: Activity },
-          { id: "cleaning", label: "Cleaning", icon: Sparkles },
+          { id: "cleaning", label: "Cleaning", icon: Sparkles, hide: !isStructured },
           { id: "versions", label: "Versions", icon: History },
           { id: "documents", label: "Documents", icon: FileText, hide: isStructured },
           { id: "index", label: "Indexing", icon: Layers },
@@ -929,44 +994,151 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
       {/* TAB 5: INDEXING */}
       {tab === "index" && (
         <div className="space-y-6">
-          <div className="p-6 rounded-card border border-graphite bg-carbon space-y-4">
-            <h3 className="font-heading font-semibold text-base text-fg">
-              Trigger Indexing Run
-            </h3>
-            <div className="flex flex-wrap items-center gap-4">
+          <div className="p-6 rounded-card border border-graphite bg-carbon space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <label className="block text-xs font-mono text-muted mb-1">
-                  Chunk Size (chars)
-                </label>
-                <input
-                  type="number"
-                  value={chunkSizeInput}
-                  onChange={(e) => setChunkSizeInput(parseInt(e.target.value) || 800)}
-                  className="px-3 py-1.5 rounded bg-obsidian border border-graphite text-xs font-mono text-fg w-32 focus:border-electric focus:outline-none"
-                />
+                <h3 className="font-heading font-semibold text-base text-fg">
+                  Trigger Indexing Run
+                </h3>
+                <p className="text-xs text-muted mt-0.5">
+                  Choose how your document is segmented before generating vector embeddings.
+                </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-mono text-muted mb-1">
-                  Chunk Overlap (chars)
-                </label>
-                <input
-                  type="number"
-                  value={chunkOverlapInput}
-                  onChange={(e) => setChunkOverlapInput(parseInt(e.target.value) || 120)}
-                  className="px-3 py-1.5 rounded bg-obsidian border border-graphite text-xs font-mono text-fg w-32 focus:border-electric focus:outline-none"
-                />
-              </div>
-
-              <div className="pt-5">
+              {/* Chunking Strategy Selector */}
+              <div className="flex items-center bg-obsidian border border-graphite rounded-xl p-1 text-xs self-start">
                 <button
-                  onClick={handleStartIndex}
-                  className="px-4 py-2 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black text-xs font-bold cursor-pointer shadow-[0_0_12px_rgba(200,244,50,0.15)]"
+                  type="button"
+                  onClick={() => setChunkStrategy("paragraph")}
+                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer font-medium ${
+                    chunkStrategy === "paragraph"
+                      ? "bg-[#C8F432] text-black font-semibold shadow-sm"
+                      : "text-muted hover:text-fg"
+                  }`}
                 >
-                  Start Index Run
+                  By Paragraph (Recommended)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChunkStrategy("fixed")}
+                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer font-medium ${
+                    chunkStrategy === "fixed"
+                      ? "bg-[#1E1E22] text-white font-semibold"
+                      : "text-muted hover:text-fg"
+                  }`}
+                >
+                  Fixed Window
                 </button>
               </div>
             </div>
+
+            {chunkStrategy === "paragraph" ? (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-obsidian/70 border border-graphite/80">
+                <div className="space-y-1">
+                  <div className="text-xs font-semibold text-fg flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-[#C8F432]" />
+                    Adaptive Paragraph Segmentation + Context Window
+                  </div>
+                  <p className="text-xs text-muted leading-relaxed">
+                    Preserves complete paragraphs (150–1200 chars), merges short headings automatically, and expands to neighboring before/after paragraphs during retrieval.
+                  </p>
+                </div>
+
+                <button
+                  onClick={handleStartIndex}
+                  disabled={isIndexing}
+                  className="px-4 py-2 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black text-xs font-bold cursor-pointer shadow-[0_0_12px_rgba(200,244,50,0.15)] flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait shrink-0 self-start sm:self-center"
+                >
+                  {isIndexing ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Indexing Content...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>Start Index Run</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-4">
+                <div>
+                  <label className="block text-xs font-mono text-muted mb-1">
+                    Chunk Size (chars)
+                  </label>
+                  <input
+                    type="number"
+                    value={chunkSizeInput}
+                    onChange={(e) => setChunkSizeInput(parseInt(e.target.value) || 800)}
+                    className="px-3 py-1.5 rounded bg-obsidian border border-graphite text-xs font-mono text-fg w-32 focus:border-electric focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-mono text-muted mb-1">
+                    Chunk Overlap (chars)
+                  </label>
+                  <input
+                    type="number"
+                    value={chunkOverlapInput}
+                    onChange={(e) => setChunkOverlapInput(parseInt(e.target.value) || 120)}
+                    className="px-3 py-1.5 rounded bg-obsidian border border-graphite text-xs font-mono text-fg w-32 focus:border-electric focus:outline-none"
+                  />
+                </div>
+
+                <div className="pt-5">
+                  <button
+                    onClick={handleStartIndex}
+                    disabled={isIndexing}
+                    className="px-4 py-2 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black text-xs font-bold cursor-pointer shadow-[0_0_12px_rgba(200,244,50,0.15)] flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait"
+                  >
+                    {isIndexing ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Indexing Content...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>Start Index Run</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Dynamic Indexing Animation Bar */}
+            {isIndexing && (
+              <div className="mt-4 pt-4 border-t border-graphite/60 space-y-3">
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="flex items-center gap-2 text-electric">
+                    <span className="w-2 h-2 rounded-full bg-electric animate-pulse" />
+                    {indexingStep === 0 && (
+                      chunkStrategy === "paragraph"
+                        ? "1. Segmenting text by natural paragraphs..."
+                        : "1. Segmenting text by fixed character windows..."
+                    )}
+                    {indexingStep === 1 && "2. Generating 384d vector embeddings with all-MiniLM-L6-v2..."}
+                    {indexingStep === 2 && "3. Persisting chunks and cosine vectors into PostgreSQL pgvector..."}
+                  </span>
+                  <span className="text-muted">
+                    {chunkStrategy === "paragraph" ? "Mode: Paragraph" : `Chunk size: ${chunkSizeInput} chars`}
+                  </span>
+                </div>
+
+                <div className="h-1.5 w-full bg-slate rounded-full overflow-hidden relative">
+                  <motion.div
+                    className="h-full rounded-full bg-gradient-to-r from-electric/60 via-electric to-emerald"
+                    initial={{ width: "20%" }}
+                    animate={{ width: indexingStep === 0 ? "35%" : indexingStep === 1 ? "75%" : "100%" }}
+                    transition={{ duration: 0.4 }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Index Runs List */}

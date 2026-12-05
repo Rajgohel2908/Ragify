@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { Layers, Bot, Key, FileText, ArrowRight, Plus } from "lucide-react";
+import { Layers, Bot, Key, FileText, ArrowRight, Plus, Upload, FolderPlus, Sparkles } from "lucide-react";
 import { authFetch } from "@/lib/auth";
 
 export default function ConsoleDashboard() {
@@ -42,36 +42,36 @@ export default function ConsoleDashboard() {
 
   const cards = [
     {
+      title: "Documents & Files",
+      count: stats.sources,
+      description: "PDFs, spreadsheets, and web links loaded and ready for your assistants.",
+      href: "/sources",
+      icon: FileText,
+      actionText: "Upload Documents",
+    },
+    {
       title: "Knowledge Spaces",
       count: stats.spaces,
-      description: "Isolated vector indexing domains with strict cross-space boundaries.",
+      description: "Organize documents into dedicated folders with strict privacy boundaries.",
       href: "/console/spaces",
       icon: Layers,
       actionText: "Manage Spaces",
     },
     {
-      title: "Grounded Assistants",
+      title: "AI Assistants",
       count: stats.assistants,
-      description: "Configurable AI agents bound to specific spaces with citation enforcement.",
+      description: "Custom chatbots that answer questions with exact citations from your files.",
       href: "/console/assistants",
       icon: Bot,
       actionText: "Build Assistant",
     },
     {
-      title: "API Keys",
+      title: "Developer API Keys",
       count: stats.keys,
-      description: "Publishable (locus_pk_) and secret (locus_sk_) keys with origin and rate controls.",
+      description: "Publishable and secret keys to embed assistants into external apps or websites.",
       href: "/console/keys",
       icon: Key,
       actionText: "Manage Keys",
-    },
-    {
-      title: "Ingested Sources",
-      count: stats.sources,
-      description: "Tabular, document, and web sources indexed for semantic and exact retrieval.",
-      href: "/sources",
-      icon: FileText,
-      actionText: "View Sources",
     },
   ];
 
@@ -84,17 +84,17 @@ export default function ConsoleDashboard() {
             Workspace Overview
           </h1>
           <p className="text-xs text-[#A1A1AA] mt-1">
-            Grounded RAG architecture, row-level multi-tenancy, and scoped assistant management.
+            Build and manage AI assistants powered directly by your documents.
           </p>
         </div>
 
         <div className="flex items-center gap-2.5">
           <Link
-            href="/console/spaces"
+            href="/sources"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-xs font-medium text-white hover:border-[#C8F432]/40 transition-colors"
           >
-            <Plus className="w-3.5 h-3.5 text-[#C8F432]" />
-            New Space
+            <Upload className="w-3.5 h-3.5 text-[#C8F432]" />
+            Upload File
           </Link>
           <Link
             href="/console/assistants"
@@ -144,28 +144,59 @@ export default function ConsoleDashboard() {
         })}
       </div>
 
-      {/* Architecture & Scoping Overview */}
+      {/* Getting Started Guide */}
       <div className="p-6 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-4">
-        <h2 className="text-sm font-heading font-semibold text-white tracking-tight">
-          Multi-Tenant Isolation & Retrieval Priors
-        </h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-heading font-semibold text-white tracking-tight flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#C8F432]" />
+            Getting Started in 3 Simple Steps
+          </h2>
+          <span className="text-[11px] text-[#71717A]">No coding required</span>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-          <div className="p-4 rounded-xl bg-[#131316] border border-[#1E1E22]/80 space-y-1.5">
-            <span className="text-white font-medium block">Row Level Security (RLS)</span>
+          <div className="p-4 rounded-xl bg-[#131316] border border-[#1E1E22]/80 space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432] text-[11px] font-bold flex items-center justify-center">
+                1
+              </span>
+              <span className="text-white font-medium">Upload Documents</span>
+            </div>
             <p className="text-[#A1A1AA] text-[11px] leading-relaxed">
-              Every database table enforces PostgreSQL Row Level Security bound to the active session tenant context.
+              Upload your PDFs, Word files, spreadsheets, or website links in{" "}
+              <Link href="/sources" className="text-[#C8F432] underline">
+                Files & Sources
+              </Link>
+              .
             </p>
           </div>
-          <div className="p-4 rounded-xl bg-[#131316] border border-[#1E1E22]/80 space-y-1.5">
-            <span className="text-white font-medium block">Scoped Knowledge Spaces</span>
+          <div className="p-4 rounded-xl bg-[#131316] border border-[#1E1E22]/80 space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432] text-[11px] font-bold flex items-center justify-center">
+                2
+              </span>
+              <span className="text-white font-medium">Create a Knowledge Space</span>
+            </div>
             <p className="text-[#A1A1AA] text-[11px] leading-relaxed">
-              Assistants are strictly scoped to one or more spaces. Chunks outside bound spaces are completely excluded from candidate retrieval.
+              In{" "}
+              <Link href="/console/spaces" className="text-[#C8F432] underline">
+                Spaces
+              </Link>
+              , group related documents into folders (e.g. "School Policies", "HR Handbook").
             </p>
           </div>
-          <div className="p-4 rounded-xl bg-[#131316] border border-[#1E1E22]/80 space-y-1.5">
-            <span className="text-white font-medium block">Dual-Key Access Model</span>
+          <div className="p-4 rounded-xl bg-[#131316] border border-[#1E1E22]/80 space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432] text-[11px] font-bold flex items-center justify-center">
+                3
+              </span>
+              <span className="text-white font-medium">Launch & Share Assistant</span>
+            </div>
             <p className="text-[#A1A1AA] text-[11px] leading-relaxed">
-              Client-side widgets use publishable keys (<code className="text-[#C8F432]">locus_pk_</code>) with origin checks. Server integrations use bearer secret keys (<code className="text-[#C8F432]">locus_sk_</code>).
+              Build an{" "}
+              <Link href="/console/assistants" className="text-[#C8F432] underline">
+                Assistant
+              </Link>
+              , select your Space, and copy the hosted chat link to share with anyone.
             </p>
           </div>
         </div>

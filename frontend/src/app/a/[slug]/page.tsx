@@ -2,7 +2,9 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { useParams } from "next/navigation";
-import { Crosshair, Send, Loader2, AlertCircle, Sparkles, BookOpen } from "lucide-react";
+import { Send, Loader2, AlertCircle, Sparkles, BookOpen } from "lucide-react";
+import ChatMarkdownRenderer from "@/components/ChatMarkdownRenderer";
+import CitationDrawer, { CitationData } from "@/components/CitationDrawer";
 
 interface Message {
   role: "user" | "assistant";
@@ -26,6 +28,7 @@ export default function HostedChatPage() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [rateLimitBanner, setRateLimitBanner] = useState<string | null>(null);
+  const [activeCitation, setActiveCitation] = useState<CitationData | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -125,8 +128,8 @@ export default function HostedChatPage() {
       {/* Header */}
       <header className="h-14 border-b border-[#1E1E22] bg-[#0E0E10] px-4 flex items-center justify-between sticky top-0 z-20">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#131316] border border-[#1E1E22] flex items-center justify-center text-[#C8F432]">
-            <Crosshair className="w-4 h-4" />
+          <div className="w-8 h-8 rounded-lg bg-[#131316] border border-[#1E1E22] flex items-center justify-center">
+            <img src="/locus-icon.svg" className="w-5 h-5 shrink-0" alt="LOCUS" />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -175,7 +178,11 @@ export default function HostedChatPage() {
                   : "bg-[#0E0E10] border border-[#1E1E22] text-[#FAFAFA] rounded-bl-sm"
               }`}
             >
-              <div className="whitespace-pre-wrap">{msg.content}</div>
+              {msg.role === "assistant" ? (
+                <ChatMarkdownRenderer content={msg.content} />
+              ) : (
+                <div className="whitespace-pre-wrap">{msg.content}</div>
+              )}
 
               {/* Citations block for assistant responses */}
               {msg.citations && msg.citations.length > 0 && (
@@ -184,29 +191,26 @@ export default function HostedChatPage() {
                     <BookOpen className="w-3 h-3 text-[#C8F432]" /> Citations:
                   </span>
                   {msg.citations.map((c, cIdx) => (
-                    <span
+                    <button
                       key={cIdx}
-                      className="px-2 py-0.5 rounded bg-[#131316] border border-[#1E1E22] text-[10px] text-[#C8F432] font-mono"
+                      type="button"
+                      onClick={() => setActiveCitation(c)}
+                      className="px-2 py-0.5 rounded bg-[#131316] hover:bg-[#1E1E22] border border-[#1E1E22] hover:border-[#C8F432]/50 text-[10px] text-[#C8F432] font-mono transition-colors cursor-pointer"
+                      title="Click to inspect source evidence"
                     >
                       [{c.chunk_id}] {c.title ? c.title.slice(0, 24) : "Source chunk"}
-                    </span>
+                    </button>
                   ))}
                 </div>
               )}
             </div>
-
-            {msg.model_used && (
-              <span className="mt-1 text-[10px] text-[#71717A] px-1 font-mono">
-                Model: {msg.model_used}
-              </span>
-            )}
           </div>
         ))}
 
         {loading && (
           <div className="flex items-center gap-2 text-xs text-[#A1A1AA] bg-[#0E0E10] border border-[#1E1E22] rounded-xl px-4 py-2.5 w-fit">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F432]" />
-            <span>Retrieving grounded evidence...</span>
+            <span>Searching documents &amp; generating answer...</span>
           </div>
         )}
 
@@ -223,7 +227,7 @@ export default function HostedChatPage() {
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask a question about this knowledge space..."
+            placeholder="Ask a question..."
             className="flex-1 bg-transparent px-3 py-1.5 text-sm text-white placeholder-[#52525B] focus:outline-none"
             disabled={loading}
           />
@@ -235,12 +239,15 @@ export default function HostedChatPage() {
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
           </button>
         </form>
-        <div className="max-w-3xl mx-auto text-center mt-2">
-          <p className="text-[10px] text-[#52525B]">
-            Powered by LOCUS • Multi-space grounded knowledge engine
+        <div className="max-w-3xl mx-auto flex items-center justify-center gap-1.5 mt-2">
+          <img src="/locus-icon.svg" className="w-3.5 h-3.5 opacity-70" alt="LOCUS" />
+          <p className="text-[11px] text-[#71717A]">
+            Powered by <span className="text-white/90 font-medium">LOCUS</span> &bull; Verified AI Assistant
           </p>
         </div>
       </footer>
+
+      <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />
     </div>
   );
 }

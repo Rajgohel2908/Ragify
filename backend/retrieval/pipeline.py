@@ -100,10 +100,20 @@ def evaluate_evidence_gate(
 
         best_dense = max(dense_scores, default=0.0)
         best_bm25 = max(lexical_scores, default=0.0)
+        has_exact_lexical_match = any(
+            bool(c.get("signals", {}).get("matched_terms")) for c in candidates
+        )
 
         dense_passed = bool(best_dense >= min_score)
         bm25_passed = bool(best_bm25 >= min_bm25)
-        passed = bool(dense_passed or bm25_passed)
+        # Guardrail for short definitional queries (e.g. "what is inheritance") where
+        # common topic words have lower BM25 IDF and MiniLM cosine sits at ~0.24-0.29.
+        exact_guard_passed = bool(
+            min_score <= 0.40
+            and has_exact_lexical_match
+            and (best_dense >= 0.22 or best_bm25 >= 0.25)
+        )
+        passed = bool(dense_passed or bm25_passed or exact_guard_passed)
 
         if dense_passed and bm25_passed:
             sig = "dense_and_bm25"
@@ -111,6 +121,8 @@ def evaluate_evidence_gate(
             sig = "dense"
         elif bm25_passed:
             sig = "bm25"
+        elif exact_guard_passed:
+            sig = "exact_term_and_dense"
         else:
             sig = "none"
 

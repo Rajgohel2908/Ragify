@@ -1,0 +1,401 @@
+"""
+routers/workspace_chat.py — Persistent Gemini/ChatGPT-style Workspace Chat API.
+
+Endpoints:
+- GET    /workspace-chat/threads               — List saved threads for current user/tenant
+- POST   /workspace-chat/threads               — Create a new chat thread
+- GET    /workspace-chat/threads/{thread_id}   — Get thread metadata and full message history
+- PATCH  /workspace-chat/threads/{thread_id}   — Rename thread or update document/space scope
+- DELETE /workspace-chat/threads/{thread_id}   — Delete thread and all its messages
+- POST   /workspace-chat/threads/{thread_id}/messages — Send message, run scoped RAG with memory, persist both turns
+"""
+
+from datetime import datetime, timezone
+from typing import List, Optional, Dict, Any
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+import config
+from db import get_db, ChatThread, ChatMessage, Source, SpaceSource, safe_json
+from auth.dependencies import get_current_auth, AuthContext
+from auth.scope import Scope
+from generation.answer import execute_query
+from routers.public_chat import detect_conversational_intent
+
+router = APIRouter(prefix="/workspace-chat", tags=["workspace-chat"])
+
+
+class ThreadCreateRequest(BaseModel):
+    title: Optional[str] = "New Chat"
+    scope_mode: str = "all"  # all | space | sources
+    space_id: Optional[int] = None
+    source_ids: List[int] = Field(default_factory=list)
+
+
+class ThreadUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    scope_mode: Optional[str] = None
+    space_id: Optional[int] = None
+    source_ids: Optional[List[int]] = None
+
+
+class SendMessageRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+
+
+def _auto_title(text: str) -> str:
+    clean = " ".join((text or "").strip().split())
+    if len(clean) <= 52:
+        return clean or "New Chat"
+    return clean[:49].rstrip() + "..."
+
+
+def _get_owned_thread(db: Session, thread_id: int, auth: AuthContext) -> ChatThread:
+    q = db.query(ChatThread).filter(
+        ChatThread.id == thread_id,
+        ChatThread.tenant_id == auth.tenant_id,
+    )
+    if auth.user_id is not None:
+        q = q.filter((ChatThread.user_id == auth.user_id) | (ChatThread.user_id.is_(None)))
+    thread = q.first()
+    if not thread:
+        raise HTTPException(status_code=404, detail="Chat thread not found")
+    return thread
+
+
+def _resolve_scope_sources(
+    db: Session,
+    tenant_id: int,
+    thread: ChatThread,
+) -> tuple[List[int], Optional[Scope]]:
+    mode = thread.scope_mode or "all"
+    if mode == "space" and thread.space_id:
+        src_rows = (
+            db.query(SpaceSource.source_id)
+            .filter(SpaceSource.tenant_id == tenant_id, SpaceSource.space_id == thread.space_id)
+            .all()
+        )
+        source_ids = [r[0] for r in src_rows]
+        return source_ids, Scope(tenant_id=tenant_id, space_ids=[thread.space_id])
+
+    if mode == "sources" and thread.source_ids:
+        valid_rows = (
+            db.query(Source.id)
+            .filter(Source.tenant_id == tenant_id, Source.id.in_(list(thread.source_ids)))
+            .all()
+        )
+        source_ids = [r[0] for r in valid_rows]
+        return source_ids, Scope(tenant_id=tenant_id)
+
+    # Default: all workspace sources
+    all_rows = db.query(Source.id).filter(Source.tenant_id == tenant_id).all()
+    return [r[0] for r in all_rows], Scope(tenant_id=tenant_id)
+
+
+@router.get("/threads", summary="List persistent workspace chat threads")
+def list_threads(
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    q = db.query(ChatThread).filter(ChatThread.tenant_id == auth.tenant_id)
+    if auth.user_id is not None:
+        q = q.filter((ChatThread.user_id == auth.user_id) | (ChatThread.user_id.is_(None)))
+    threads = q.order_by(ChatThread.updated_at.desc(), ChatThread.id.desc()).limit(100).all()
+
+    out = []
+    for t in threads:
+        msg_count = db.query(ChatMessage).filter(ChatMessage.thread_id == t.id).count()
+        out.append({
+            "id": t.id,
+            "title": t.title,
+            "scope_mode": t.scope_mode,
+            "space_id": t.space_id,
+            "source_ids": t.source_ids or [],
+            "message_count": msg_count,
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+            "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+        })
+    return out
+
+
+@router.post("/threads", summary="Create a new persistent workspace chat thread")
+def create_thread(
+    req: ThreadCreateRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    mode = req.scope_mode if req.scope_mode in ("all", "space", "sources") else "all"
+    thread = ChatThread(
+        tenant_id=auth.tenant_id,
+        user_id=auth.user_id,
+        title=(req.title or "New Chat").strip()[:120] or "New Chat",
+        scope_mode=mode,
+        space_id=req.space_id if mode == "space" else None,
+        source_ids=req.source_ids if mode == "sources" else [],
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(thread)
+    db.commit()
+    db.refresh(thread)
+    return {
+        "id": thread.id,
+        "title": thread.title,
+        "scope_mode": thread.scope_mode,
+        "space_id": thread.space_id,
+        "source_ids": thread.source_ids or [],
+        "message_count": 0,
+        "created_at": thread.created_at.isoformat(),
+        "updated_at": thread.updated_at.isoformat(),
+    }
+
+
+@router.get("/threads/{thread_id}", summary="Get thread details and message history")
+def get_thread(
+    thread_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    thread = _get_owned_thread(db, thread_id, auth)
+    messages = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.thread_id == thread.id)
+        .order_by(ChatMessage.id.asc())
+        .all()
+    )
+    return {
+        "id": thread.id,
+        "title": thread.title,
+        "scope_mode": thread.scope_mode,
+        "space_id": thread.space_id,
+        "source_ids": thread.source_ids or [],
+        "created_at": thread.created_at.isoformat() if thread.created_at else None,
+        "updated_at": thread.updated_at.isoformat() if thread.updated_at else None,
+        "messages": [
+            {
+                "id": m.id,
+                "role": m.role,
+                "content": m.content,
+                "citations": m.citations or [],
+                "status": m.status,
+                "created_at": m.created_at.isoformat() if m.created_at else None,
+            }
+            for m in messages
+        ],
+    }
+
+
+@router.patch("/threads/{thread_id}", summary="Rename or re-scope an existing chat thread")
+def update_thread(
+    thread_id: int,
+    req: ThreadUpdateRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    thread = _get_owned_thread(db, thread_id, auth)
+    if req.title is not None and req.title.strip():
+        thread.title = req.title.strip()[:120]
+    if req.scope_mode is not None and req.scope_mode in ("all", "space", "sources"):
+        thread.scope_mode = req.scope_mode
+        if req.scope_mode == "all":
+            thread.space_id = None
+            thread.source_ids = []
+    if req.space_id is not None:
+        thread.space_id = req.space_id
+    if req.source_ids is not None:
+        thread.source_ids = req.source_ids
+
+    thread.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(thread)
+    return {
+        "id": thread.id,
+        "title": thread.title,
+        "scope_mode": thread.scope_mode,
+        "space_id": thread.space_id,
+        "source_ids": thread.source_ids or [],
+        "updated_at": thread.updated_at.isoformat(),
+    }
+
+
+@router.delete("/threads/{thread_id}", summary="Delete a chat thread and its messages")
+def delete_thread(
+    thread_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    thread = _get_owned_thread(db, thread_id, auth)
+    db.delete(thread)
+    db.commit()
+    return {"message": "Thread deleted"}
+
+
+@router.post("/threads/{thread_id}/messages", summary="Send a message in a persistent workspace chat thread")
+def send_thread_message(
+    thread_id: int,
+    req: SendMessageRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    thread = _get_owned_thread(db, thread_id, auth)
+    now = datetime.now(timezone.utc)
+    user_text = req.message.strip()
+
+    # 1. Load prior messages BEFORE inserting current turn so history stays clean
+    prior_rows = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.thread_id == thread.id)
+        .order_by(ChatMessage.id.asc())
+        .all()
+    )
+    history_turns = [
+        {"role": m.role, "content": m.content}
+        for m in prior_rows[-8:]
+    ]
+
+    # 2. Save user message
+    user_msg = ChatMessage(
+        thread_id=thread.id,
+        role="user",
+        content=user_text,
+        citations=[],
+        status="sent",
+        created_at=now,
+    )
+    db.add(user_msg)
+
+    # Auto-title thread on first user message
+    if (not prior_rows) or thread.title == "New Chat":
+        thread.title = _auto_title(user_text)
+
+    # 3. Greeting fast-path
+    greeting_reply = detect_conversational_intent(user_text, "RAGIFY Workspace AI")
+    if greeting_reply is not None:
+        assistant_msg = ChatMessage(
+            thread_id=thread.id,
+            role="assistant",
+            content=greeting_reply,
+            citations=[],
+            status="answered",
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(assistant_msg)
+        thread.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(user_msg)
+        db.refresh(assistant_msg)
+        return {
+            "thread_title": thread.title,
+            "user_message": {
+                "id": user_msg.id,
+                "role": "user",
+                "content": user_msg.content,
+                "created_at": user_msg.created_at.isoformat(),
+            },
+            "assistant_message": {
+                "id": assistant_msg.id,
+                "role": "assistant",
+                "content": assistant_msg.content,
+                "citations": [],
+                "status": "answered",
+                "created_at": assistant_msg.created_at.isoformat(),
+            },
+        }
+
+    # 4. Resolve document/space scope
+    source_ids, scope = _resolve_scope_sources(db, auth.tenant_id, thread)
+
+    if not source_ids:
+        empty_reply = (
+            "There are no documents in your current chat scope yet. "
+            "Upload a file in **Files & Sources** or switch the scope selector above to **All Workspace Documents**."
+        )
+        assistant_msg = ChatMessage(
+            thread_id=thread.id,
+            role="assistant",
+            content=empty_reply,
+            citations=[],
+            status="insufficient_evidence",
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(assistant_msg)
+        thread.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(user_msg)
+        db.refresh(assistant_msg)
+        return {
+            "thread_title": thread.title,
+            "user_message": {
+                "id": user_msg.id,
+                "role": "user",
+                "content": user_msg.content,
+                "created_at": user_msg.created_at.isoformat(),
+            },
+            "assistant_message": {
+                "id": assistant_msg.id,
+                "role": "assistant",
+                "content": assistant_msg.content,
+                "citations": [],
+                "status": "insufficient_evidence",
+                "created_at": assistant_msg.created_at.isoformat(),
+            },
+        }
+
+    # 5. Execute scoped RAG with conversation memory
+    result = execute_query(
+        db=db,
+        question=user_text,
+        source_ids=source_ids,
+        top_k=config.TOP_K,
+        min_score=config.MIN_SCORE,
+        strategy="hybrid",
+        scope=scope,
+        history=history_turns,
+    )
+
+    ans_status = result.get("status", "answered")
+    ans_text = result.get("answer")
+    if not ans_text:
+        if ans_status == "insufficient_evidence":
+            ans_text = (
+                "I couldn't find enough grounded evidence in the selected documents to answer that accurately. "
+                "Try rephrasing your question, switching to **All Workspace Documents**, or uploading a file covering this topic."
+            )
+        else:
+            ans_text = "I encountered an error generating an answer. Please try again."
+
+    citations = safe_json(result.get("citations") or [])
+
+    assistant_msg = ChatMessage(
+        thread_id=thread.id,
+        role="assistant",
+        content=ans_text,
+        citations=citations,
+        status=ans_status,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(assistant_msg)
+    thread.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(user_msg)
+    db.refresh(assistant_msg)
+
+    return {
+        "thread_title": thread.title,
+        "user_message": {
+            "id": user_msg.id,
+            "role": "user",
+            "content": user_msg.content,
+            "created_at": user_msg.created_at.isoformat(),
+        },
+        "assistant_message": {
+            "id": assistant_msg.id,
+            "role": "assistant",
+            "content": assistant_msg.content,
+            "citations": assistant_msg.citations or [],
+            "status": assistant_msg.status,
+            "created_at": assistant_msg.created_at.isoformat(),
+        },
+    }

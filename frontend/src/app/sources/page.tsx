@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef } from "react";
 import Link from "next/link";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   UploadCloud,
   Globe,
@@ -9,10 +10,16 @@ import {
   Table as TableIcon,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   Database,
   ExternalLink,
   Trash2,
+  Cpu,
+  Sparkles,
+  Layers,
+  Loader2,
+  Image as ImageIcon,
 } from "lucide-react";
 import { api, SourceItem } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
@@ -25,7 +32,11 @@ export default function SourcesPage() {
   // Upload state
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; name: string } | null>(null);
+  const [batchIndexing, setBatchIndexing] = useState<boolean>(false);
+  const [indexingSourceId, setIndexingSourceId] = useState<number | null>(null);
+  const docInputRef = useRef<HTMLInputElement>(null);
+  const imgInputRef = useRef<HTMLInputElement>(null);
 
   // URL Ingest state
   const [urlInput, setUrlInput] = useState<string>("");
@@ -58,34 +69,107 @@ export default function SourcesPage() {
     loadSources();
   }, []);
 
-  // Handle file upload
-  async function handleFileUpload(file: File) {
-    if (file.size > 20 * 1024 * 1024) {
-      setToast({
-        message: "File exceeds 20 MB limit.",
-        type: "error",
-      });
-      return;
+  // Handle multi-file batch upload (Without immediate auto-indexing)
+  async function handleBatchUpload(files: File[]) {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    let uploadedCount = 0;
+    const errors: string[] = [];
+
+    const ALLOWED_EXTS = [
+      ".pdf", ".docx", ".doc", ".csv", ".xlsx", ".xls", ".txt", ".png", ".jpg", ".jpeg", ".tiff", ".bmp", ".webp"
+    ];
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      setUploadProgress({ current: i + 1, total: files.length, name: file.name });
+
+      const ext = "." + file.name.split(".").pop()?.toLowerCase();
+      if (!ALLOWED_EXTS.includes(ext)) {
+        errors.push(`"${file.name}" is not supported. Please upload PDF, DOCX, CSV, XLSX, TXT, or images.`);
+        continue;
+      }
+
+      if (file.size > 20 * 1024 * 1024) {
+        errors.push(`"${file.name}" exceeds 20 MB.`);
+        continue;
+      }
+
+      try {
+        await api.uploadFile(file);
+        uploadedCount++;
+      } catch (err: any) {
+        errors.push(`"${file.name}": ${err.message || "Failed"}`);
+      }
     }
 
+    await loadSources();
+    setUploading(false);
+    setUploadProgress(null);
+    if (docInputRef.current) docInputRef.current.value = "";
+    if (imgInputRef.current) imgInputRef.current.value = "";
+
+    if (errors.length > 0 && uploadedCount === 0) {
+      setToast({
+        message: errors.join(" • "),
+        type: "error",
+      });
+    } else {
+      setToast({
+        message: `Uploaded ${uploadedCount} file(s). Click "Index Unindexed Documents" below when ready to build their search index!`,
+        type: "success",
+      });
+    }
+  }
+
+  // Handle indexing unindexed sources
+  async function handleIndexUnindexed() {
     try {
-      setUploading(true);
-      const res = await api.uploadFile(file);
+      setBatchIndexing(true);
+      const res = await api.indexUnindexedSources();
+      await loadSources();
+      if (res.indexed_count > 0) {
+        setToast({
+          message: `Successfully indexed ${res.indexed_count} unindexed document(s) into vector space!`,
+          type: "success",
+        });
+      } else {
+        setToast({
+          message: "All documents are already indexed.",
+          type: "success",
+        });
+      }
+    } catch (err: any) {
+      setToast({
+        message: err.message || "Batch indexing failed.",
+        type: "error",
+      });
+    } finally {
+      setBatchIndexing(false);
+    }
+  }
+
+  // Handle single source indexing
+  async function handleIndexSingle(sourceId: number, sourceName: string) {
+    try {
+      setIndexingSourceId(sourceId);
+      await api.startIndexRun(sourceId, {
+        version: 1,
+        chunk_size: 800,
+        chunk_overlap: 120,
+      });
       await loadSources();
       setToast({
-        message: `Successfully ingested "${file.name}"`,
-        sourceId: res.source_id,
-        sourceName: file.name,
+        message: `Indexed "${sourceName}" successfully!`,
         type: "success",
       });
     } catch (err: any) {
       setToast({
-        message: err.message || "File upload failed.",
+        message: err.message || "Indexing failed.",
         type: "error",
       });
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      setIndexingSourceId(null);
     }
   }
 
@@ -115,23 +199,32 @@ export default function SourcesPage() {
     }
   }
 
-  async function handleDeleteSource(sourceId: number, sourceName: string) {
-    if (!confirm(`Permanently delete "${sourceName}" and all indexed data?`)) return;
+  // Delete Modal & 2-Second Purge Animation State
+  const [deleteModalTarget, setDeleteModalTarget] = useState<{ id: number; name: string } | null>(null);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
+
+  async function handleConfirmDelete() {
+    if (!deleteModalTarget) return;
+    setIsDeleting(true);
     try {
-      setDeletingId(sourceId);
-      await api.deleteSource(sourceId);
+      // Execute backend delete and enforce a satisfying 2-second purging animation
+      await Promise.all([
+        api.deleteSource(deleteModalTarget.id),
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
       await loadSources();
       setToast({
-        message: `Deleted "${sourceName}"`,
+        message: `Permanently deleted "${deleteModalTarget.name}" and purged all vector chunks.`,
         type: "success",
       });
+      setDeleteModalTarget(null);
     } catch (err: any) {
       setToast({
-        message: err.message || "Failed to delete source.",
+        message: err.message || "Failed to delete document.",
         type: "error",
       });
     } finally {
-      setDeletingId(null);
+      setIsDeleting(false);
     }
   }
 
@@ -177,61 +270,170 @@ export default function SourcesPage() {
       {/* Header */}
       <div>
         <h1 className="font-heading font-bold text-3xl text-fg tracking-tight">
-          Data Sources
+          Files & Documents
         </h1>
         <p className="text-sm text-muted mt-1">
-          Ingest, profile, and audit structured data tables and unstructured document sources.
+          Upload documents or connect websites for your AI assistants to reference and learn from.
         </p>
       </div>
 
       {/* Ingestion Panels (File Upload + URL Ingest) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* File Drag-and-Drop */}
+        {/* File Drag-and-Drop & Multi-file Upload Scanner */}
         <div
           onDragOver={(e) => {
             e.preventDefault();
-            setIsDragging(true);
+            if (!uploading) setIsDragging(true);
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={(e) => {
             e.preventDefault();
             setIsDragging(false);
-            if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-              handleFileUpload(e.dataTransfer.files[0]);
+            if (!uploading && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              handleBatchUpload(Array.from(e.dataTransfer.files));
             }
           }}
-          className={`p-6 rounded-card border transition-all flex flex-col items-center justify-center text-center cursor-pointer min-h-[200px] ${
-            isDragging
-              ? "border-electric bg-electric/10"
-              : "border-graphite bg-carbon hover:border-muted/50"
+          className={`p-6 rounded-card border transition-all flex flex-col items-center justify-center text-center min-h-[220px] relative overflow-hidden ${
+            uploading
+              ? "border-[#C8F432]/50 bg-[#0E0E10] shadow-[0_0_30px_rgba(200,244,50,0.08)] cursor-wait"
+              : isDragging
+              ? "border-electric bg-electric/10 cursor-copy"
+              : "border-graphite bg-carbon hover:border-muted/50 cursor-pointer"
           }`}
-          onClick={() => fileInputRef.current?.click()}
+          onClick={() => {
+            if (!uploading) docInputRef.current?.click();
+          }}
         >
+          {/* Document input: strictly non-media MIME types so Android/iOS bypasses the restricted Photo Picker */}
           <input
             type="file"
-            ref={fileInputRef}
+            ref={docInputRef}
+            multiple
+            accept="application/pdf,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx,text/plain,.txt,text/csv,.csv"
             onChange={(e) => {
-              if (e.target.files && e.target.files[0]) {
-                handleFileUpload(e.target.files[0]);
+              if (e.target.files && e.target.files.length > 0) {
+                handleBatchUpload(Array.from(e.target.files));
               }
             }}
             className="hidden"
-            accept=".pdf,.docx,.csv,.xlsx,.txt,.png,.jpg,.jpeg"
+            disabled={uploading}
           />
 
-          <div className="w-12 h-12 rounded-full bg-slate flex items-center justify-center text-electric mb-3 border border-graphite">
-            <UploadCloud className="w-6 h-6" />
-          </div>
+          {/* Image input: dedicated for scans and photos */}
+          <input
+            type="file"
+            ref={imgInputRef}
+            multiple
+            accept="image/*,.png,.jpg,.jpeg,.webp"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                handleBatchUpload(Array.from(e.target.files));
+              }
+            }}
+            className="hidden"
+            disabled={uploading}
+          />
 
-          <div className="font-heading font-semibold text-base text-fg">
-            {uploading ? "Ingesting file..." : "Click or drag file to upload"}
-          </div>
-          <p className="text-xs text-muted mt-1 max-w-sm">
-            Supported formats: PDF, DOCX, CSV, XLSX, TXT, Images (OCR)
-          </p>
-          <div className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate border border-graphite text-[11px] font-mono text-muted">
-            Max file size: 20 MB
-          </div>
+          {uploading ? (
+            <div className="w-full flex flex-col items-center justify-center space-y-4 py-2">
+              {/* Radar pulse with scanning laser */}
+              <div className="relative flex items-center justify-center">
+                <motion.div
+                  className="absolute w-20 h-20 rounded-full border-2 border-[#C8F432]/30"
+                  animate={{ scale: [1, 1.45, 1], opacity: [0.6, 0.1, 0.6] }}
+                  transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                />
+                <div className="relative w-14 h-14 rounded-2xl bg-[#131316] border border-[#C8F432]/40 flex items-center justify-center text-[#C8F432] shadow-[0_0_20px_rgba(200,244,50,0.2)] overflow-hidden">
+                  <motion.div
+                    className="absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-[#C8F432] to-transparent shadow-[0_0_8px_#C8F432]"
+                    animate={{ top: ["0%", "100%", "0%"] }}
+                    transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}
+                  />
+                  <UploadCloud className="w-6 h-6 animate-pulse" />
+                </div>
+              </div>
+
+              {/* Title & Batch Progress */}
+              <div className="space-y-1 max-w-sm">
+                <div className="flex items-center justify-center gap-2">
+                  <span className="font-heading font-semibold text-sm text-white">
+                    {uploadProgress
+                      ? `Uploading file ${uploadProgress.current} of ${uploadProgress.total}`
+                      : "Processing Documents..."}
+                  </span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432] animate-pulse">
+                    Saving
+                  </span>
+                </div>
+                <p className="text-xs text-[#A1A1AA] font-mono truncate max-w-xs">
+                  {uploadProgress?.name || "Reading file stream..."}
+                </p>
+              </div>
+
+              {/* Progress Bar */}
+              <div className="w-full max-w-xs space-y-1.5">
+                <div className="h-1.5 w-full bg-[#1E1E22] rounded-full overflow-hidden relative">
+                  <motion.div
+                    className="h-full rounded-full bg-gradient-to-r from-[#C8F432]/70 via-[#C8F432] to-[#b5e025]"
+                    initial={{ width: "10%" }}
+                    animate={{
+                      width: uploadProgress
+                        ? `${(uploadProgress.current / uploadProgress.total) * 100}%`
+                        : "50%",
+                    }}
+                    transition={{ duration: 0.3, ease: "easeOut" }}
+                  />
+                </div>
+                <span className="text-[10px] font-mono text-[#71717A]">
+                  Uploading to server (ready for indexing next)
+                </span>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="w-12 h-12 rounded-full bg-slate flex items-center justify-center text-electric mb-3 border border-graphite">
+                <UploadCloud className="w-6 h-6" />
+              </div>
+
+              <div className="font-heading font-semibold text-base text-fg">
+                Upload Files or Documents
+              </div>
+              <p className="text-xs text-muted mt-1 max-w-sm">
+                Select multiple files: PDF, DOCX, CSV, XLSX, TXT, or Images
+              </p>
+
+              {/* Dedicated Pickers for Mobile & Desktop */}
+              <div className="flex flex-wrap items-center justify-center gap-2.5 mt-4">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!uploading) docInputRef.current?.click();
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-all shadow-[0_0_15px_rgba(200,244,50,0.2)] active:scale-95 cursor-pointer"
+                >
+                  <FileText className="w-4 h-4" />
+                  Choose Documents (PDF / Word / TXT)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!uploading) imgInputRef.current?.click();
+                  }}
+                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] text-fg font-medium text-xs transition-all active:scale-95 cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-muted" />
+                  Choose Images / Photos
+                </button>
+              </div>
+
+              <div className="mt-3.5 inline-flex items-center gap-1.5 text-[11px] font-mono text-muted">
+                Multi-file upload &bull; Max 20 MB each
+              </div>
+            </>
+          )}
         </div>
 
         {/* URL Ingest */}
@@ -240,11 +442,11 @@ export default function SourcesPage() {
             <div className="flex items-center gap-2 mb-2">
               <Globe className="w-5 h-5 text-electric" />
               <h2 className="font-heading font-semibold text-base text-fg">
-                Web Crawl Ingest
+                Connect Website Link
               </h2>
             </div>
             <p className="text-xs text-muted">
-              Crawl domain seeds safely with strict SSRF protection and page depth limits.
+              Import pages directly from a website or online knowledge portal.
             </p>
           </div>
 
@@ -294,19 +496,44 @@ export default function SourcesPage() {
 
       {/* Sources Table */}
       <div className="rounded-card border border-graphite bg-carbon overflow-hidden">
-        <div className="px-6 py-4 border-b border-graphite flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-graphite flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-electric" />
             <h3 className="font-heading font-semibold text-base text-fg">
-              Ingested Sources ({sources.length})
+              Uploaded Documents & Files ({sources.length})
             </h3>
           </div>
-          <button
-            onClick={loadSources}
-            className="text-xs text-muted hover:text-fg font-mono"
-          >
-            Refresh
-          </button>
+
+          <div className="flex items-center gap-3">
+            {sources.filter((s) => !s.is_indexed).length > 0 && (
+              <button
+                onClick={handleIndexUnindexed}
+                disabled={batchIndexing}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black text-xs font-bold transition-all shadow-[0_0_12px_rgba(200,244,50,0.2)] disabled:opacity-50 disabled:cursor-wait cursor-pointer"
+              >
+                {batchIndexing ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Indexing Unindexed...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      Index Unindexed Documents ({sources.filter((s) => !s.is_indexed).length})
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
+
+            <button
+              onClick={loadSources}
+              className="text-xs text-muted hover:text-fg font-mono px-2 py-1 rounded hover:bg-slate transition-colors"
+            >
+              Refresh
+            </button>
+          </div>
         </div>
 
         {loading ? (
@@ -322,9 +549,9 @@ export default function SourcesPage() {
         ) : sources.length === 0 ? (
           <div className="p-12 text-center space-y-2">
             <Database className="w-8 h-8 text-muted mx-auto opacity-50" />
-            <div className="text-sm font-medium text-fg">No sources ingested yet</div>
+            <div className="text-sm font-medium text-fg">No sources uploaded yet</div>
             <p className="text-xs text-muted max-w-sm mx-auto">
-              Upload a document, messy CSV, or crawl a documentation site above to begin.
+              Upload multiple documents above to begin.
             </p>
           </div>
         ) : (
@@ -334,9 +561,9 @@ export default function SourcesPage() {
                 <tr>
                   <th className="py-3 px-6">Source Name</th>
                   <th className="py-3 px-6">Type</th>
-                  <th className="py-3 px-6">Version</th>
+                  <th className="py-3 px-6">Index Status</th>
                   <th className="py-3 px-6">Counts</th>
-                  <th className="py-3 px-6">Ingested</th>
+                  <th className="py-3 px-6">Date Added</th>
                   <th className="py-3 px-6 text-right">Actions</th>
                 </tr>
               </thead>
@@ -365,9 +592,26 @@ export default function SourcesPage() {
                         {s.source_type}
                       </td>
                       <td className="py-4 px-6 text-xs font-mono">
-                        <span className="px-2 py-0.5 rounded bg-slate border border-graphite text-fg">
-                          v{s.latest_version ?? 1}
-                        </span>
+                        {s.is_indexed ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald/10 border border-emerald/30 text-emerald text-[11px] font-medium">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald" />
+                            Indexed ({s.chunks_count ?? 0} chunks)
+                          </span>
+                        ) : (
+                          <div className="inline-flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber/10 border border-amber/30 text-amber text-[11px] font-medium">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber animate-pulse" />
+                              Unindexed
+                            </span>
+                            <button
+                              onClick={() => handleIndexSingle(s.id, s.name)}
+                              disabled={indexingSourceId === s.id}
+                              className="text-[11px] text-electric hover:underline font-medium"
+                            >
+                              {indexingSourceId === s.id ? "Indexing..." : "Index Now"}
+                            </button>
+                          </div>
+                        )}
                       </td>
                       <td className="py-4 px-6 text-xs text-muted font-mono">
                         {isStructured ? (
@@ -389,9 +633,8 @@ export default function SourcesPage() {
                           </Link>
                           <button
                             type="button"
-                            disabled={deletingId === s.id}
-                            onClick={() => handleDeleteSource(s.id, s.name)}
-                            className="p-1.5 rounded-lg text-muted hover:text-crimson hover:bg-crimson/10 transition-colors disabled:opacity-40"
+                            onClick={() => setDeleteModalTarget({ id: s.id, name: s.name })}
+                            className="p-1.5 rounded-lg text-muted hover:text-crimson hover:bg-crimson/10 transition-colors cursor-pointer"
                             title={`Delete ${s.name}`}
                             aria-label={`Delete ${s.name}`}
                           >
@@ -407,6 +650,104 @@ export default function SourcesPage() {
           </div>
         )}
       </div>
+
+      {/* Custom Delete Confirmation & 2-Second Purge Animation Modal */}
+      {deleteModalTarget && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <motion.div
+            initial={{ scale: 0.95, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.95, opacity: 0 }}
+            className="bg-[#0E0E10] border border-[#1E1E22] rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl relative overflow-hidden"
+          >
+            {isDeleting ? (
+              /* 2-Second Purge Animation */
+              <div className="py-6 flex flex-col items-center justify-center text-center space-y-4">
+                <div className="relative flex items-center justify-center">
+                  <motion.div
+                    className="absolute w-20 h-20 rounded-full border-2 border-red-500/30"
+                    animate={{ scale: [1, 1.4, 1], opacity: [0.6, 0.1, 0.6] }}
+                    transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut" }}
+                  />
+                  <div className="w-16 h-16 rounded-2xl bg-red-950/50 border border-red-500/40 flex items-center justify-center text-red-400 shadow-[0_0_25px_rgba(239,68,68,0.25)]">
+                    <Trash2 className="w-8 h-8 animate-pulse text-red-400" />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="text-base font-heading font-semibold text-white">
+                    Purging Document &amp; Vector Chunks
+                  </h3>
+                  <p className="text-xs text-[#A1A1AA] font-mono">
+                    Deleting &quot;{deleteModalTarget.name}&quot; and removing embeddings from pgvector...
+                  </p>
+                </div>
+
+                <div className="w-full max-w-xs space-y-1 pt-2">
+                  <div className="h-1.5 w-full bg-[#1E1E22] rounded-full overflow-hidden relative">
+                    <motion.div
+                      className="h-full bg-gradient-to-r from-red-600 via-red-500 to-amber-500"
+                      initial={{ width: "0%" }}
+                      animate={{ width: "100%" }}
+                      transition={{ duration: 2, ease: "easeInOut" }}
+                    />
+                  </div>
+                  <span className="text-[10px] text-[#71717A] font-mono">
+                    Deep database purge in progress...
+                  </span>
+                </div>
+              </div>
+            ) : (
+              /* Confirmation Prompt (No browser popup!) */
+              <>
+                <div className="flex items-start gap-3.5">
+                  <div className="w-10 h-10 rounded-xl bg-red-950/50 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-heading font-semibold text-white">
+                      Delete Document Permanently?
+                    </h3>
+                    <p className="text-xs text-[#A1A1AA] mt-1 leading-relaxed">
+                      Are you sure you want to delete <strong className="text-white">&quot;{deleteModalTarget.name}&quot;</strong>?
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#131316] border border-[#1E1E22] text-xs text-[#A1A1AA] space-y-1.5">
+                  <div className="text-[11px] font-mono text-[#71717A] uppercase tracking-wider">
+                    Purge Scope:
+                  </div>
+                  <ul className="list-disc list-inside space-y-1 text-[11px] text-[#A1A1AA]">
+                    <li>Original file record &amp; document metadata</li>
+                    <li>All generated text sections &amp; chunk records</li>
+                    <li>Dense vector embeddings in PostgreSQL pgvector</li>
+                    <li>Space links &amp; retrieval cache</li>
+                  </ul>
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteModalTarget(null)}
+                    className="px-4 py-2 rounded-xl bg-[#131316] border border-[#1E1E22] text-xs font-medium text-white hover:bg-[#1E1E22] transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmDelete}
+                    className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition-all shadow-[0_0_15px_rgba(220,38,38,0.3)] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Permanently
+                  </button>
+                </div>
+              </>
+            )}
+          </motion.div>
+        </div>
+      )}
     </div>
   );
 }

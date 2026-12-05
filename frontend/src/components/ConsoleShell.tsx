@@ -3,8 +3,8 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import LocusLogo from "@/components/LocusLogo";
 import {
-  Crosshair,
   Layers,
   Bot,
   Key,
@@ -12,20 +12,18 @@ import {
   LayoutDashboard,
   LogOut,
   ChevronDown,
+  ChevronRight,
   ShieldAlert,
   Loader2,
   Database,
   MessageSquare,
-  GitCompare,
-  Cpu,
-  CheckSquare,
-  Activity,
   Menu,
   X,
   Link2,
   ShieldCheck,
-  Terminal,
   BookOpen,
+  Code2,
+  BarChart3,
 } from "lucide-react";
 import { getMe, logout, logoutAll, AuthMeResponse } from "@/lib/auth";
 
@@ -37,6 +35,17 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
   const [loading, setLoading] = useState(true);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [devToolsOpen, setDevToolsOpen] = useState(false);
+
+  useEffect(() => {
+    if (
+      pathname?.startsWith("/console/connectors") ||
+      pathname?.startsWith("/console/keys") ||
+      pathname?.startsWith("/docs")
+    ) {
+      setDevToolsOpen(true);
+    }
+  }, [pathname]);
 
   useEffect(() => {
     let mounted = true;
@@ -79,47 +88,20 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
     );
   }
 
-  const navSections = [
-    {
-      title: "WORKSPACE",
-      items: [
-        { href: "/console", label: "Overview", icon: LayoutDashboard },
-        { href: "/console/spaces", label: "Knowledge Spaces", icon: Layers },
-        { href: "/console/assistants", label: "Assistants", icon: Bot },
-        { href: "/console/keys", label: "API Keys", icon: Key },
-      ],
-    },
-    {
-      title: "CONNECTIONS & ACCESS",
-      items: [
-        { href: "/console/connectors", label: "Connectors", icon: Link2 },
-        { href: "/console/access", label: "Access & Semantics", icon: ShieldCheck },
-        { href: "/console/simulate", label: "Simulate Query", icon: Terminal },
-      ],
-    },
-    {
-      title: "DATA & RAG",
-      items: [
-        { href: "/sources", label: "Sources", icon: Database },
-        { href: "/ask", label: "Chat & Ask", icon: MessageSquare },
-        { href: "/compare", label: "Strategy Compare", icon: GitCompare },
-        { href: "/pipeline", label: "Pipeline", icon: Cpu },
-      ],
-    },
-    {
-      title: "QUALITY & HEALTH",
-      items: [
-        { href: "/evaluation", label: "Evaluation", icon: CheckSquare },
-        { href: "/doctor", label: "Doctor", icon: Activity },
-      ],
-    },
-    {
-      title: "SETTINGS",
-      items: [
-        { href: "/console/settings", label: "Settings", icon: Settings },
-        { href: "/docs", label: "Documentation", icon: BookOpen },
-      ],
-    },
+  const primaryNavItems = [
+    { href: "/console", label: "Overview", icon: LayoutDashboard },
+    { href: "/ask", label: "Workspace Chat", icon: MessageSquare },
+    { href: "/sources", label: "Files & Sources", icon: Database },
+    { href: "/console/spaces", label: "Knowledge Spaces", icon: Layers },
+    { href: "/console/assistants", label: "Assistants", icon: Bot },
+    { href: "/console/insights", label: "Insights", icon: BarChart3 },
+    { href: "/console/settings", label: "Settings", icon: Settings },
+  ];
+
+  const devNavItems = [
+    { href: "/console/connectors", label: "Database Connectors", icon: Link2 },
+    { href: "/console/keys", label: "API Keys", icon: Key },
+    { href: "/docs", label: "Documentation", icon: BookOpen },
   ];
 
   const sidebarContent = (
@@ -127,13 +109,8 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
       <div className="p-4 space-y-5 overflow-y-auto">
         {/* Brand Header */}
         <div className="flex items-center justify-between px-1">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#131316] border border-[#1E1E22] flex items-center justify-center text-[#C8F432]">
-              <Crosshair className="w-5 h-5" />
-            </div>
-            <span className="font-heading font-bold text-xl tracking-tight text-white">
-              LOCUS
-            </span>
+          <Link href="/" className="flex items-center gap-2 group py-1">
+            <LocusLogo size="md" iconSize={30} />
           </Link>
           {isMobileMenuOpen && (
             <button
@@ -155,15 +132,53 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
           </div>
         </div>
 
-        {/* Nav Sections */}
-        <div className="space-y-4 pt-1">
-          {navSections.map((sec) => (
-            <div key={sec.title}>
-              <div className="px-3 mb-1 text-[10px] font-mono font-medium text-[#71717A] uppercase tracking-wider">
-                {sec.title}
-              </div>
-              <nav className="space-y-0.5">
-                {sec.items.map((item) => {
+        {/* Primary Nav */}
+        <div className="space-y-1 pt-1">
+          <div className="px-3 mb-1 text-[10px] font-mono font-medium text-[#71717A] uppercase tracking-wider">
+            Workspace
+          </div>
+          <nav className="space-y-0.5">
+            {primaryNavItems.map((item) => {
+              const Icon = item.icon;
+              const active =
+                pathname === item.href ||
+                (item.href !== "/console" && pathname?.startsWith(item.href));
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
+                    active
+                      ? "bg-[#C8F432]/10 text-[#C8F432] border border-[#C8F432]/20 font-semibold"
+                      : "text-[#A1A1AA] hover:text-white hover:bg-[#131316]"
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+
+          {/* Collapsible Developer Tools */}
+          <div className="pt-3 mt-3 border-t border-[#1E1E22]">
+            <button
+              onClick={() => setDevToolsOpen(!devToolsOpen)}
+              className="w-full flex items-center justify-between px-3 py-1.5 text-[10px] font-mono font-medium text-[#71717A] hover:text-[#A1A1AA] uppercase tracking-wider transition-colors rounded-lg hover:bg-[#131316]"
+            >
+              <span className="flex items-center gap-1.5">
+                <Code2 className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                Developer Tools
+              </span>
+              {devToolsOpen ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[#71717A]" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[#71717A]" />
+              )}
+            </button>
+            {devToolsOpen && (
+              <nav className="space-y-0.5 mt-1.5 pl-1">
+                {devNavItems.map((item) => {
                   const Icon = item.icon;
                   const active =
                     pathname === item.href ||
@@ -184,8 +199,8 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
                   );
                 })}
               </nav>
-            </div>
-          ))}
+            )}
+          </div>
         </div>
       </div>
 
@@ -250,11 +265,8 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
 
       {/* Mobile Top Header */}
       <div className="md:hidden flex items-center justify-between px-4 py-3 bg-[#0E0E10] border-b border-[#1E1E22] shrink-0">
-        <Link href="/" className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-xl bg-[#131316] border border-[#1E1E22] flex items-center justify-center text-[#C8F432]">
-            <Crosshair className="w-4 h-4" />
-          </div>
-          <span className="font-heading font-bold text-lg text-white">LOCUS</span>
+        <Link href="/" className="flex items-center">
+          <LocusLogo size="sm" iconSize={26} />
         </Link>
         <button
           onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}

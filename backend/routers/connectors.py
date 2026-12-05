@@ -33,6 +33,14 @@ class ConnectorCreateRequest(BaseModel):
     schedule: str = "manual"  # 'manual', 'hourly', 'daily'
 
 
+class ConnectorTestRequest(BaseModel):
+    name: Optional[str] = "test"
+    type: str = "postgres"
+    space_id: Optional[int] = None
+    config: Dict[str, Any]
+    secret: str = Field(..., min_length=1)
+
+
 class ConnectorUpdateRequest(BaseModel):
     name: Optional[str] = None
     space_id: Optional[int] = None
@@ -238,8 +246,9 @@ def test_existing_connector(
 
 
 @router.post("/test-config", response_model=ConnectionTestResult)
+@router.post("/test", response_model=ConnectionTestResult)
 def test_ephemeral_config(
-    payload: ConnectorCreateRequest,
+    payload: ConnectorTestRequest,
     auth: AuthContext = Depends(require_role(["owner", "admin"])),
 ):
     """Test reachability and privileges before saving a connector."""

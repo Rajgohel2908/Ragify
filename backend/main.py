@@ -89,6 +89,8 @@ from routers.auth import router as auth_router, canonical_router as canonical_au
 
 # Stage 3: Spaces, Assistants, API Keys & Public Chat routers
 from routers.public_chat import router as public_chat_router
+from routers.workspace_chat import router as workspace_chat_router
+from routers.insights import router as insights_router
 from routers.spaces import router as spaces_router
 from routers.assistants import router as assistants_router
 from routers.api_keys import router as api_keys_router
@@ -103,6 +105,7 @@ ALLOWED_EXTENSIONS = {
     ".xlsx": "xlsx",
     ".pdf":  "pdf",
     ".docx": "docx",
+    ".txt":  "txt",
     ".png":  "image",
     ".jpg":  "image",
     ".jpeg": "image",
@@ -130,10 +133,13 @@ app = FastAPI(
 app.include_router(auth_router)                # Stage 1 Auth (/api/v1/auth)
 app.include_router(canonical_auth_router)       # Stage 1 Auth canonical (/auth)
 app.include_router(public_chat_router) # Stage 3 Public Chat & Hosted
+app.include_router(workspace_chat_router) # Persistent Workspace Chat & History
+app.include_router(insights_router)    # Workspace Query Insights & Knowledge Gaps
 app.include_router(spaces_router)      # Stage 3 Spaces
 app.include_router(assistants_router)  # Stage 3 Assistants
 app.include_router(api_keys_router)    # Stage 3 API Keys
-app.include_router(connectors_router)  # Stage A Connectors & Vault
+app.include_router(connectors_router)  # Stage A Connectors & Vault (/connectors)
+app.include_router(connectors_router, prefix="/v1")  # Stage A Connectors & Vault (/v1/connectors)
 app.include_router(access_router)      # Stages C & D Access & Semantic Layer
 app.include_router(ingest_router)
 app.include_router(sources_router)
@@ -584,6 +590,16 @@ async def upload_file(
             parsed = parse_docx(tmp_path)
             quality_report = profile_unstructured(parsed, "docx")
 
+        elif fmt == "txt":
+            with open(tmp_path, "r", encoding="utf-8", errors="replace") as f:
+                raw_text = f.read()
+            paragraphs = [p for p in raw_text.split("\n") if p.strip()]
+            parsed = {
+                "paragraph_count": len(paragraphs),
+                "full_text": raw_text,
+            }
+            quality_report = profile_unstructured(parsed, "txt")
+
         elif fmt == "image":
             parsed = parse_image(tmp_path)
             quality_report = profile_unstructured(parsed, "image")
@@ -622,7 +638,7 @@ async def upload_file(
             source_id = _persist_structured(db, file_record.id, cleaned_filename, df, tenant_id=tenant_id)
         elif fmt == "pdf":
             source_id = _persist_pdf(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
-        elif fmt == "docx":
+        elif fmt in ("docx", "txt"):
             source_id = _persist_docx(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
         elif fmt == "image":
             source_id = _persist_image(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)

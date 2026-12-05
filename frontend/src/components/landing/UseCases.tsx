@@ -347,7 +347,7 @@ export default function UseCases() {
 
         {/* Tab Bar (Principle 13: Fitts's Law + Principle 20: Frequency of Use) */}
         <div className="flex justify-center mb-12">
-          <div className="inline-flex bg-white/[0.04] border border-white/10 rounded-full p-1.5 gap-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.6)]">
+          <div className="inline-flex bg-white/[0.04] border border-white/10 rounded-full p-1.5 gap-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.6)] mb-6">
             {tabs.map((tab, i) => {
               const Icon = tab.icon;
               const isSelected = active === i;

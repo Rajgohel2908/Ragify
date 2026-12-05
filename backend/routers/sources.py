@@ -15,6 +15,9 @@ from db import (
     Source,
     Document,
     Record,
+    IndexRun,
+    Chunk,
+    SpaceSource,
     CleaningProposal,
     TransformLog,
     QualityReport,
@@ -71,6 +74,15 @@ def list_sources(request: Request, db: Session = Depends(get_db)):
             Record.source_id == s.id
         ).scalar()
 
+        latest_run = (
+            db.query(IndexRun)
+            .filter(IndexRun.source_id == s.id, IndexRun.status == "completed")
+            .order_by(IndexRun.id.desc())
+            .first()
+        )
+        is_indexed = latest_run is not None and (latest_run.chunk_count or 0) > 0
+        chunks_count = latest_run.chunk_count if latest_run else 0
+
         result.append({
             "id":            s.id,
             "source_type":   s.source_type,
@@ -80,9 +92,72 @@ def list_sources(request: Request, db: Session = Depends(get_db)):
             "created_at":    str(s.created_at),
             "document_count": doc_count,
             "record_count":   rec_count,
+            "is_indexed":    is_indexed,
+            "chunks_count":  chunks_count,
+            "index_run_id":  latest_run.id if latest_run else None,
         })
 
     return result
+
+
+@router.post("/sources/index-unindexed", summary="Index all sources that have not been indexed yet")
+def index_unindexed_sources(request: Request, db: Session = Depends(get_db)):
+    """
+    Finds all sources for the current tenant that do not have a completed IndexRun,
+    and runs perform_indexing on them.
+    """
+    tenant_id = 1
+    session_cookie = request.cookies.get("locus_session")
+    if session_cookie:
+        from auth.session import hash_token
+        from db import SessionRecord
+        token_h = hash_token(session_cookie)
+        sess = db.query(SessionRecord).filter(SessionRecord.token_hash == token_h).first()
+        if sess and sess.tenant_id:
+            tenant_id = sess.tenant_id
+
+    from db import SpaceSource
+    space_source_ids = {r[0] for r in db.query(SpaceSource.source_id).filter(SpaceSource.tenant_id == tenant_id).all()}
+
+    query = db.query(Source)
+    if tenant_id != 1:
+        query = query.filter((Source.tenant_id == tenant_id) | (Source.id.in_(space_source_ids)))
+    else:
+        query = query.filter((Source.tenant_id == 1) | (Source.tenant_id.is_(None)) | (Source.id.in_(space_source_ids)))
+
+    sources = query.all()
+    indexed_sources = []
+    errors = []
+
+    from routers.indexing import perform_indexing
+
+    for s in sources:
+        completed_run = db.query(IndexRun).filter(
+            IndexRun.source_id == s.id,
+            IndexRun.status == "completed"
+        ).first()
+
+        if not completed_run or (completed_run.chunk_count or 0) == 0:
+            try:
+                run = perform_indexing(db, source_id=s.id, version=1)
+                indexed_sources.append({
+                    "source_id": s.id,
+                    "name": s.name,
+                    "chunks_count": run.chunk_count,
+                    "status": run.status,
+                })
+            except Exception as e:
+                errors.append({
+                    "source_id": s.id,
+                    "name": s.name,
+                    "error": str(e),
+                })
+
+    return {
+        "indexed_count": len(indexed_sources),
+        "indexed_sources": indexed_sources,
+        "errors": errors,
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -320,7 +395,16 @@ def delete_source(
     if not source:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
 
-    # transform_log.proposal_id lacks ON DELETE CASCADE in 003_phase3.sql
+    # 1. Purge all chunks and vector embeddings
+    db.query(Chunk).filter(Chunk.source_id == source_id).delete(synchronize_session=False)
+
+    # 2. Purge all index runs
+    db.query(IndexRun).filter(IndexRun.source_id == source_id).delete(synchronize_session=False)
+
+    # 3. Purge space attachments
+    db.query(SpaceSource).filter(SpaceSource.source_id == source_id).delete(synchronize_session=False)
+
+    # 4. Purge transform logs and cleaning proposals
     proposal_ids = [
         r[0]
         for r in db.query(CleaningProposal.id).filter(CleaningProposal.source_id == source_id).all()
@@ -329,6 +413,11 @@ def delete_source(
         db.query(TransformLog).filter(TransformLog.proposal_id.in_(proposal_ids)).delete(
             synchronize_session=False
         )
+    db.query(CleaningProposal).filter(CleaningProposal.source_id == source_id).delete(synchronize_session=False)
+
+    # 5. Purge documents and records
+    db.query(Document).filter(Document.source_id == source_id).delete(synchronize_session=False)
+    db.query(Record).filter(Record.source_id == source_id).delete(synchronize_session=False)
 
     file_id = source.file_id
     db.delete(source)

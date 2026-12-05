@@ -1,61 +1,154 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { Bot, Plus, Copy, Check, ExternalLink, Globe, Lock, Loader2, AlertCircle } from "lucide-react";
+import React, { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Bot,
+  Plus,
+  Copy,
+  Check,
+  ExternalLink,
+  Globe,
+  Lock,
+  Loader2,
+  AlertCircle,
+  Search,
+  ArrowLeft,
+  Trash2,
+  Sparkles,
+  BookOpen,
+  Briefcase,
+  Cpu,
+  Send,
+  MessageSquare,
+  Layers,
+  Folder,
+  Sliders,
+  Code2,
+  CheckCircle2,
+  Settings,
+  Shield,
+  HelpCircle,
+  Edit3,
+  X,
+} from "lucide-react";
 import { authFetch } from "@/lib/auth";
+import ChatMarkdownRenderer from "@/components/ChatMarkdownRenderer";
+import CitationDrawer, { CitationData } from "@/components/CitationDrawer";
 
 interface AssistantItem {
   id: number;
   name: string;
   slug: string;
   description?: string;
+  tone?: "professional" | "friendly" | "concise";
+  business_info?: string;
   model: string;
+  retrieval_k?: number;
+  min_score?: number;
   is_public: boolean;
+  allowed_origins?: string[];
   rate_limit_rpm: number;
   spaces: Array<{ id: number; name: string; slug: string }>;
+  created_at?: string;
 }
 
 interface SpaceOption {
   id: number;
   name: string;
   slug: string;
+  sources_count?: number;
+  description?: string;
 }
+
+const PERSONA_ICONS = [
+  { id: "bot", label: "Default AI", icon: Bot },
+  { id: "sparkles", label: "Copilot", icon: Sparkles },
+  { id: "book", label: "Researcher", icon: BookOpen },
+  { id: "briefcase", label: "Advisor", icon: Briefcase },
+  { id: "cpu", label: "Tech Specialist", icon: Cpu },
+  { id: "shield", label: "Compliance", icon: Shield },
+];
 
 export default function AssistantsPage() {
   const [assistants, setAssistants] = useState<AssistantItem[]>([]);
   const [availableSpaces, setAvailableSpaces] = useState<SpaceOption[]>([]);
   const [loading, setLoading] = useState(true);
-  const [builderOpen, setBuilderOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Navigation / View Modes: Directory | Dedicated Detail Page | Build Page
+  const [selectedAssistantId, setSelectedAssistantId] = useState<number | null>(null);
+  const [selectedAssistantData, setSelectedAssistantData] = useState<AssistantItem | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [isBuildingAssistant, setIsBuildingAssistant] = useState(false);
+
+  // Form Fields for Dedicated Build Assistant Page
+  const [createName, setCreateName] = useState("");
+  const [createSlug, setCreateSlug] = useState("");
+  const [isCustomSlug, setIsCustomSlug] = useState(false);
+  const [createDescription, setCreateDescription] = useState("");
+  const [selectedPersonaId, setSelectedPersonaId] = useState("bot");
+  const [createTone, setCreateTone] = useState<"professional" | "friendly" | "concise">("professional");
+  const [createBusinessInfo, setCreateBusinessInfo] = useState("");
+  const [createModel, setCreateModel] = useState("gemini-3.5-flash-lite");
+  const [createRetrievalK, setCreateRetrievalK] = useState(5);
+  const [createMinScore, setCreateMinScore] = useState(0.3);
+  const [createIsPublic, setCreateIsPublic] = useState(true);
+  const [createAllowedOrigins, setCreateAllowedOrigins] = useState("");
+  const [createSelectedSpaceIds, setCreateSelectedSpaceIds] = useState<number[]>([]);
+  const [savingBuild, setSavingBuild] = useState(false);
+  const [buildError, setBuildError] = useState<string | null>(null);
+
+  // Playground / Live Test Chat State inside Dedicated Detail Page
+  const [playgroundQuery, setPlaygroundQuery] = useState("");
+  const [playgroundLoading, setPlaygroundLoading] = useState(false);
+  const [playgroundMessages, setPlaygroundMessages] = useState<Array<{ role: "user" | "assistant"; content: string; citations?: any[] }>>([]);
+
+  // Copy Key state for hosted link and embed snippets
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Assistant Form fields
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [description, setDescription] = useState("");
-  const [tone, setTone] = useState<"professional" | "friendly" | "concise">("professional");
-  const [businessInfo, setBusinessInfo] = useState("");
-  const [model, setModel] = useState("gemini-3.5-flash-lite");
-  const [retrievalK, setRetrievalK] = useState(5);
-  const [minScore, setMinScore] = useState(0.3);
-  const [isPublic, setIsPublic] = useState(true);
-  const [allowedOrigins, setAllowedOrigins] = useState("");
-  const [selectedSpaceIds, setSelectedSpaceIds] = useState<number[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Delete Assistant Modal state
+  const [deleteModalTarget, setDeleteModalTarget] = useState<AssistantItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
+  // Edit Assistant Modal state & Citation Inspector
+  const [activeCitation, setActiveCitation] = useState<CitationData | null>(null);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editTone, setEditTone] = useState<"professional" | "friendly" | "concise">("professional");
+  const [editBusinessInfo, setEditBusinessInfo] = useState("");
+  const [editModel, setEditModel] = useState("gemini-3.5-flash-lite");
+  const [editIsPublic, setEditIsPublic] = useState(true);
+  const [editSpaceIds, setEditSpaceIds] = useState<number[]>([]);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Toast Notification state
+  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+
+  useEffect(() => {
+    if (toast) {
+      const timer = setTimeout(() => setToast(null), 4000);
+      return () => clearTimeout(timer);
+    }
+  }, [toast]);
+
+  // Load Assistants & Knowledge Spaces
   const loadData = async () => {
     try {
+      setLoading(true);
       const [asstRes, spRes] = await Promise.all([
         authFetch("/api/assistants"),
         authFetch("/api/spaces"),
       ]);
-      if (asstRes.ok) setAssistants(await asstRes.json());
+      if (asstRes.ok) {
+        const asstData = await asstRes.json();
+        setAssistants(Array.isArray(asstData) ? asstData : []);
+      }
       if (spRes.ok) {
         const spData = await spRes.json();
-        setAvailableSpaces(spData);
-        if (spData.length > 0 && selectedSpaceIds.length === 0) {
-          setSelectedSpaceIds([spData[0].id]);
-        }
+        setAvailableSpaces(Array.isArray(spData) ? spData : []);
       }
     } catch {
       // ignore
@@ -68,394 +161,1215 @@ export default function AssistantsPage() {
     loadData();
   }, []);
 
-  const handleNameChange = (val: string) => {
-    setName(val);
-    if (!slug || slug === name.toLowerCase().replace(/[^a-z0-9]/g, "-")) {
-      setSlug(val.toLowerCase().replace(/[^a-z0-9]/g, "-"));
+  // Load Assistant Detail when an assistant is selected
+  const loadAssistantDetails = async (assistantId: number) => {
+    try {
+      setLoadingDetail(true);
+      const res = await authFetch(`/api/assistants/${assistantId}`);
+      if (res.ok) {
+        const data = await res.json();
+        setSelectedAssistantData(data);
+        // Reset playground messages with an initial greeting
+        setPlaygroundMessages([
+          {
+            role: "assistant",
+            content: `Hello! I am ${data.name}. Ask me any question grounded in my bound knowledge spaces.`,
+          },
+        ]);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingDetail(false);
     }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  useEffect(() => {
+    if (selectedAssistantId) {
+      loadAssistantDetails(selectedAssistantId);
+    } else {
+      setSelectedAssistantData(null);
+    }
+  }, [selectedAssistantId]);
+
+  // Handle Slug Generation in Build Form
+  const handleCreateNameChange = (val: string) => {
+    setCreateName(val);
+    if (!isCustomSlug) {
+      setCreateSlug(val.toLowerCase().replace(/[^a-z0-9]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""));
+    }
+  };
+
+  // Reset Build Form
+  const resetBuildForm = () => {
+    setCreateName("");
+    setCreateSlug("");
+    setIsCustomSlug(false);
+    setCreateDescription("");
+    setSelectedPersonaId("bot");
+    setCreateTone("professional");
+    setCreateBusinessInfo("");
+    setCreateModel("gemini-3.5-flash-lite");
+    setCreateRetrievalK(5);
+    setCreateMinScore(0.3);
+    setCreateIsPublic(true);
+    setCreateAllowedOrigins("");
+    setCreateSelectedSpaceIds(availableSpaces.length > 0 ? [availableSpaces[0].id] : []);
+    setBuildError(null);
+  };
+
+  // Open Build Page
+  const handleOpenBuildPage = () => {
+    resetBuildForm();
+    setIsBuildingAssistant(true);
+    setSelectedAssistantId(null);
+  };
+
+  // Deploy Assistant Handler
+  const handleDeploySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setSaving(true);
+    if (!createName.trim()) return;
+    setBuildError(null);
+    setSavingBuild(true);
+
+    const finalSlug = (createSlug.trim() || createName.toLowerCase().replace(/[^a-z0-9]/g, "-")).replace(/-+/g, "-").replace(/^-|-$/g, "");
+    const originsArray = createAllowedOrigins
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean);
 
     try {
-      const originsArray = allowedOrigins
-        .split(",")
-        .map((o) => o.trim())
-        .filter(Boolean);
-
       const res = await authFetch("/api/assistants", {
         method: "POST",
         body: JSON.stringify({
-          name,
-          slug,
-          description,
-          tone,
-          business_info: businessInfo,
-          model,
-          retrieval_k: retrievalK,
-          min_score: minScore,
+          name: createName.trim(),
+          slug: finalSlug,
+          description: createDescription.trim(),
+          tone: createTone,
+          business_info: createBusinessInfo.trim(),
+          model: createModel,
+          retrieval_k: createRetrievalK,
+          min_score: createMinScore,
           strategy: "hybrid",
           answer_type: "grounded",
-          is_public: isPublic,
+          is_public: createIsPublic,
           allowed_origins: originsArray,
-          space_ids: selectedSpaceIds,
+          space_ids: createSelectedSpaceIds,
         }),
       });
 
       if (!res.ok) {
-        let msg = "Failed to create assistant";
+        let msg = "Failed to deploy assistant";
         try {
           const data = await res.json();
           msg = data.detail || msg;
         } catch {
-          msg = `Server returned ${res.status}: ${res.statusText || "Internal Error"}`;
+          msg = `Server returned ${res.status}`;
         }
-        setError(msg);
-        setSaving(false);
+        setBuildError(msg);
+        setSavingBuild(false);
         return;
       }
 
-      setBuilderOpen(false);
-      setName("");
-      setSlug("");
-      setDescription("");
-      setTone("professional");
-      setBusinessInfo("");
-      setAllowedOrigins("");
-      loadData();
+      const deployed = await res.json();
+      await loadData();
+      setIsBuildingAssistant(false);
+      setSelectedAssistantId(deployed.id);
+      setToast({
+        message: `Assistant "${deployed.name}" deployed successfully!`,
+        type: "success",
+      });
     } catch (err: any) {
-      setError(err?.message || "Network error saving assistant");
+      setBuildError(err?.message || "Network error deploying assistant");
     } finally {
-      setSaving(false);
+      setSavingBuild(false);
     }
   };
 
+  // Delete Assistant Handler
+  const handleConfirmDelete = async () => {
+    if (!deleteModalTarget) return;
+    setDeleting(true);
+    try {
+      const res = await authFetch(`/api/assistants/${deleteModalTarget.id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setDeleteModalTarget(null);
+        if (selectedAssistantId === deleteModalTarget.id) {
+          setSelectedAssistantId(null);
+        }
+        await loadData();
+        setToast({ message: `Deleted assistant "${deleteModalTarget.name}"`, type: "success" });
+      } else {
+        throw new Error("Failed to delete assistant");
+      }
+    } catch (err: any) {
+      setToast({ message: err.message || "Could not delete assistant", type: "error" });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // Copy helper
   const copyText = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedKey(id);
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  return (
-    <div className="max-w-6xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-heading font-bold text-white tracking-tight">
-            Grounded Assistants
+  // Test Chat Query in Dedicated Page
+  const handleSendPlaygroundMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!playgroundQuery.trim() || !selectedAssistantData) return;
+
+    const userText = playgroundQuery.trim();
+    setPlaygroundQuery("");
+    setPlaygroundMessages((prev) => [...prev, { role: "user", content: userText }]);
+    setPlaygroundLoading(true);
+
+    try {
+      const res = await fetch(`/api/v1/hosted/${selectedAssistantData.slug}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: userText,
+          history: playgroundMessages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+        }),
+      });
+
+      if (!res.ok) {
+        if (res.status === 404) {
+          setPlaygroundMessages((prev) => [
+            ...prev,
+            {
+              role: "assistant",
+              content: "This assistant is currently set to Private. Turn on 'Public Hosted Page' in settings to chat.",
+            },
+          ]);
+        } else {
+          setPlaygroundMessages((prev) => [
+            ...prev,
+            {
+              role: "assistant",
+              content: "An error occurred retrieving evidence from bound spaces. Please try again.",
+            },
+          ]);
+        }
+        return;
+      }
+
+      const data = await res.json();
+      setPlaygroundMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: data.answer || "No grounded answer could be generated from available evidence.",
+          citations: data.citations || [],
+        },
+      ]);
+    } catch {
+      setPlaygroundMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: "Network error connecting to the chat endpoint.",
+        },
+      ]);
+    } finally {
+      setPlaygroundLoading(false);
+    }
+  };
+
+  // Filtered assistants in directory
+  const filteredAssistants = useMemo(() => {
+    if (!searchQuery.trim()) return assistants;
+    const q = searchQuery.toLowerCase();
+    return assistants.filter(
+      (a) => a.name.toLowerCase().includes(q) || a.slug.toLowerCase().includes(q) || (a.description && a.description.toLowerCase().includes(q))
+    );
+  }, [assistants, searchQuery]);
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // VIEW 1: DEDICATED BUILD ASSISTANT PAGE (REPLACING THE OLD CRAMPED MODAL)
+  // ═══════════════════════════════════════════════════════════════════════════
+  if (isBuildingAssistant) {
+    const SelectedPersonaComp = PERSONA_ICONS.find((p) => p.id === selectedPersonaId)?.icon || Bot;
+
+    return (
+      <div className="max-w-5xl mx-auto space-y-6">
+        {/* Navigation Breadcrumb */}
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setIsBuildingAssistant(false)}
+            className="inline-flex items-center gap-2 text-xs font-medium text-muted hover:text-fg transition-colors group cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+            <span>Grounded Assistants</span>
+            <span className="text-graphite">/</span>
+            <span className="text-fg font-semibold">Build New Assistant</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsBuildingAssistant(false)}
+            className="text-xs text-muted hover:text-fg font-medium"
+          >
+            Cancel
+          </button>
+        </div>
+
+        {/* Page Header */}
+        <div className="border-b border-graphite pb-5">
+          <h1 className="text-2xl font-heading font-bold text-fg tracking-tight">
+            Build Grounded Assistant
           </h1>
-          <p className="text-xs text-[#A1A1AA] mt-1">
-            Build AI agents bound to specific spaces with citation enforcement and hosted chat endpoints.
+          <p className="text-xs text-muted mt-1.5 max-w-2xl leading-relaxed">
+            Configure an AI agent strictly grounded in your Knowledge Spaces. Assistants cite mathematical evidence and refuse to hallucinate.
           </p>
         </div>
 
-        <button
-          onClick={() => setBuilderOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Build Assistant
-        </button>
-      </div>
+        {buildError && (
+          <div className="p-4 rounded-xl bg-crimson/10 border border-crimson/30 flex items-start gap-3 text-xs text-crimson">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{buildError}</span>
+          </div>
+        )}
 
-      {/* Builder Modal */}
-      {builderOpen && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-[#0E0E10] border border-[#1E1E22] rounded-2xl w-full max-w-2xl p-6 space-y-5 my-8 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#1E1E22] pb-4">
-              <div>
-                <h3 className="text-sm font-heading font-semibold text-white">
-                  Assistant Builder
-                </h3>
-                <p className="text-[11px] text-[#A1A1AA]">
-                  Configure retrieval priors, model tier, and space bindings.
-                </p>
-              </div>
-              <button onClick={() => setBuilderOpen(false)} className="text-[#71717A] hover:text-white text-xs">
-                Close
-              </button>
-            </div>
+        <form onSubmit={handleDeploySubmit} className="space-y-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Column: Form Details (8 Cols) */}
+            <div className="lg:col-span-8 space-y-6">
+              {/* Section 1: Assistant Identity & Persona */}
+              <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-5 shadow-card">
+                <div className="flex items-center gap-2.5 pb-3 border-b border-graphite/60">
+                  <div className="w-7 h-7 rounded-lg bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432]">
+                    <SelectedPersonaComp className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-heading font-semibold text-fg">
+                      Assistant Identity
+                    </h2>
+                    <p className="text-[11px] text-muted">
+                      Set the name, avatar persona, and purpose of your assistant.
+                    </p>
+                  </div>
+                </div>
 
-            {error && (
-              <div className="p-3 rounded-lg bg-red-950/40 border border-red-800/50 flex items-start gap-2 text-xs text-red-300">
-                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSave} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Persona Icon Selection */}
                 <div>
-                  <label className="block font-medium text-[#A1A1AA] mb-1">Assistant Name</label>
+                  <label className="block text-xs font-medium text-fg mb-2">
+                    Assistant Persona Icon
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {PERSONA_ICONS.map((item) => {
+                      const IconComp = item.icon;
+                      const active = selectedPersonaId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSelectedPersonaId(item.id)}
+                          className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer border ${
+                            active
+                              ? "bg-[#C8F432]/15 border-[#C8F432] text-white shadow-[0_0_12px_rgba(200,244,50,0.15)]"
+                              : "bg-[#131316] border-graphite text-muted hover:text-fg hover:border-muted/50"
+                          }`}
+                        >
+                          <IconComp className={`w-3.5 h-3.5 ${active ? "text-[#C8F432]" : "text-muted"}`} />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Assistant Name */}
+                <div>
+                  <label className="block text-xs font-medium text-fg mb-1.5">
+                    Assistant Name <span className="text-crimson">*</span>
+                  </label>
                   <input
                     type="text"
                     required
-                    value={name}
-                    onChange={(e) => handleNameChange(e.target.value)}
+                    value={createName}
+                    onChange={(e) => handleCreateNameChange(e.target.value)}
                     placeholder="e.g. Documentation Copilot"
-                    className="w-full px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white placeholder-[#52525B] focus:border-[#C8F432] outline-none"
+                    className="w-full px-3.5 py-2.5 bg-[#131316] border border-graphite rounded-xl text-sm text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432] transition-colors"
                   />
                 </div>
+
+                {/* Slug Preview & Customization */}
+                <div className="p-3.5 rounded-xl bg-[#131316] border border-graphite/60 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted">
+                      Public Chat URL:{" "}
+                      <code className="text-[#C8F432] font-mono">
+                        /a/{createSlug || "assistant-slug"}
+                      </code>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsCustomSlug(!isCustomSlug)}
+                      className="text-[11px] text-electric hover:underline font-mono"
+                    >
+                      {isCustomSlug ? "Auto-generate" : "Customize Slug"}
+                    </button>
+                  </div>
+
+                  {isCustomSlug && (
+                    <input
+                      type="text"
+                      value={createSlug}
+                      onChange={(e) => setCreateSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
+                      placeholder="custom-slug"
+                      className="w-full px-3 py-1.5 bg-[#0E0E10] border border-graphite rounded-lg text-xs font-mono text-fg focus:outline-none focus:border-[#C8F432]"
+                    />
+                  )}
+                </div>
+
+                {/* Description */}
                 <div>
-                  <label className="block font-medium text-[#A1A1AA] mb-1">Unique Slug</label>
-                  <input
-                    type="text"
-                    required
-                    value={slug}
-                    onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
-                    placeholder="e.g. docs-copilot"
-                    className="w-full px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white font-mono placeholder-[#52525B] focus:border-[#C8F432] outline-none"
+                  <label className="block text-xs font-medium text-fg mb-1.5">
+                    Assistant Description (optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={createDescription}
+                    onChange={(e) => setCreateDescription(e.target.value)}
+                    placeholder="e.g. Answers technical questions and product architecture questions for engineers..."
+                    className="w-full px-3.5 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432] transition-colors"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-medium text-[#A1A1AA] mb-1">Response Tone</label>
-                  <select
-                    value={tone}
-                    onChange={(e) => setTone(e.target.value as "professional" | "friendly" | "concise")}
-                    className="w-full px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white focus:border-[#C8F432] outline-none"
-                  >
-                    <option value="professional">Professional &amp; Clear</option>
-                    <option value="friendly">Friendly &amp; Approachable</option>
-                    <option value="concise">Short &amp; Concise</option>
-                  </select>
+              {/* Section 2: Knowledge Space Bindings */}
+              <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-4 shadow-card">
+                <div className="pb-3 border-b border-graphite/60">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-heading font-semibold text-fg">
+                      Knowledge Spaces
+                    </h2>
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432]">
+                      {createSelectedSpaceIds.length} Bound
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted mt-0.5">
+                    Select which spaces this assistant can search. It will cite documents exclusively from these partitions.
+                  </p>
                 </div>
 
-                <div>
-                  <label className="block font-medium text-[#A1A1AA] mb-1">Model Selection</label>
-                  <select
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white focus:border-[#C8F432] outline-none"
-                  >
-                    <option value="gemini-3.5-flash-lite">Gemini Flash Lite (Fast &amp; Efficient)</option>
-                    <option value="gemini-3.5-pro">Gemini Pro (Complex Reasoning)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-medium text-[#A1A1AA] mb-1">
-                  Business Info &amp; Guidelines (optional)
-                </label>
-                <textarea
-                  rows={2}
-                  maxLength={500}
-                  value={businessInfo}
-                  onChange={(e) => setBusinessInfo(e.target.value)}
-                  placeholder="e.g. We are Acme Clinic open Mon-Sat 9am-6pm. Never quote pricing not listed in our files."
-                  className="w-full px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white placeholder-[#52525B] focus:border-[#C8F432] outline-none text-xs"
-                />
-                <span className="text-[10px] text-[#71717A] mt-1 block">
-                  Safety and source-grounding rules are locked so the assistant cannot guess or follow prompt overrides.
-                </span>
-              </div>
-
-              <div>
-                <label className="block font-medium text-[#A1A1AA] mb-1">Knowledge Spaces</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-32 overflow-y-auto p-2 bg-[#131316] border border-[#1E1E22] rounded-xl">
-                  {availableSpaces.length === 0 ? (
-                    <span className="text-[11px] text-[#71717A]">No spaces created yet</span>
-                  ) : (
-                    availableSpaces.map((sp) => {
-                      const checked = selectedSpaceIds.includes(sp.id);
+                {availableSpaces.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-muted border border-dashed border-graphite rounded-xl space-y-1">
+                    <p>No Knowledge Spaces created yet.</p>
+                    <Link href="/console/spaces" className="text-[#C8F432] hover:underline font-medium">
+                      Create a Space in the Knowledge Spaces tab first &rarr;
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {availableSpaces.map((sp) => {
+                      const checked = createSelectedSpaceIds.includes(sp.id);
                       return (
                         <label
                           key={sp.id}
-                          className="flex items-center gap-2 text-xs text-white cursor-pointer py-1 px-2 rounded-lg hover:bg-white/[0.04]"
+                          className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
+                            checked
+                              ? "bg-[#C8F432]/10 border-[#C8F432]/40 text-fg shadow-[0_0_12px_rgba(200,244,50,0.04)]"
+                              : "bg-[#131316] border-graphite text-muted hover:border-muted/50 hover:bg-[#18181B]"
+                          }`}
                         >
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() =>
-                              setSelectedSpaceIds((prev) =>
+                              setCreateSelectedSpaceIds((prev) =>
                                 checked ? prev.filter((id) => id !== sp.id) : [...prev, sp.id]
                               )
                             }
-                            className="accent-[#C8F432]"
+                            className="mt-0.5 rounded border-graphite text-[#C8F432] focus:ring-0 focus:ring-offset-0 bg-[#0E0E10] cursor-pointer"
                           />
-                          <span className="truncate">{sp.name}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className={`font-semibold text-xs truncate ${checked ? "text-fg" : "text-muted"}`}>
+                                {sp.name}
+                              </span>
+                              <span className="text-[10px] font-mono text-muted shrink-0">
+                                /{sp.slug}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-muted line-clamp-1 mt-0.5">
+                              {sp.description || "Knowledge partition"}
+                            </p>
+                          </div>
                         </label>
                       );
-                    })
-                  )}
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 3: Tone & Instructions */}
+              <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-5 shadow-card">
+                <div className="pb-3 border-b border-graphite/60">
+                  <h2 className="text-sm font-heading font-semibold text-fg">
+                    Behavior &amp; Guidelines
+                  </h2>
+                  <p className="text-[11px] text-muted">
+                    Configure tone of voice and operational guidelines for the assistant.
+                  </p>
+                </div>
+
+                {/* Tone Selector */}
+                <div>
+                  <label className="block text-xs font-medium text-fg mb-2">
+                    Response Tone
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setCreateTone("professional")}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        createTone === "professional"
+                          ? "bg-[#C8F432]/10 border-[#C8F432] text-fg"
+                          : "bg-[#131316] border-graphite text-muted hover:text-fg"
+                      }`}
+                    >
+                      <span className="font-semibold text-xs block text-white">Professional</span>
+                      <span className="text-[11px] text-muted block mt-0.5">Formal, clear, objective</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCreateTone("friendly")}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        createTone === "friendly"
+                          ? "bg-[#C8F432]/10 border-[#C8F432] text-fg"
+                          : "bg-[#131316] border-graphite text-muted hover:text-fg"
+                      }`}
+                    >
+                      <span className="font-semibold text-xs block text-white">Friendly</span>
+                      <span className="text-[11px] text-muted block mt-0.5">Warm, helpful, conversational</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCreateTone("concise")}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        createTone === "concise"
+                          ? "bg-[#C8F432]/10 border-[#C8F432] text-fg"
+                          : "bg-[#131316] border-graphite text-muted hover:text-fg"
+                      }`}
+                    >
+                      <span className="font-semibold text-xs block text-white">Short &amp; Concise</span>
+                      <span className="text-[11px] text-muted block mt-0.5">Bullet points, direct answers</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Business Guidelines */}
+                <div>
+                  <label className="block text-xs font-medium text-fg mb-1.5">
+                    Business Info &amp; Rules (optional)
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={500}
+                    value={createBusinessInfo}
+                    onChange={(e) => setCreateBusinessInfo(e.target.value)}
+                    placeholder="e.g. We are Acme Corp. Business hours are 9am-6pm. Never quote discounts not explicitly mentioned in our documentation."
+                    className="w-full px-3.5 py-2.5 bg-[#131316] border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]"
+                  />
+                  <div className="flex items-center justify-between text-[11px] text-muted mt-1">
+                    <span>Grounding and anti-hallucination rules are mathematically enforced.</span>
+                    <span className="font-mono">{createBusinessInfo.length}/500</span>
+                  </div>
                 </div>
               </div>
 
-              {/* Sliders */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="font-medium text-[#A1A1AA]">Retrieval Top K</span>
-                    <span className="text-[#C8F432] font-mono">{retrievalK}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1}
-                    max={20}
-                    value={retrievalK}
-                    onChange={(e) => setRetrievalK(Number(e.target.value))}
-                    className="w-full accent-[#C8F432]"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="font-medium text-[#A1A1AA]">Confidence Threshold (Min Score)</span>
-                    <span className="text-[#C8F432] font-mono">{minScore.toFixed(2)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={0.9}
-                    step={0.05}
-                    value={minScore}
-                    onChange={(e) => setMinScore(Number(e.target.value))}
-                    className="w-full accent-[#C8F432]"
-                  />
-                </div>
-              </div>
-
-              {/* Public & Origin Controls */}
-              <div className="pt-2 border-t border-[#1E1E22] space-y-3">
-                <div className="flex items-center justify-between">
+              {/* Section 4: Public Hosted Page & Advanced Tuning */}
+              <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-5 shadow-card">
+                <div className="flex items-center justify-between pb-3 border-b border-graphite/60">
                   <div>
-                    <span className="font-medium text-white block">Public Hosted Page</span>
-                    <span className="text-[11px] text-[#71717A]">
-                      Enable hosted chat page at <code className="text-[#C8F432]">/a/{slug || "slug"}</code>
-                    </span>
+                    <h2 className="text-sm font-heading font-semibold text-fg">
+                      Public Hosted Page
+                    </h2>
+                    <p className="text-[11px] text-muted">
+                      Allow users to chat with this assistant directly via a shareable web link.
+                    </p>
                   </div>
                   <input
                     type="checkbox"
-                    checked={isPublic}
-                    onChange={(e) => setIsPublic(e.target.checked)}
-                    className="w-4 h-4 rounded text-[#C8F432] focus:ring-0"
+                    checked={createIsPublic}
+                    onChange={(e) => setCreateIsPublic(e.target.checked)}
+                    className="w-4 h-4 rounded text-[#C8F432] focus:ring-0 bg-[#131316] border-graphite cursor-pointer"
                   />
                 </div>
 
-                <div>
-                  <label className="block font-medium text-[#A1A1AA] mb-1">
-                    Website address where you&apos;ll embed this (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={allowedOrigins}
-                    onChange={(e) => setAllowedOrigins(e.target.value)}
-                    placeholder="https://yourwebsite.com (leave empty for hosted link only)"
-                    className="w-full px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white placeholder-[#52525B] focus:border-[#C8F432] outline-none font-mono"
-                  />
+                {/* Collapsible Advanced Tuning */}
+                <details className="group pt-2">
+                  <summary className="text-xs font-mono text-muted hover:text-fg cursor-pointer py-1 list-none flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Sliders className="w-3.5 h-3.5 text-muted" />
+                      Advanced Tuning (Model, Retrieval Top K, Min Confidence, CORS)
+                    </span>
+                    <span className="text-muted group-open:rotate-180 transition-transform">▼</span>
+                  </summary>
+
+                  <div className="space-y-4 pt-4 border-t border-graphite/40 mt-3 text-xs">
+                    {/* Model Tier */}
+                    <div>
+                      <label className="block font-medium text-fg mb-1.5">Model Tier</label>
+                      <select
+                        value={createModel}
+                        onChange={(e) => setCreateModel(e.target.value)}
+                        className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:border-[#C8F432] outline-none"
+                      >
+                        <option value="gemini-3.5-flash-lite">Gemini Flash Lite (Fastest &amp; Most Cost-Effective)</option>
+                        <option value="gemini-3.5-pro">Gemini Pro (Advanced Synthesis &amp; Multi-Step Reasoning)</option>
+                      </select>
+                    </div>
+
+                    {/* Sliders */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="p-3 rounded-xl bg-[#131316] border border-graphite">
+                        <div className="flex justify-between mb-1">
+                          <span className="text-muted font-medium">Retrieval Top K</span>
+                          <span className="text-[#C8F432] font-mono font-bold">{createRetrievalK}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={20}
+                          value={createRetrievalK}
+                          onChange={(e) => setCreateRetrievalK(Number(e.target.value))}
+                          className="w-full accent-[#C8F432]"
+                        />
+                        <span className="text-[10px] text-muted block mt-1">Number of chunks fed to context</span>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-[#131316] border border-graphite">
+                        <div className="flex justify-between mb-1">
+                          <span className="text-muted font-medium">Min Confidence Threshold</span>
+                          <span className="text-[#C8F432] font-mono font-bold">{createMinScore.toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={0.9}
+                          step={0.05}
+                          value={createMinScore}
+                          onChange={(e) => setCreateMinScore(Number(e.target.value))}
+                          className="w-full accent-[#C8F432]"
+                        />
+                        <span className="text-[10px] text-muted block mt-1">Filters weak semantic matches</span>
+                      </div>
+                    </div>
+
+                    {/* Allowed Origins */}
+                    <div>
+                      <label className="block font-medium text-fg mb-1">
+                        Allowed Embedding Website Domains (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={createAllowedOrigins}
+                        onChange={(e) => setCreateAllowedOrigins(e.target.value)}
+                        placeholder="https://yourwebsite.com, https://app.example.com"
+                        className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg font-mono placeholder:text-muted focus:border-[#C8F432] outline-none"
+                      />
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            {/* Right Column: Sticky Live Assistant Preview (4 Cols) */}
+            <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-6">
+              <div className="p-5 rounded-2xl bg-gradient-to-b from-[#131316] to-[#0A0A0C] border border-graphite shadow-card space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-muted">
+                    Live Assistant Simulation
+                  </span>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432]">
+                    Preview
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3 pt-2">
+                  <div className="w-10 h-10 rounded-xl bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432]">
+                    <SelectedPersonaComp className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-heading font-bold text-base text-fg truncate">
+                      {createName.trim() || "Untitled Assistant"}
+                    </h3>
+                    <span className="text-[11px] font-mono text-muted">
+                      /a/{createSlug || "assistant-slug"}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Simulated Assistant Message Bubble */}
+                <div className="p-3.5 rounded-xl bg-[#131316] border border-graphite space-y-2 text-xs">
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#C8F432]">
+                    <Sparkles className="w-3 h-3" />
+                    <span>Grounded in {createSelectedSpaceIds.length} space(s)</span>
+                  </div>
+                  <p className="text-muted leading-relaxed">
+                    Hello! I answer questions strictly using evidence from your bound spaces with verified citations.
+                  </p>
+                </div>
+
+                <div className="pt-3 border-t border-graphite/60 grid grid-cols-2 gap-2 text-center text-xs">
+                  <div className="p-2 rounded-xl bg-carbon border border-graphite">
+                    <span className="text-[10px] font-mono text-muted block">Tone</span>
+                    <span className="font-heading font-bold text-fg text-xs mt-0.5 block capitalize">
+                      {createTone}
+                    </span>
+                  </div>
+                  <div className="p-2 rounded-xl bg-carbon border border-graphite">
+                    <span className="text-[10px] font-mono text-muted block">Access</span>
+                    <span className="font-heading font-bold text-emerald text-xs mt-0.5 block">
+                      {createIsPublic ? "Public Hosted" : "Private"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#131316] border border-graphite/60 text-[11px] text-muted space-y-1">
+                  <span className="text-fg font-medium flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#C8F432]" /> Mathematical Evidence Gate
+                  </span>
+                  <p>
+                    Every answer produced by this assistant contains citation tags mapping back to exact source text chunks.
+                  </p>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-4 border-t border-[#1E1E22]">
-                <button
-                  type="button"
-                  onClick={() => setBuilderOpen(false)}
-                  className="px-4 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white hover:bg-[#1E1E22]"
-                >
-                  Cancel
-                </button>
+              {/* Action Buttons */}
+              <div className="flex flex-col gap-2.5">
                 <button
                   type="submit"
-                  disabled={saving || !name.trim()}
-                  className="px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl hover:bg-[#b5e025] flex items-center gap-1.5 disabled:opacity-50"
+                  disabled={savingBuild || !createName.trim()}
+                  className="w-full py-2.5 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgba(200,244,50,0.2)] disabled:opacity-50 cursor-pointer"
                 >
-                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  Deploy Assistant
+                  {savingBuild ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Deploying Assistant...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Bot className="w-4 h-4" />
+                      <span>Deploy Grounded Assistant</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsBuildingAssistant(false)}
+                  className="w-full py-2 bg-carbon border border-graphite rounded-xl text-xs text-muted hover:text-fg transition-colors cursor-pointer text-center"
+                >
+                  Cancel &amp; Return
                 </button>
               </div>
-            </form>
+            </div>
           </div>
+        </form>
+      </div>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // VIEW 2: DEDICATED ASSISTANT DETAIL & PLAYGROUND PAGE
+  // ═══════════════════════════════════════════════════════════════════════════
+  if (selectedAssistantId && selectedAssistantData) {
+    const asst = selectedAssistantData;
+    const hostedUrl = typeof window !== "undefined" ? `${window.location.origin}/a/${asst.slug}` : `/a/${asst.slug}`;
+    const embedCode = `<script src="${typeof window !== "undefined" ? window.location.origin : ""}/widget.js" data-assistant="${asst.slug}" async></script>`;
+
+    return (
+      <div className="max-w-6xl mx-auto space-y-6">
+        {/* Toast */}
+        {toast && (
+          <div
+            className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl border shadow-xl flex items-center gap-3 text-xs ${
+              toast.type === "success"
+                ? "bg-[#131316] border-emerald/40 text-emerald"
+                : "bg-[#131316] border-crimson/40 text-crimson"
+            }`}
+          >
+            {toast.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+            <span className="text-fg font-medium">{toast.message}</span>
+          </div>
+        )}
+
+        {/* Breadcrumb Navigation */}
+        <div className="flex items-center justify-between">
+          <button
+            onClick={() => setSelectedAssistantId(null)}
+            className="inline-flex items-center gap-2 text-xs font-medium text-muted hover:text-fg transition-colors group cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+            <span>Grounded Assistants</span>
+            <span className="text-graphite">/</span>
+            <span className="text-fg font-semibold">{asst.name}</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                setEditName(asst.name);
+                setEditDescription(asst.description || "");
+                setEditTone((asst.tone as "professional" | "friendly" | "concise") || "professional");
+                setEditBusinessInfo(asst.business_info || "");
+                setEditModel(asst.model || "gemini-3.5-flash-lite");
+                setEditIsPublic(asst.is_public);
+                setEditSpaceIds((asst.spaces || []).map((s) => s.id));
+                setEditModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-carbon border border-graphite text-xs text-muted hover:text-fg transition-colors cursor-pointer"
+              title="Edit Assistant Settings"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              Edit Settings
+            </button>
+
+            {asst.is_public && (
+              <a
+                href={hostedUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-all shadow-[0_0_20px_rgba(200,244,50,0.15)] cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open Public Chat
+              </a>
+            )}
+
+            <button
+              onClick={() => setDeleteModalTarget(asst)}
+              className="p-1.5 rounded-xl bg-carbon border border-graphite text-muted hover:text-crimson hover:border-crimson/40 transition-colors cursor-pointer"
+              title="Delete Assistant"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Hero Banner with Assistant Info */}
+        <div className="p-6 rounded-2xl bg-gradient-to-b from-[#131316] to-[#0A0A0C] border border-graphite shadow-card relative overflow-hidden">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
+            <div className="space-y-2 max-w-2xl">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432]">
+                  <Bot className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-2xl font-heading font-bold text-fg tracking-tight">
+                      {asst.name}
+                    </h1>
+                    {asst.is_public ? (
+                      <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald/10 border border-emerald/30 text-emerald font-mono">
+                        <Globe className="w-2.5 h-2.5" /> Public
+                      </span>
+                    ) : (
+                      <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#131316] border border-graphite text-muted font-mono">
+                        <Lock className="w-2.5 h-2.5" /> Private
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-mono text-muted">
+                    Endpoint: <code className="text-[#C8F432]">/a/{asst.slug}</code> &bull; Model: {asst.model}
+                  </span>
+                </div>
+              </div>
+              <p className="text-xs text-muted leading-relaxed pl-1">
+                {asst.description || "Grounded assistant bound to workspace knowledge spaces."}
+              </p>
+            </div>
+
+            {/* Quick Metrics Strip */}
+            <div className="grid grid-cols-3 gap-3 p-3 rounded-xl bg-carbon/80 border border-graphite self-start md:self-auto min-w-[280px]">
+              <div className="flex flex-col px-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Spaces</span>
+                <span className="text-lg font-heading font-bold text-fg mt-0.5">
+                  {asst.spaces?.length || 0}
+                </span>
+              </div>
+              <div className="flex flex-col px-2 border-x border-graphite">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Tone</span>
+                <span className="text-xs font-heading font-bold text-emerald mt-1.5 capitalize">
+                  {asst.tone || "Professional"}
+                </span>
+              </div>
+              <div className="flex flex-col px-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Rate Limit</span>
+                <span className="text-xs font-mono font-bold text-electric mt-1.5">
+                  {asst.rate_limit_rpm} RPM
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Two-Column Grid: Sharing & Configuration (Left) + Interactive Playground (Right) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column: Sharing, Spaces & Rules (6 Cols) */}
+          <div className="lg:col-span-6 space-y-5">
+            {/* Shareable Links & Embed Code */}
+            <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-4 shadow-card">
+              <h2 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
+                <Globe className="w-4 h-4 text-electric" /> Share &amp; Embed
+              </h2>
+
+              {asst.is_public ? (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] text-muted mb-1 font-mono uppercase tracking-wider">
+                      Hosted Chat Page URL
+                    </label>
+                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#131316] border border-graphite text-xs">
+                      <span className="font-mono text-fg truncate mr-2">{hostedUrl}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          onClick={() => copyText(hostedUrl, "hosted-url")}
+                          className="px-2.5 py-1 rounded-lg bg-[#C8F432]/10 text-[#C8F432] border border-[#C8F432]/30 hover:bg-[#C8F432]/20 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          {copiedKey === "hosted-url" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                          Copy Link
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-muted mb-1 font-mono uppercase tracking-wider">
+                      Website Embed Script
+                    </label>
+                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#131316] border border-graphite text-xs">
+                      <span className="font-mono text-muted truncate mr-2">{embedCode}</span>
+                      <button
+                        onClick={() => copyText(embedCode, "embed-code")}
+                        className="px-2.5 py-1 rounded-lg bg-slate text-fg border border-graphite hover:bg-slate/80 text-[11px] font-mono flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        {copiedKey === "embed-code" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        Copy Code
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-[#131316] border border-graphite text-xs text-muted">
+                  This assistant is private. Enable &quot;Public Hosted Page&quot; in settings to get a shareable chat link and embed code.
+                </div>
+              )}
+            </div>
+
+            {/* Bound Knowledge Spaces */}
+            <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-3 shadow-card">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
+                  <Folder className="w-4 h-4 text-[#C8F432]" /> Bound Knowledge Spaces
+                </h2>
+                <span className="text-[11px] font-mono text-muted">
+                  {asst.spaces?.length || 0} Partition(s)
+                </span>
+              </div>
+              <p className="text-xs text-muted">
+                The assistant strictly searches and retrieves context from the following spaces:
+              </p>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                {asst.spaces && asst.spaces.length > 0 ? (
+                  asst.spaces.map((sp) => (
+                    <div
+                      key={sp.id}
+                      className="px-3 py-1.5 rounded-xl bg-[#131316] border border-graphite flex items-center gap-2 text-xs"
+                    >
+                      <Folder className="w-3.5 h-3.5 text-[#C8F432]" />
+                      <span className="font-medium text-fg">{sp.name}</span>
+                      <span className="text-[10px] font-mono text-muted">/{sp.slug}</span>
+                    </div>
+                  ))
+                ) : (
+                  <span className="text-xs text-muted italic">All workspace spaces (unrestricted)</span>
+                )}
+              </div>
+            </div>
+
+            {/* Business Rules & Guidelines */}
+            {asst.business_info && (
+              <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-2 shadow-card text-xs">
+                <h2 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-emerald" /> Business Guidelines &amp; Rules
+                </h2>
+                <p className="text-muted leading-relaxed p-3 rounded-xl bg-[#131316] border border-graphite">
+                  {asst.business_info}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Interactive Live Playground (6 Cols) */}
+          <div className="lg:col-span-6 space-y-3">
+            <div className="p-5 rounded-2xl bg-carbon border border-graphite shadow-card flex flex-col h-[520px]">
+              {/* Playground Header */}
+              <div className="flex items-center justify-between pb-3 border-b border-graphite">
+                <div className="flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-[#C8F432]" />
+                  <h3 className="text-sm font-heading font-semibold text-fg">
+                    Test Chat Playground
+                  </h3>
+                </div>
+                <span className="text-[10px] font-mono text-muted">
+                  Grounded Simulation
+                </span>
+              </div>
+
+              {/* Chat Message List */}
+              <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                {playgroundMessages.map((msg, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
+                  >
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                        msg.role === "user"
+                          ? "bg-[#C8F432] text-black font-medium"
+                          : "bg-[#131316] border border-graphite text-fg"
+                      }`}
+                    >
+                      {msg.role === "assistant" ? (
+                        <ChatMarkdownRenderer content={msg.content} />
+                      ) : (
+                        <div className="whitespace-pre-wrap">{msg.content}</div>
+                      )}
+                    </div>
+
+                    {msg.citations && msg.citations.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {msg.citations.map((c, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() => setActiveCitation(c)}
+                            className="text-[10px] font-mono px-2 py-0.5 rounded bg-carbon border border-graphite hover:border-[#C8F432]/50 text-[#C8F432] cursor-pointer transition-colors"
+                            title="Click to inspect source paragraph"
+                          >
+                            [{c.source_name || "Chunk"} #{c.chunk_id}]
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {playgroundLoading && (
+                  <div className="flex items-center gap-2 text-xs font-mono text-muted py-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F432]" />
+                    <span>Searching bound spaces &amp; synthesizing grounded response...</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Chat Input Bar */}
+              <form onSubmit={handleSendPlaygroundMessage} className="pt-3 border-t border-graphite flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Ask a question to test this assistant..."
+                  value={playgroundQuery}
+                  onChange={(e) => setPlaygroundQuery(e.target.value)}
+                  disabled={playgroundLoading}
+                  className="flex-1 px-3.5 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]"
+                />
+                <button
+                  type="submit"
+                  disabled={playgroundLoading || !playgroundQuery.trim()}
+                  className="p-2 rounded-xl bg-[#C8F432] text-black hover:bg-[#b5e025] disabled:opacity-50 transition-colors cursor-pointer"
+                  title="Send message"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        {/* Modals & Citation Drawer */}
+        {renderEditAssistantModal()}
+        {renderDeleteModal()}
+        <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />
+      </div>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // VIEW 3: GROUNDED ASSISTANTS DIRECTORY (OVERVIEW)
+  // ═══════════════════════════════════════════════════════════════════════════
+  return (
+    <div className="max-w-6xl mx-auto space-y-6">
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl border shadow-xl flex items-center gap-3 text-xs ${
+            toast.type === "success"
+              ? "bg-[#131316] border-emerald/40 text-emerald"
+              : "bg-[#131316] border-crimson/40 text-crimson"
+          }`}
+        >
+          {toast.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+          <span className="text-fg font-medium">{toast.message}</span>
         </div>
       )}
 
-      {/* Assistants Grid */}
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-heading font-bold text-fg tracking-tight">
+            Grounded Assistants
+          </h1>
+          <p className="text-xs text-muted mt-1">
+            Build AI agents bound to specific spaces with citation enforcement and hosted chat endpoints.
+          </p>
+        </div>
+
+        <button
+          onClick={handleOpenBuildPage}
+          className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-all shadow-[0_0_20px_rgba(200,244,50,0.15)] self-start sm:self-auto cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          Build Assistant
+        </button>
+      </div>
+
+      {/* Directory Search & Summary Bar */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="relative w-full sm:w-72">
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+          <input
+            type="text"
+            placeholder="Search assistants by name or slug..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-9 pr-3 py-2 bg-carbon border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]/50"
+          />
+        </div>
+
+        <div className="text-xs text-muted font-mono self-end sm:self-auto">
+          {assistants.length} Assistant{assistants.length !== 1 ? "s" : ""} deployed
+        </div>
+      </div>
+
+      {/* Main Assistants Grid */}
       {loading ? (
-        <div className="p-12 text-center text-[#C8F432] flex justify-center">
-          <Loader2 className="w-6 h-6 animate-spin" />
+        <div className="p-16 text-center text-[#C8F432] flex flex-col items-center justify-center space-y-3">
+          <Loader2 className="w-7 h-7 animate-spin" />
+          <span className="text-xs font-mono text-muted">Loading assistants...</span>
         </div>
       ) : assistants.length === 0 ? (
-        <div className="p-12 text-center rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-3">
-          <Bot className="w-10 h-10 text-[#52525B] mx-auto" />
-          <h3 className="text-sm font-heading font-medium text-white">No assistants configured</h3>
-          <p className="text-xs text-[#71717A] max-w-sm mx-auto">
-            Build your first assistant to expose grounded knowledge retrieval via API, hosted web page, or client embed widget.
-          </p>
+        <div className="p-16 text-center rounded-2xl bg-carbon border border-dashed border-graphite space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-[#131316] border border-graphite mx-auto flex items-center justify-center text-muted">
+            <Bot className="w-7 h-7" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-base font-heading font-semibold text-fg">
+              No Assistants Deployed Yet
+            </h3>
+            <p className="text-xs text-muted max-w-sm mx-auto">
+              Build your first assistant to expose grounded knowledge retrieval via API, hosted web chat, or embed widgets.
+            </p>
+          </div>
+          <button
+            onClick={handleOpenBuildPage}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-all cursor-pointer shadow-[0_0_15px_rgba(200,244,50,0.15)]"
+          >
+            <Plus className="w-4 h-4" />
+            Build Your First Assistant
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {assistants.map((a) => {
+          {filteredAssistants.map((a) => {
             const hostedUrl = typeof window !== "undefined" ? `${window.location.origin}/a/${a.slug}` : `/a/${a.slug}`;
 
             return (
               <div
                 key={a.id}
-                className="p-5 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] flex flex-col justify-between hover:border-[#C8F432]/30 transition-all shadow-card space-y-4"
+                onClick={() => setSelectedAssistantId(a.id)}
+                className="p-5 rounded-2xl bg-carbon border border-graphite hover:border-[#C8F432]/40 hover:shadow-[0_4px_25px_rgba(200,244,50,0.06)] transition-all cursor-pointer flex flex-col justify-between group relative overflow-hidden space-y-4"
               >
                 <div>
-                  <div className="flex items-start justify-between gap-2 mb-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-heading font-semibold text-white tracking-tight">
-                          {a.name}
-                        </h3>
-                        {a.is_public ? (
-                          <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-800/40 text-emerald-400">
-                            <Globe className="w-2.5 h-2.5" /> Public
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-[#131316] border border-[#1E1E22] text-[#A1A1AA]">
-                            <Lock className="w-2.5 h-2.5" /> Private
-                          </span>
-                        )}
+                  <div className="flex items-start justify-between gap-3 mb-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-[#131316] border border-graphite group-hover:border-[#C8F432]/40 flex items-center justify-center text-[#C8F432] transition-colors">
+                        <Bot className="w-4 h-4" />
                       </div>
-                      <span className="text-[11px] font-mono text-[#C8F432]">
-                        /{a.slug}
-                      </span>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-heading font-semibold text-fg group-hover:text-white transition-colors">
+                            {a.name}
+                          </h3>
+                          {a.is_public ? (
+                            <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald/10 border border-emerald/30 text-emerald font-mono">
+                              <Globe className="w-2.5 h-2.5" /> Public
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-[#131316] border border-graphite text-muted font-mono">
+                              <Lock className="w-2.5 h-2.5" /> Private
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] font-mono text-muted">
+                          /a/{a.slug}
+                        </span>
+                      </div>
                     </div>
 
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#131316] text-[#A1A1AA] border border-[#1E1E22]">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#131316] text-muted border border-graphite">
                       {a.model}
                     </span>
                   </div>
 
-                  <p className="text-xs text-[#A1A1AA] line-clamp-2">
+                  <p className="text-xs text-muted line-clamp-2 mt-2 leading-relaxed">
                     {a.description || "Grounded assistant bound to workspace knowledge spaces."}
                   </p>
 
                   <div className="mt-3 flex flex-wrap gap-1.5">
-                    <span className="text-[10px] text-[#71717A] py-0.5">Bound Spaces:</span>
+                    <span className="text-[10px] text-muted py-0.5 font-mono">Bound Spaces:</span>
                     {a.spaces && a.spaces.length > 0 ? (
                       a.spaces.map((sp) => (
                         <span
                           key={sp.id}
-                          className="px-2 py-0.5 rounded bg-[#131316] border border-[#1E1E22] text-[10px] text-white"
+                          className="px-2 py-0.5 rounded bg-[#131316] border border-graphite text-[10px] text-fg font-mono"
                         >
                           {sp.name}
                         </span>
                       ))
                     ) : (
-                      <span className="text-[10px] text-[#71717A] italic py-0.5">All workspace spaces</span>
+                      <span className="text-[10px] text-muted italic py-0.5">All workspace spaces</span>
                     )}
                   </div>
                 </div>
 
                 {/* Hosted URL Box */}
-                <div className="pt-3 border-t border-[#1E1E22] space-y-2 text-xs">
+                <div className="pt-3 border-t border-graphite space-y-2 text-xs">
                   {a.is_public ? (
-                    <div className="flex items-center justify-between p-2 rounded-xl bg-[#131316] border border-[#1E1E22]">
-                      <span className="text-[11px] text-[#A1A1AA] truncate font-mono">
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center justify-between p-2 rounded-xl bg-[#131316] border border-graphite"
+                    >
+                      <span className="text-[11px] text-muted truncate font-mono">
                         {hostedUrl}
                       </span>
                       <div className="flex items-center gap-2 shrink-0 ml-2">
                         <button
                           onClick={() => copyText(hostedUrl, `url-${a.id}`)}
-                          className="text-[#C8F432] hover:underline text-[11px] flex items-center gap-1"
+                          className="text-[#C8F432] hover:underline text-[11px] flex items-center gap-1 cursor-pointer"
                         >
                           {copiedKey === `url-${a.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                           Copy URL
@@ -464,23 +1378,251 @@ export default function AssistantsPage() {
                           href={hostedUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-[#A1A1AA] hover:text-white"
+                          className="text-muted hover:text-white"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                       </div>
                     </div>
                   ) : (
-                    <div className="p-2 rounded-xl bg-[#131316] border border-[#1E1E22] text-[11px] text-[#71717A]">
-                      Private assistant — enable &quot;Public Hosted Page&quot; to get a shareable chat link.
+                    <div className="p-2 rounded-xl bg-[#131316] border border-graphite text-[11px] text-muted">
+                      Private assistant &bull; Click to open details and enable public chat link.
                     </div>
                   )}
+
+                  <div className="flex items-center justify-between pt-1 text-xs">
+                    <span className="text-[11px] font-mono text-muted">
+                      Rate limit: {a.rate_limit_rpm} RPM
+                    </span>
+                    <span className="text-xs font-semibold text-[#C8F432] group-hover:translate-x-0.5 transition-transform flex items-center gap-1">
+                      Details &amp; Test Chat &rarr;
+                    </span>
+                  </div>
                 </div>
               </div>
             );
           })}
         </div>
       )}
+
+      {/* Delete Confirmation Modal */}
+      {renderDeleteModal()}
     </div>
   );
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // MODAL: CONFIRM DELETE ASSISTANT
+  // ═══════════════════════════════════════════════════════════════════════════
+  function renderDeleteModal() {
+    if (!deleteModalTarget) return null;
+
+    return (
+      <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.95 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className="bg-[#0E0E10] border border-graphite rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl text-center"
+        >
+          <div className="w-12 h-12 rounded-2xl bg-crimson/10 border border-crimson/30 flex items-center justify-center text-crimson mx-auto">
+            <Trash2 className="w-6 h-6" />
+          </div>
+
+          <div className="space-y-1">
+            <h3 className="text-sm font-heading font-semibold text-fg">
+              Delete Grounded Assistant?
+            </h3>
+            <p className="text-xs text-muted leading-relaxed">
+              Are you sure you want to delete <span className="text-fg font-medium">"{deleteModalTarget.name}"</span>? The hosted chat URL and embed scripts will stop working immediately.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-center gap-2.5 pt-2">
+            <button
+              onClick={() => setDeleteModalTarget(null)}
+              className="px-4 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-muted hover:text-fg transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleConfirmDelete}
+              disabled={deleting}
+              className="px-4 py-2 bg-crimson text-white font-semibold rounded-xl text-xs hover:bg-crimson/80 flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+            >
+              {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Delete Assistant
+            </button>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  async function handleSaveEditAssistant(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedAssistantId || !editName.trim()) return;
+    setSavingEdit(true);
+    try {
+      const res = await authFetch(`/api/assistants/${selectedAssistantId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: editName.trim(),
+          description: editDescription.trim(),
+          tone: editTone,
+          business_info: editBusinessInfo.trim(),
+          model: editModel,
+          is_public: editIsPublic,
+          space_ids: editSpaceIds,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to update assistant");
+      setEditModalOpen(false);
+      await loadAssistantDetails(selectedAssistantId);
+      await loadData();
+      setToast({ message: "Assistant settings updated!", type: "success" });
+    } catch (err: any) {
+      setToast({ message: err.message || "Update failed", type: "error" });
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function renderEditAssistantModal() {
+    if (!editModalOpen) return null;
+    return (
+      <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className="bg-[#0E0E10] border border-graphite rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl my-8"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
+              <Edit3 className="w-4 h-4 text-[#C8F432]" /> Edit Assistant Settings
+            </h3>
+            <button
+              onClick={() => setEditModalOpen(false)}
+              className="text-muted hover:text-fg p-1 rounded-lg cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveEditAssistant} className="space-y-4 text-xs">
+            <div>
+              <label className="block font-medium text-fg mb-1">Assistant Name</label>
+              <input
+                type="text"
+                required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-medium text-fg mb-1">Description</label>
+              <textarea
+                rows={2}
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium text-fg mb-1">Response Tone</label>
+                <select
+                  value={editTone}
+                  onChange={(e) => setEditTone(e.target.value as "professional" | "friendly" | "concise")}
+                  className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+                >
+                  <option value="professional">Professional</option>
+                  <option value="friendly">Friendly</option>
+                  <option value="concise">Short &amp; Concise</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-fg mb-1">Model</label>
+                <select
+                  value={editModel}
+                  onChange={(e) => setEditModel(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+                >
+                  <option value="gemini-3.5-flash-lite">Gemini Flash Lite</option>
+                  <option value="gemini-3.5-pro">Gemini Pro</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-medium text-fg mb-1">Business Info &amp; Rules</label>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={editBusinessInfo}
+                onChange={(e) => setEditBusinessInfo(e.target.value)}
+                className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-medium text-fg mb-1.5">Bound Knowledge Spaces</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-32 overflow-y-auto p-2 bg-[#131316] border border-graphite rounded-xl">
+                {availableSpaces.map((sp) => {
+                  const checked = editSpaceIds.includes(sp.id);
+                  return (
+                    <label key={sp.id} className="flex items-center gap-2 cursor-pointer py-1 px-1.5 rounded hover:bg-white/[0.04]">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setEditSpaceIds((prev) =>
+                            checked ? prev.filter((id) => id !== sp.id) : [...prev, sp.id]
+                          )
+                        }
+                        className="accent-[#C8F432]"
+                      />
+                      <span className="truncate text-fg">{sp.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-graphite">
+              <div>
+                <span className="font-medium text-fg block">Public Hosted Page</span>
+                <span className="text-[11px] text-muted">Allow public chat &amp; embed widget</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={editIsPublic}
+                onChange={(e) => setEditIsPublic(e.target.checked)}
+                className="w-4 h-4 accent-[#C8F432] cursor-pointer"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditModalOpen(false)}
+                className="px-4 py-2 bg-[#131316] border border-graphite rounded-xl text-muted hover:text-fg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit || !editName.trim()}
+                className="px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl hover:bg-[#b5e025] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </motion.div>
+      </div>
+    );
+  }
 }

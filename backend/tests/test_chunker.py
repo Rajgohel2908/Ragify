@@ -192,3 +192,57 @@ def test_source_version_filtering():
     assert len(chunks_v2) == 1
     assert chunks_v2[0]["document_id"] == 2
     assert chunks_v2[0]["metadata"]["source_version"] == 2
+
+
+def test_paragraph_chunking_natural_and_heading_merge():
+    from indexing.chunker import split_document_by_paragraphs
+
+    text = (
+        "### Section 1: Annual Leave\n\n"
+        "Full-time employees are entitled to 20 days of paid annual leave per calendar year. "
+        "Leave accrues monthly and unused days up to 5 may carry over into Q1 of the following year.\n\n"
+        "Sick leave is tracked separately and requires a doctor's certificate for absences exceeding three consecutive business days. "
+        "Please notify your manager via Slack before 9:00 AM."
+    )
+    chunks = split_document_by_paragraphs(text, min_chunk_size=150, max_chunk_size=1200)
+    # Heading "### Section 1: Annual Leave" (<150 chars) must merge forward with paragraph 1,
+    # while paragraph 2 stays as its own clean paragraph chunk.
+    assert len(chunks) == 2
+    assert chunks[0].startswith("### Section 1: Annual Leave\n\nFull-time employees")
+    assert chunks[1].startswith("Sick leave is tracked separately")
+
+
+def test_paragraph_chunking_oversized_sentence_split():
+    from indexing.chunker import split_document_by_paragraphs
+
+    s1 = "Sentence one explains the core network architecture and routing principles in great detail."
+    s2 = "Sentence two covers the security layer, including TLS certificates and bearer authentication."
+    s3 = "Sentence three summarizes monitoring, observability, and alerting thresholds across clusters."
+    giant_para = f"{s1} {s2} {s3}"  # ~275 chars
+
+    chunks = split_document_by_paragraphs(giant_para, min_chunk_size=30, max_chunk_size=150)
+    assert len(chunks) >= 2
+    for ch in chunks:
+        assert len(ch) <= 150
+    # Verify no mid-sentence truncation
+    assert chunks[0].endswith(".")
+
+
+def test_rag_prompt_includes_neighbor_context():
+    from generation.answer import build_rag_prompt
+
+    chunks = [
+        {
+            "chunk_id": 42,
+            "source_id": 1,
+            "content": "It must be approved by a manager 2 weeks in advance.",
+            "prev_context": "Annual Leave Policy: Full-time staff receive 20 days.",
+            "next_context": "Emergency leave can be requested retroactively.",
+            "metadata": {"source_name": "HR_Policy.pdf", "page_number": 3},
+        }
+    ]
+    prompt = build_rag_prompt("Who approves leave?", chunks)
+    assert '<chunk id="42"' in prompt
+    assert "[Context before]: Annual Leave Policy: Full-time staff receive 20 days." in prompt
+    assert "It must be approved by a manager 2 weeks in advance." in prompt
+    assert "[Context after]: Emergency leave can be requested retroactively." in prompt

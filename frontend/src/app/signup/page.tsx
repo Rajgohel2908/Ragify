@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Crosshair, Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
+import { Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
+import LocusLogo from "@/components/LocusLogo";
 import { setCsrfToken } from "@/lib/auth";
 
 export default function SignupPage() {
@@ -94,13 +95,8 @@ export default function SignupPage() {
   return (
     <div className="min-h-screen bg-[#080808] text-white flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        <Link href="/" className="inline-flex items-center gap-2 group mb-4">
-          <div className="w-10 h-10 rounded-xl bg-[#131316] border border-[#1E1E22] flex items-center justify-center text-[#C8F432] group-hover:border-[#C8F432]/40 transition-colors">
-            <Crosshair className="w-5 h-5" />
-          </div>
-          <span className="font-heading font-bold text-2xl tracking-tight text-white">
-            LOCUS
-          </span>
+        <Link href="/" className="inline-flex items-center group mb-4">
+          <LocusLogo size="lg" iconSize={38} />
         </Link>
         <h2 className="text-xl font-heading font-semibold text-white tracking-tight">
           Create your workspace

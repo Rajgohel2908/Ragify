@@ -721,6 +721,34 @@ class ChatSession(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class ChatThread(Base):
+    """Persistent multi-turn workspace chat conversation thread."""
+    __tablename__ = "chat_threads"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    title = Column(Text, nullable=False, default="New Chat")
+    scope_mode = Column(Text, nullable=False, default="all")  # all | space | sources
+    space_id = Column(Integer, ForeignKey("spaces.id", ondelete="SET NULL"), nullable=True)
+    source_ids = Column(JSONB, nullable=False, default=list)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class ChatMessage(Base):
+    """Individual user or assistant turn inside a ChatThread."""
+    __tablename__ = "chat_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    thread_id = Column(Integer, ForeignKey("chat_threads.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(Text, nullable=False)  # user | assistant
+    content = Column(Text, nullable=False)
+    citations = Column(JSONB, nullable=False, default=list)
+    status = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class RateLimitEvent(Base):
     __tablename__ = "rate_limit_events"
 

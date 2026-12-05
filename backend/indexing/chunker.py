@@ -5,6 +5,7 @@ Splits active documents and serializes active structured records into clean chun
 ready for embedding. Enforces status='active', duplicate skipping, and metadata tracking.
 """
 
+import re
 from typing import List, Dict, Any, Optional
 import pandas as pd
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -58,17 +59,115 @@ def serialize_record_row(data: Dict[str, Any]) -> str:
     return "; ".join(parts)
 
 
-def split_document_text(
+def split_document_by_paragraphs(
     content: str,
-    chunk_size: int,
-    chunk_overlap: int,
+    min_chunk_size: int = 150,
+    max_chunk_size: int = 1200,
 ) -> List[str]:
     """
-    Split unstructured text content using RecursiveCharacterTextSplitter.
-    Uses separators ["\\n\\n", "\\n", ". ", " ", ""].
+    Intelligent paragraph-first chunker:
+    1. Splits text on natural double newlines (\\n\\n or \\r\\n\\r\\n).
+       Falls back to single newlines if no double newlines exist and text > max_chunk_size.
+    2. Merges small adjacent paragraphs/headings (< min_chunk_size) forward
+       so headings and short lines stay attached to their body text.
+    3. Splits oversized paragraphs (> max_chunk_size) at sentence boundaries
+       (. , ! , ? ) so embedding limits are respected without chopping mid-word.
     """
     if not content or not content.strip():
         return []
+
+    normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+    raw_paragraphs = [p.strip() for p in re.split(r"\n\s*\n", normalized) if p.strip()]
+
+    # Fallback to single-newline paragraphs for PDFs/docs lacking blank-line spacing
+    if len(raw_paragraphs) <= 1 and len(normalized) > max_chunk_size:
+        line_paragraphs = [p.strip() for p in normalized.split("\n") if p.strip()]
+        if len(line_paragraphs) > 1:
+            raw_paragraphs = line_paragraphs
+
+    # Merge short paragraphs/headings (< min_chunk_size) forward
+    merged_paragraphs: List[str] = []
+    buffer = ""
+    for para in raw_paragraphs:
+        if buffer:
+            candidate = f"{buffer}\n\n{para}"
+            if len(candidate) <= max_chunk_size:
+                buffer = candidate
+            else:
+                merged_paragraphs.append(buffer)
+                buffer = para
+        else:
+            buffer = para
+
+        if len(buffer) >= min_chunk_size:
+            merged_paragraphs.append(buffer)
+            buffer = ""
+
+    if buffer:
+        if merged_paragraphs and len(merged_paragraphs[-1]) + len(buffer) + 2 <= max_chunk_size:
+            merged_paragraphs[-1] = f"{merged_paragraphs[-1]}\n\n{buffer}"
+        else:
+            merged_paragraphs.append(buffer)
+
+    # Guardrail: split oversized paragraphs (> max_chunk_size) along sentence boundaries
+    final_chunks: List[str] = []
+    for para in merged_paragraphs:
+        if len(para) <= max_chunk_size:
+            final_chunks.append(para)
+        else:
+            sentences = re.split(r"(?<=[.!?])\s+", para)
+            current = ""
+            for sent in sentences:
+                sent = sent.strip()
+                if not sent:
+                    continue
+                if current and len(current) + len(sent) + 1 <= max_chunk_size:
+                    current = f"{current} {sent}"
+                elif not current and len(sent) <= max_chunk_size:
+                    current = sent
+                else:
+                    if current:
+                        final_chunks.append(current)
+                    if len(sent) <= max_chunk_size:
+                        current = sent
+                    else:
+                        splitter = RecursiveCharacterTextSplitter(
+                            chunk_size=max_chunk_size,
+                            chunk_overlap=0,
+                            separators=[" ", ""],
+                        )
+                        sub_parts = splitter.split_text(sent)
+                        final_chunks.extend(sub_parts[:-1])
+                        current = sub_parts[-1] if sub_parts else ""
+            if current:
+                final_chunks.append(current)
+
+    return [c.strip() for c in final_chunks if c and c.strip()]
+
+
+def split_document_text(
+    content: str,
+    chunk_size: int = 800,
+    chunk_overlap: int = 120,
+    strategy: str = "paragraph",
+) -> List[str]:
+    """
+    Split unstructured text content.
+    - strategy == 'paragraph' (default): Semantic paragraph-first chunking with
+      heading merging and sentence-boundary guardrails.
+    - strategy == 'fixed': Legacy fixed-size RecursiveCharacterTextSplitter.
+    """
+    if not content or not content.strip():
+        return []
+
+    if strategy == "paragraph":
+        max_size = 1200 if chunk_size == 800 else chunk_size
+        min_size = min(150, max(20, max_size // 3))
+        return split_document_by_paragraphs(
+            content,
+            min_chunk_size=min_size,
+            max_chunk_size=max_size,
+        )
 
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
@@ -85,9 +184,10 @@ def chunk_active_source_content(
     source_version: int,
     documents: List[Any],
     records: List[Any],
-    chunk_size: int,
-    chunk_overlap: int,
+    chunk_size: int = 800,
+    chunk_overlap: int = 120,
     overrides: Optional[Dict[int, Any]] = None,
+    chunk_strategy: str = "paragraph",
 ) -> List[Dict[str, Any]]:
     """
     Extract and prepare all chunks from active documents and active records
@@ -121,6 +221,7 @@ def chunk_active_source_content(
             raw_content,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
+            strategy=chunk_strategy,
         )
 
         doc_id = getattr(doc, "id", None)

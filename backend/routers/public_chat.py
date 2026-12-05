@@ -9,6 +9,7 @@ Endpoints:
 """
 
 import json
+import re
 import secrets
 import hashlib
 from typing import Optional, List, Dict, Any, Tuple
@@ -73,6 +74,53 @@ def _format_assistant_guidelines(raw_system_prompt: Optional[str]) -> Optional[s
     except Exception:
         pass
     return raw_system_prompt
+
+
+_GREETING_RE = re.compile(
+    r"^(?:hi+|hello+|hey+|hola|namaste|good\s+(?:morning|afternoon|evening)|gm|ge)"
+    r"(?:\s+(?:there|assistant|bot|ai|buddy|bro))?[!.,?]*$",
+    re.IGNORECASE,
+)
+_HOW_ARE_YOU_RE = re.compile(
+    r"^(?:how\s+(?:are\s+you|r\s+u|is\s+it\s+going)|how'?s\s+it\s+going|what'?s\s+up|whats\s+up|sup)[!.,?]*$",
+    re.IGNORECASE,
+)
+_THANKS_RE = re.compile(
+    r"^(?:thanks(?:\s+a\s+lot)?|thank\s+you(?:\s+so\s+much)?|thx|ty|ok|okay|cool|great|awesome|got\s+it|nice)[!.,?]*$",
+    re.IGNORECASE,
+)
+_BYE_RE = re.compile(
+    r"^(?:bye+|goodbye|see\s+you(?:\s+soon)?|cya|take\s+care)[!.,?]*$",
+    re.IGNORECASE,
+)
+
+
+def detect_conversational_intent(message: str, assistant_name: str = "Assistant") -> Optional[str]:
+    """
+    Detect pure greetings, thanks, or farewells so they receive a natural, friendly
+    reply instead of failing the document-retrieval evidence gate.
+    Never matches messages containing actual questions (e.g. 'hi, what is inheritance?').
+    """
+    clean = (message or "").strip()
+    if not clean or len(clean) > 60:
+        return None
+
+    if _GREETING_RE.match(clean):
+        return (
+            f"Hello! I'm **{assistant_name}**. "
+            "Ask me anything about the documents in my knowledge space — I can summarize topics, "
+            "list key points, or even draw diagrams to explain concepts clearly!"
+        )
+    if _HOW_ARE_YOU_RE.match(clean):
+        return (
+            f"I'm doing great, thanks for asking! I'm **{assistant_name}** and ready to help. "
+            "What topic from your documents would you like to explore?"
+        )
+    if _THANKS_RE.match(clean):
+        return "You're welcome! Let me know if you have any more questions or want a deeper breakdown."
+    if _BYE_RE.match(clean):
+        return "Goodbye! Feel free to come back anytime you have more questions."
+    return None
 
 
 def _get_auth_header(request: Request, body_key: Optional[str] = None) -> str:
@@ -235,7 +283,26 @@ def chat_endpoint(
         from db import SpaceSource
         source_ids = [r[0] for r in db.query(SpaceSource.source_id).filter(SpaceSource.space_id.in_(space_ids), SpaceSource.tenant_id == tenant_id).all()]
 
+    # 3b. Conversational Greeting / Small-Talk Fast-Path
+    greeting_reply = detect_conversational_intent(req.message, assistant.name)
+    if greeting_reply is not None:
+        if req.stream:
+            def sse_greeting():
+                yield f"data: {json.dumps({'delta': greeting_reply})}\n\n"
+                yield f"data: {json.dumps({'citations': [], 'status': 'answered', 'model_used': target_model})}\n\n"
+                yield "data: [DONE]\n\n"
+            return StreamingResponse(sse_greeting(), media_type="text/event-stream")
+        return {
+            "answer": greeting_reply,
+            "citations": [],
+            "status": "answered",
+            "assistant": {"id": assistant.id, "slug": assistant.slug, "name": assistant.name},
+            "model_used": target_model,
+            "latency_ms": {"total": 1.0},
+        }
+
     # 4. Execute Scoped Query
+    history_payload = [m.model_dump() for m in (req.history or [])]
     result = execute_query(
         db=db,
         question=req.message,
@@ -245,6 +312,7 @@ def chat_endpoint(
         strategy=assistant.strategy,
         scope=scope,
         assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
+        history=history_payload,
     )
 
     # 5. Log to queries with tenant_id, space_id, assistant_id, api_key_id
@@ -365,7 +433,23 @@ def hosted_chat_endpoint(
     space_ids = [s[0] for s in space_links]
     scope = Scope(tenant_id=assistant.tenant_id, space_ids=space_ids)
 
+    # 4b. Conversational Greeting / Small-Talk Fast-Path
+    greeting_reply = detect_conversational_intent(req.message, assistant.name)
+    if greeting_reply is not None:
+        return {
+            "answer": greeting_reply,
+            "citations": [],
+            "status": "answered",
+            "assistant": {
+                "name": assistant.name,
+                "slug": assistant.slug,
+                "description": assistant.description,
+            },
+            "model_used": target_model,
+        }
+
     # 5. Execute Scoped Query
+    history_payload = [m.model_dump() for m in (req.history or [])]
     result = execute_query(
         db=db,
         question=req.message,
@@ -375,6 +459,7 @@ def hosted_chat_endpoint(
         strategy=assistant.strategy,
         scope=scope,
         assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
+        history=history_payload,
     )
 
     return {

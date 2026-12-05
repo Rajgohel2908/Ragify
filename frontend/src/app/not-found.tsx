@@ -1,23 +1,26 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
+import LocusLogo from "@/components/LocusLogo";
 
 export default function NotFound() {
   return (
-    <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4 space-y-4">
-      <div className="w-12 h-12 rounded-xl bg-crimson/10 border border-crimson/30 flex items-center justify-center text-crimson font-mono font-bold text-lg">
+    <div className="min-h-screen bg-[#080808] flex flex-col items-center justify-center text-center px-4 space-y-5">
+      <Link href="/" className="mb-2">
+        <LocusLogo size="lg" iconSize={38} />
+      </Link>
+      <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 font-mono font-bold text-xl">
         404
       </div>
-      <h2 className="font-heading font-bold text-2xl text-fg">Page Not Found</h2>
-      <p className="text-sm text-muted max-w-md">
+      <h2 className="font-heading font-bold text-2xl text-white tracking-tight">Page Not Found</h2>
+      <p className="text-sm text-[#A1A1AA] max-w-md">
         The requested resource or page does not exist in LOCUS.
       </p>
       <Link
         href="/console"
-        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate border border-graphite text-xs font-mono text-electric hover:text-fg transition-colors mt-2"
+        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#C8F432] text-black font-semibold text-xs transition-colors hover:bg-[#d8fc52] mt-2 shadow-lg shadow-[#C8F432]/10"
       >
-        <ArrowLeft className="w-3.5 h-3.5" /> Return to Dashboard
+        <ArrowLeft className="w-3.5 h-3.5" /> Return to Workspace
       </Link>
     </div>
   );
 }
-

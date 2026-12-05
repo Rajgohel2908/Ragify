@@ -86,6 +86,20 @@ def tokenize(text: str, max_tokens: Optional[int] = None) -> List[str]:
             continue
 
         tokens.append(tok)
+
+        # Compound token normalization (e.g. unit-2 <-> unit2)
+        if "-" in tok:
+            dehyphen = tok.replace("-", "")
+            if len(dehyphen) >= 2 and dehyphen not in STOPWORDS and dehyphen != tok:
+                tokens.append(dehyphen)
+        else:
+            import re
+            m = re.match(r"^([a-zA-Z]{2,})(\d+)$", tok)
+            if m:
+                hyphenated = f"{m.group(1)}-{m.group(2)}"
+                if hyphenated != tok:
+                    tokens.append(hyphenated)
+
         if max_tokens is not None and len(tokens) >= max_tokens:
             break
 
