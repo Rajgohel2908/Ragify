@@ -119,24 +119,24 @@ export default function SimulatePage() {
   return (
     <div className="space-y-6">
         {/* Header */}
-        <div className="border-b border-[#1E1E22] pb-6">
+        <div className="border-b border-graphite pb-6">
           <div className="flex items-center gap-2">
-            <h1 className="font-heading font-bold text-2xl text-white tracking-tight">
+            <h1 className="font-heading font-bold text-2xl text-fg tracking-tight">
               Simulate As & Access Verification
             </h1>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-[#131316] text-[#C8F432] border border-[#1E1E22]">
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-slate text-primary border border-graphite">
               Debug Tool
             </span>
           </div>
-          <p className="text-xs text-[#71717A] mt-1">
+          <p className="text-xs text-subtle mt-1">
             Simulate requests from Anonymous visitors, End-Users with JWT tokens, or Staff to verify row-level filters and table reachability.
           </p>
         </div>
 
         {/* Quick Sample Queries */}
         <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-xs text-[#71717A] font-mono">
-            <Sparkles className="w-3.5 h-3.5 text-[#C8F432]" />
+          <div className="flex items-center gap-1.5 text-xs text-subtle font-mono">
+            <Sparkles className="w-3.5 h-3.5 text-primary" />
             <span>Test Scenarios:</span>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -149,7 +149,7 @@ export default function SimulatePage() {
                   setUserSub(s.sub);
                   setQuestion(s.q);
                 }}
-                className="px-2.5 py-1.5 rounded-xl bg-[#131316] hover:bg-[#1A1A1E] text-white/80 hover:text-white text-xs border border-[#1E1E22] transition-colors"
+                className="px-2.5 py-1.5 rounded-xl bg-slate hover:bg-elevated text-fg/80 hover:text-fg text-xs border border-graphite transition-colors"
               >
                 {s.label}
               </button>
@@ -158,24 +158,24 @@ export default function SimulatePage() {
         </div>
 
         {/* Simulation Configuration Form */}
-        <form onSubmit={handleRunSimulation} className="p-5 rounded-2xl bg-[#131316] border border-[#1E1E22] space-y-4">
+        <form onSubmit={handleRunSimulation} className="p-5 rounded-2xl bg-slate border border-graphite space-y-4">
           {/* Scope Selector */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-white">Caller Scope Identity</label>
+            <label className="text-xs font-semibold text-fg">Caller Scope Identity</label>
             <div className="grid grid-cols-3 gap-3">
               <button
                 type="button"
                 onClick={() => setSimType("anonymous")}
                 className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
                   simType === "anonymous"
-                    ? "bg-[#1A1A1E] border-sky-400 text-sky-400"
-                    : "bg-[#0E0E10] border-[#1E1E22] text-[#71717A] hover:text-white"
+                    ? "bg-elevated border-sky-400 text-sky-400"
+                    : "bg-carbon border-graphite text-subtle hover:text-fg"
                 }`}
               >
                 <Globe className="w-4 h-4 shrink-0" />
                 <div>
                   <div className="text-xs font-semibold">Anonymous Visitor</div>
-                  <div className="text-[10px] text-[#71717A]">Public tables only</div>
+                  <div className="text-[10px] text-subtle">Public tables only</div>
                 </div>
               </button>
 
@@ -184,14 +184,14 @@ export default function SimulatePage() {
                 onClick={() => setSimType("user")}
                 className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
                   simType === "user"
-                    ? "bg-[#1A1A1E] border-[#C8F432] text-[#C8F432]"
-                    : "bg-[#0E0E10] border-[#1E1E22] text-[#71717A] hover:text-white"
+                    ? "bg-elevated border-primary text-primary"
+                    : "bg-carbon border-graphite text-subtle hover:text-fg"
                 }`}
               >
                 <Users className="w-4 h-4 shrink-0" />
                 <div>
                   <div className="text-xs font-semibold">End User (JWT)</div>
-                  <div className="text-[10px] text-[#71717A]">Row-level owner_key filter</div>
+                  <div className="text-[10px] text-subtle">Row-level owner_key filter</div>
                 </div>
               </button>
 
@@ -200,14 +200,14 @@ export default function SimulatePage() {
                 onClick={() => setSimType("staff")}
                 className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
                   simType === "staff"
-                    ? "bg-[#1A1A1E] border-amber-400 text-amber-400"
-                    : "bg-[#0E0E10] border-[#1E1E22] text-[#71717A] hover:text-white"
+                    ? "bg-elevated border-amber-400 text-amber-400"
+                    : "bg-carbon border-graphite text-subtle hover:text-fg"
                 }`}
               >
                 <Lock className="w-4 h-4 shrink-0" />
                 <div>
                   <div className="text-xs font-semibold">Internal Staff</div>
-                  <div className="text-[10px] text-[#71717A]">Public + User + Private</div>
+                  <div className="text-[10px] text-subtle">Public + User + Private</div>
                 </div>
               </button>
             </div>
@@ -216,35 +216,35 @@ export default function SimulatePage() {
           {/* User Sub Input if User Scope */}
           {simType === "user" && (
             <div className="space-y-1">
-              <label className="text-xs text-[#A1A1AA]">
-                Simulated End-User Subject ID (<span className="font-mono text-[#C8F432]">sub</span>)
+              <label className="text-xs text-muted">
+                Simulated End-User Subject ID (<span className="font-mono text-primary">sub</span>)
               </label>
               <input
                 type="text"
                 placeholder="e.g. 1 (Alice), 2 (Bob), or user_42"
                 value={userSub}
                 onChange={(e) => setUserSub(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432] font-mono"
+                className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary font-mono"
               />
             </div>
           )}
 
           {/* Question Input */}
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-white">Question / Natural Language Query</label>
+            <label className="text-xs font-semibold text-fg">Question / Natural Language Query</label>
             <input
               type="text"
               placeholder="e.g. Mera kul kharcha kitna hai? or Show all orders"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
             />
           </div>
 
           <button
             type="submit"
             disabled={running || !question}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#d8fc52] transition-colors disabled:opacity-50"
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-colors disabled:opacity-50"
           >
             {running ? (
               <>
@@ -265,8 +265,8 @@ export default function SimulatePage() {
           <div className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {/* Resolved Scope Card */}
-              <div className="p-4 rounded-2xl bg-[#131316] border border-[#1E1E22] space-y-2">
-                <div className="text-[10px] font-mono uppercase text-[#71717A] tracking-wider">
+              <div className="p-4 rounded-2xl bg-slate border border-graphite space-y-2">
+                <div className="text-[10px] font-mono uppercase text-subtle tracking-wider">
                   Resolved Caller Scope
                 </div>
                 <div className="flex items-center gap-2">
@@ -282,42 +282,42 @@ export default function SimulatePage() {
                     {response.resolved_scope.effective_type}
                   </span>
                   {response.resolved_scope.effective_sub && (
-                    <span className="font-mono text-xs text-[#FAFAFA]">
+                    <span className="font-mono text-xs text-fg">
                       sub=&quot;{response.resolved_scope.effective_sub}&quot;
                     </span>
                   )}
                 </div>
-                <div className="text-[10px] text-[#71717A] font-mono">
+                <div className="text-[10px] text-subtle font-mono">
                   Allowed Classes: {response.resolved_scope.allowed_classes.join(", ")}
                 </div>
               </div>
 
               {/* Injected Filter Card */}
-              <div className="p-4 rounded-2xl bg-[#131316] border border-[#1E1E22] space-y-2">
-                <div className="text-[10px] font-mono uppercase text-[#71717A] tracking-wider">
+              <div className="p-4 rounded-2xl bg-slate border border-graphite space-y-2">
+                <div className="text-[10px] font-mono uppercase text-subtle tracking-wider">
                   Injected Row Filter
                 </div>
                 {response.injected_filter ? (
-                  <div className="p-2 rounded-lg bg-[#0E0E10] border border-emerald-500/20 text-emerald-400 font-mono text-xs">
+                  <div className="p-2 rounded-lg bg-carbon border border-emerald-500/20 text-emerald-400 font-mono text-xs">
                     {response.injected_filter}
                   </div>
                 ) : (
-                  <div className="p-2 rounded-lg bg-[#0E0E10] border border-[#2A2A30] text-[#71717A] font-mono text-xs italic">
+                  <div className="p-2 rounded-lg bg-carbon border border-steel text-subtle font-mono text-xs italic">
                     None (Public or Unsimulated)
                   </div>
                 )}
-                <div className="text-[10px] text-[#71717A] font-mono">
+                <div className="text-[10px] text-subtle font-mono">
                   Guarantees no cross-user data leakage.
                 </div>
               </div>
 
               {/* Reachability Card */}
-              <div className="p-4 rounded-2xl bg-[#131316] border border-[#1E1E22] space-y-2">
-                <div className="text-[10px] font-mono uppercase text-[#71717A] tracking-wider">
+              <div className="p-4 rounded-2xl bg-slate border border-graphite space-y-2">
+                <div className="text-[10px] font-mono uppercase text-subtle tracking-wider">
                   Table Reachability
                 </div>
                 <div className="space-y-1">
-                  <div className="text-xs text-[#FAFAFA] flex items-center gap-1.5">
+                  <div className="text-xs text-fg flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-emerald-400" />
                     <span>Reachable: {response.reachable_tables.join(", ") || "None"}</span>
                   </div>
@@ -332,30 +332,30 @@ export default function SimulatePage() {
             </div>
 
             {/* Answer Display */}
-            <div className="p-5 rounded-2xl bg-[#131316] border border-[#1E1E22] space-y-3">
+            <div className="p-5 rounded-2xl bg-slate border border-graphite space-y-3">
               <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold text-white flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#C8F432]" />
+                <div className="text-xs font-semibold text-fg flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-primary" />
                   <span>Execution Result</span>
                 </div>
                 <div className="flex items-center gap-2 font-mono text-[10px]">
-                  <span className="text-[#71717A]">
-                    Matched Rows: <strong className="text-white">{response.result.evidence_count}</strong>
+                  <span className="text-subtle">
+                    Matched Rows: <strong className="text-fg">{response.result.evidence_count}</strong>
                   </span>
                   {response.result.value !== undefined && response.result.value !== null && (
-                    <span className="px-2 py-0.5 rounded bg-[#C8F432]/10 text-[#C8F432] font-semibold">
+                    <span className="px-2 py-0.5 rounded bg-primary/10 text-primary font-semibold">
                       Calculated Value: {response.result.value}
                     </span>
                   )}
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-[#0E0E10] border border-[#1E1E22] text-sm text-[#FAFAFA] leading-relaxed">
+              <div className="p-4 rounded-xl bg-carbon border border-graphite text-sm text-fg leading-relaxed">
                 {response.result.answer}
               </div>
 
               {response.result.details && Object.keys(response.result.details).length > 0 && (
-                <div className="pt-2 border-t border-[#1E1E22] flex flex-wrap gap-3 text-[10px] font-mono text-[#71717A]">
+                <div className="pt-2 border-t border-graphite flex flex-wrap gap-3 text-[10px] font-mono text-subtle">
                   <span>Operation: {response.result.details.operation}</span>
                   <span>Target Column: {response.result.details.target_column || "all"}</span>
                   <span>Table: {response.result.table_name}</span>

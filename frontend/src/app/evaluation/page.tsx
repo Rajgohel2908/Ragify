@@ -461,7 +461,7 @@ export default function EvaluationPage() {
       {/* Top Header */}
       <div className="h-16 px-6 border-b border-graphite bg-carbon flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded bg-electric/10 border border-electric/30 flex items-center justify-center text-electric">
+          <div className="w-8 h-8 rounded bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
             <CheckSquare className="w-4 h-4" />
           </div>
           <div>
@@ -475,7 +475,7 @@ export default function EvaluationPage() {
           <button
             onClick={() => setActiveTab("suites")}
             className={`px-3 py-1.5 rounded text-xs transition-colors ${
-              activeTab === "suites" ? "bg-slate text-electric font-semibold border border-electric/40" : "text-muted hover:text-fg"
+              activeTab === "suites" ? "bg-slate text-primary font-semibold border border-primary/40" : "text-muted hover:text-fg"
             }`}
           >
             Benchmark Suites
@@ -483,7 +483,7 @@ export default function EvaluationPage() {
           <button
             onClick={() => setActiveTab("runner")}
             className={`px-3 py-1.5 rounded text-xs transition-colors ${
-              activeTab === "runner" ? "bg-slate text-electric font-semibold border border-electric/40" : "text-muted hover:text-fg"
+              activeTab === "runner" ? "bg-slate text-primary font-semibold border border-primary/40" : "text-muted hover:text-fg"
             }`}
           >
             Variant & Matrix Runner
@@ -491,7 +491,7 @@ export default function EvaluationPage() {
           <button
             onClick={() => setActiveTab("scorecard")}
             className={`px-3 py-1.5 rounded text-xs transition-colors ${
-              activeTab === "scorecard" ? "bg-slate text-electric font-semibold border border-electric/40" : "text-muted hover:text-fg"
+              activeTab === "scorecard" ? "bg-slate text-primary font-semibold border border-primary/40" : "text-muted hover:text-fg"
             }`}
           >
             Run Scorecard ({runs.length})
@@ -504,7 +504,7 @@ export default function EvaluationPage() {
               }
             }}
             className={`px-3 py-1.5 rounded text-xs transition-colors ${
-              activeTab === "compare" ? "bg-slate text-electric font-semibold border border-electric/40" : "text-muted hover:text-fg"
+              activeTab === "compare" ? "bg-slate text-primary font-semibold border border-primary/40" : "text-muted hover:text-fg"
             }`}
           >
             Paired Comparison
@@ -517,7 +517,7 @@ export default function EvaluationPage() {
               }
             }}
             className={`px-3 py-1.5 rounded text-xs transition-colors ${
-              activeTab === "builder" ? "bg-slate text-electric font-semibold border border-electric/40" : "text-muted hover:text-fg"
+              activeTab === "builder" ? "bg-slate text-primary font-semibold border border-primary/40" : "text-muted hover:text-fg"
             }`}
           >
             Gold Set Builder
@@ -533,7 +533,7 @@ export default function EvaluationPage() {
               ? "bg-crimson/10 border-crimson/30 text-crimson"
               : notification.type === "success"
               ? "bg-emerald/10 border-emerald/30 text-emerald"
-              : "bg-electric/10 border-electric/30 text-electric"
+              : "bg-primary/10 border-primary/30 text-primary"
           }`}
         >
           <span>{notification.msg}</span>
@@ -562,7 +562,7 @@ export default function EvaluationPage() {
                   }}
                   className={`p-4 rounded-lg border cursor-pointer transition-all ${
                     selectedSuiteId === s.id
-                      ? "bg-carbon border-electric/60 shadow-sm"
+                      ? "bg-carbon border-primary/60 shadow-sm"
                       : "bg-carbon/50 border-graphite hover:border-graphite/80"
                   }`}
                 >
@@ -592,7 +592,7 @@ export default function EvaluationPage() {
                       <span className="text-xs text-muted font-normal">({suiteDetail.items.length} items)</span>
                     </h2>
                     <div className="flex items-center gap-3 text-muted text-[11px] mt-1">
-                      <span>Suite Hash: <code className="text-electric">{suiteDetail.suite_hash}</code></span>
+                      <span>Suite Hash: <code className="text-primary">{suiteDetail.suite_hash}</code></span>
                       <span>•</span>
                       <span>Sources: {suiteDetail.source_ids.join(", ")}</span>
                       <span>•</span>
@@ -609,7 +609,7 @@ export default function EvaluationPage() {
                       className="px-3 py-1.5 bg-slate hover:bg-slate/80 text-fg rounded border border-graphite flex items-center gap-2 transition-colors disabled:opacity-50"
                       title={suiteDetail.is_frozen ? "Split can only be established before first run" : "Deterministic hash-based stratified split"}
                     >
-                      <Split className="w-3.5 h-3.5 text-electric" />
+                      <Split className="w-3.5 h-3.5 text-primary" />
                       <span>Partition (Dev / Holdout)</span>
                     </button>
                     <button
@@ -620,7 +620,7 @@ export default function EvaluationPage() {
                       <span>Lint Suite Labels</span>
                     </button>
                     <label className="px-3 py-1.5 bg-slate hover:bg-slate/80 text-fg rounded border border-graphite flex items-center gap-2 cursor-pointer transition-colors">
-                      <Upload className="w-3.5 h-3.5 text-electric" />
+                      <Upload className="w-3.5 h-3.5 text-primary" />
                       <span>Import CSV</span>
                       <input
                         type="file"
@@ -645,10 +645,10 @@ export default function EvaluationPage() {
 
                 {/* Partition Drawer / Modal */}
                 {isSplitModalOpen && (
-                  <div className="p-4 bg-obsidian border border-electric/40 rounded-lg space-y-3">
+                  <div className="p-4 bg-obsidian border border-primary/40 rounded-lg space-y-3">
                     <div className="flex items-center justify-between border-b border-graphite pb-2">
                       <span className="font-bold text-fg text-xs flex items-center gap-2">
-                        <Split className="w-4 h-4 text-electric" />
+                        <Split className="w-4 h-4 text-primary" />
                         <span>Deterministic Hash-Based Stratified Split (Dev / Holdout)</span>
                       </span>
                       <span className="text-[10px] text-muted">Allowed strictly before the first eval run</span>
@@ -679,7 +679,7 @@ export default function EvaluationPage() {
                         <button
                           onClick={() => handleSplitSuite(suiteDetail.id)}
                           disabled={splittingSuite}
-                          className="flex-1 py-1.5 px-3 bg-electric hover:bg-electric/90 text-obsidian font-bold rounded flex items-center justify-center gap-2 text-xs transition-colors disabled:opacity-50"
+                          className="flex-1 py-1.5 px-3 bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded flex items-center justify-center gap-2 text-xs transition-colors disabled:opacity-50"
                         >
                           {splittingSuite ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Split className="w-3.5 h-3.5" />}
                           <span>Execute Partition</span>
@@ -720,7 +720,7 @@ export default function EvaluationPage() {
                                   ? "bg-emerald/10 text-emerald border border-emerald/30"
                                   : it.item_type === "unanswerable"
                                   ? "bg-crimson/10 text-crimson border border-crimson/30"
-                                  : "bg-electric/10 text-electric border border-electric/30"
+                                  : "bg-primary/10 text-primary border border-primary/30"
                               }`}
                             >
                               {it.item_type}
@@ -730,7 +730,7 @@ export default function EvaluationPage() {
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] font-mono ${
                                 it.split === "dev"
-                                  ? "bg-electric/15 text-electric border border-electric/30"
+                                  ? "bg-primary/15 text-primary border border-primary/30"
                                   : it.split === "holdout"
                                   ? "bg-purple-500/15 text-purple-400 border border-purple-500/30"
                                   : "bg-slate text-muted"
@@ -759,7 +759,7 @@ export default function EvaluationPage() {
                               type="checkbox"
                               checked={it.reviewed}
                               onChange={() => handleReviewToggle(it.id, it.reviewed)}
-                              className="w-3.5 h-3.5 rounded bg-carbon border-graphite accent-electric cursor-pointer"
+                              className="w-3.5 h-3.5 rounded bg-carbon border-graphite accent-primary cursor-pointer"
                             />
                           </td>
                         </tr>
@@ -853,7 +853,7 @@ export default function EvaluationPage() {
             <div className="bg-carbon rounded-lg border border-graphite p-6 space-y-4">
               <div className="border-b border-graphite pb-3">
                 <h2 className="text-sm font-bold text-fg flex items-center gap-2">
-                  <Play className="w-4 h-4 text-electric" />
+                  <Play className="w-4 h-4 text-primary" />
                   <span>Execute Single Variant Evaluation</span>
                 </h2>
                 <p className="text-muted text-[11px] mt-1">Runs internal retrieval / generation against benchmark suite without HTTP overhead.</p>
@@ -865,7 +865,7 @@ export default function EvaluationPage() {
                   <select
                     value={runnerSuiteId}
                     onChange={(e) => setRunnerSuiteId(Number(e.target.value))}
-                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                   >
                     {suites.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -882,7 +882,7 @@ export default function EvaluationPage() {
                     value={runnerName}
                     onChange={(e) => setRunnerName(e.target.value)}
                     placeholder="e.g. dense_topk5_k800"
-                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                   />
                 </div>
 
@@ -892,7 +892,7 @@ export default function EvaluationPage() {
                     <select
                       value={strategy}
                       onChange={(e) => setStrategy(e.target.value)}
-                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                     >
                       <option value="dense">dense (Vector Cosine)</option>
                       <option value="hybrid">hybrid (Vector + BM25 RRF)</option>
@@ -909,7 +909,7 @@ export default function EvaluationPage() {
                       onChange={(e) => setTopK(Number(e.target.value))}
                       min={1}
                       max={50}
-                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                     />
                   </div>
                 </div>
@@ -921,7 +921,7 @@ export default function EvaluationPage() {
                       type="number"
                       value={chunkSize}
                       onChange={(e) => setChunkSize(Number(e.target.value))}
-                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                     />
                   </div>
 
@@ -931,7 +931,7 @@ export default function EvaluationPage() {
                       type="number"
                       value={chunkOverlap}
                       onChange={(e) => setChunkOverlap(Number(e.target.value))}
-                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                     />
                   </div>
                 </div>
@@ -942,7 +942,7 @@ export default function EvaluationPage() {
                       type="checkbox"
                       checked={useRerank}
                       onChange={(e) => setUseRerank(e.target.checked)}
-                      className="rounded bg-carbon border-graphite accent-electric"
+                      className="rounded bg-carbon border-graphite accent-primary"
                     />
                     <span>Enable Cross-Encoder Reranker</span>
                   </label>
@@ -952,7 +952,7 @@ export default function EvaluationPage() {
                       type="checkbox"
                       checked={includeUnreviewed}
                       onChange={(e) => setIncludeUnreviewed(e.target.checked)}
-                      className="rounded bg-carbon border-graphite accent-electric"
+                      className="rounded bg-carbon border-graphite accent-primary"
                     />
                     <span>Include Unreviewed Items in Evaluation</span>
                   </label>
@@ -966,7 +966,7 @@ export default function EvaluationPage() {
                         type="checkbox"
                         checked={generate}
                         onChange={(e) => setGenerate(e.target.checked)}
-                        className="rounded bg-carbon border-graphite accent-electric"
+                        className="rounded bg-carbon border-graphite accent-primary"
                       />
                       <span>Generate Answers</span>
                     </label>
@@ -976,7 +976,7 @@ export default function EvaluationPage() {
                         type="checkbox"
                         checked={judge}
                         onChange={(e) => setJudge(e.target.checked)}
-                        className="rounded bg-carbon border-graphite accent-electric"
+                        className="rounded bg-carbon border-graphite accent-primary"
                       />
                       <span>Run LLM Judge</span>
                     </label>
@@ -999,7 +999,7 @@ export default function EvaluationPage() {
                 <button
                   type="submit"
                   disabled={submittingRun}
-                  className="w-full py-2.5 bg-electric hover:bg-electric/90 text-obsidian font-bold rounded flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                  className="w-full py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                 >
                   {submittingRun ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                   <span>{submittingRun ? "Executing Evaluation..." : "Execute Evaluation Run"}</span>
@@ -1105,7 +1105,7 @@ export default function EvaluationPage() {
                 <button
                   type="submit"
                   disabled={submittingMatrix || isMatrixCapped || matrixCount === 0}
-                  className="w-full py-2.5 bg-emerald hover:bg-emerald/90 text-obsidian font-bold rounded flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                  className="w-full py-2.5 bg-emerald hover:bg-emerald/90 text-black font-bold rounded flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                 >
                   {submittingMatrix ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />}
                   <span>{submittingMatrix ? "Running Matrix Sweep..." : `Launch Matrix (${matrixCount} Runs)`}</span>
@@ -1132,7 +1132,7 @@ export default function EvaluationPage() {
                     }}
                     className={`px-3 py-1.5 rounded text-xs flex items-center gap-2 whitespace-nowrap transition-colors ${
                       selectedRunId === r.id
-                        ? "bg-electric/20 text-electric border border-electric/50 font-bold"
+                        ? "bg-primary/20 text-primary border border-primary/50 font-bold"
                         : "bg-carbon border border-graphite text-muted hover:text-fg"
                     }`}
                   >
@@ -1157,7 +1157,7 @@ export default function EvaluationPage() {
                     }}
                     className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase transition-colors ${
                       scorecardSplit === sp
-                        ? "bg-electric text-obsidian font-bold"
+                        ? "bg-primary text-primary-foreground font-bold"
                         : "text-muted hover:text-fg"
                     }`}
                   >
@@ -1194,7 +1194,7 @@ export default function EvaluationPage() {
 
                   {runReport.banners?.unreviewed_items && (
                     <div className="p-3 bg-slate/80 border border-graphite rounded text-fg text-xs flex items-center gap-2">
-                      <Info className="w-4 h-4 flex-shrink-0 text-electric" />
+                      <Info className="w-4 h-4 flex-shrink-0 text-primary" />
                       <span><strong>UNREVIEWED ITEMS INCLUDED:</strong> Run includes items with <code>reviewed=false</code>.</span>
                     </div>
                   )}
@@ -1229,7 +1229,7 @@ export default function EvaluationPage() {
                       <span className="text-xs text-muted font-normal">(Run ID #{runReport.run_id})</span>
                     </h2>
                     <div className="text-[11px] text-muted mt-1">
-                      Status: <span className="text-emerald font-semibold uppercase">{runReport.status}</span> | Strategy: <code className="text-electric">{runReport.variant.strategy}</code> | Split Filter: <code className="text-electric uppercase">{scorecardSplit}</code> | Top K: <code className="text-fg">{runReport.variant.top_k}</code>
+                      Status: <span className="text-emerald font-semibold uppercase">{runReport.status}</span> | Strategy: <code className="text-primary">{runReport.variant.strategy}</code> | Split Filter: <code className="text-primary uppercase">{scorecardSplit}</code> | Top K: <code className="text-fg">{runReport.variant.top_k}</code>
                     </div>
                   </div>
 
@@ -1237,7 +1237,7 @@ export default function EvaluationPage() {
                     onClick={() => handleDownloadMarkdown(runReport.run_id)}
                     className="px-3 py-1.5 bg-slate hover:bg-slate/80 text-fg rounded border border-graphite flex items-center gap-2 transition-colors text-xs"
                   >
-                    <Download className="w-3.5 h-3.5 text-electric" />
+                    <Download className="w-3.5 h-3.5 text-primary" />
                     <span>Download Markdown Report</span>
                   </button>
                 </div>
@@ -1247,7 +1247,7 @@ export default function EvaluationPage() {
                   <div className="bg-carbon rounded-lg border border-graphite p-4 space-y-3">
                     <div className="flex items-center justify-between border-b border-graphite/50 pb-2">
                       <span className="text-[11px] font-bold text-fg uppercase tracking-wider text-muted/70">
-                        Suite Composition ({runReport.composition.total_items} items, Split: <span className="text-electric uppercase">{runReport.composition.split}</span>)
+                        Suite Composition ({runReport.composition.total_items} items, Split: <span className="text-primary uppercase">{runReport.composition.split}</span>)
                       </span>
                       {runReport.composition.skew_banner && (
                         <span className="text-[10px] text-amber border border-amber/30 px-2 py-0.5 rounded bg-amber/5">
@@ -1301,7 +1301,7 @@ export default function EvaluationPage() {
                   <div className="bg-carbon rounded-lg border border-graphite p-4 space-y-2">
                     <div className="text-[11px] font-bold text-fg uppercase tracking-wider text-muted/70">Execution Provenance & Environment</div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px]">
-                      <div>Git Commit: <code className="text-electric">{runReport.provenance.git_commit?.slice(0, 8) || "N/A"}</code></div>
+                      <div>Git Commit: <code className="text-primary">{runReport.provenance.git_commit?.slice(0, 8) || "N/A"}</code></div>
                       <div>Dirty Tree: <span className={runReport.provenance.dirty ? "text-amber font-bold" : "text-emerald"}>{runReport.provenance.dirty ? "YES (DIRTY)" : "CLEAN"}</span></div>
                       <div>Python: <span className="text-fg">{runReport.provenance.python_version || "3.12.10"}</span></div>
                       <div>Freshness Ref Date: <span className="text-fg font-mono">{runReport.provenance.freshness_reference_date || "2026-10-24"}</span></div>
@@ -1473,7 +1473,7 @@ export default function EvaluationPage() {
                             const mrrMean = rMetrics["mrr"]?.mean ?? sl.mrr_mean;
                             return (
                               <tr key={route} className="hover:bg-slate/20">
-                                <td className="py-1.5 px-3 font-bold text-electric">{route}</td>
+                                <td className="py-1.5 px-3 font-bold text-primary">{route}</td>
                                 <td className="py-1.5 px-3 text-center font-mono">{sz}</td>
                                 <td className="py-1.5 px-3 text-right font-mono">{recMean !== undefined && recMean !== null ? Number(recMean).toFixed(4) : "n/a"}</td>
                                 <td className="py-1.5 px-3 text-right font-mono">{hitMean !== undefined && hitMean !== null ? Number(hitMean).toFixed(4) : "n/a"}</td>
@@ -1602,7 +1602,7 @@ export default function EvaluationPage() {
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-graphite pb-3">
                 <div>
                   <h2 className="text-sm font-bold text-fg flex items-center gap-2">
-                    <GitCompare className="w-4 h-4 text-electric" />
+                    <GitCompare className="w-4 h-4 text-primary" />
                     <span>Paired Bootstrap Comparison (2,000 Resamples, 95% CI)</span>
                   </h2>
                   <p className="text-muted text-[11px] mt-1">Rigorous non-parametric paired differences across common benchmark items.</p>
@@ -1620,7 +1620,7 @@ export default function EvaluationPage() {
                       }}
                       className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase transition-colors ${
                         compareSplit === sp
-                          ? "bg-electric text-obsidian font-bold"
+                          ? "bg-primary text-primary-foreground font-bold"
                           : "text-muted hover:text-fg"
                       }`}
                     >
@@ -1637,7 +1637,7 @@ export default function EvaluationPage() {
                   <select
                     value={compareRunA || ""}
                     onChange={(e) => setCompareRunA(Number(e.target.value))}
-                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                   >
                     {runs.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -1652,7 +1652,7 @@ export default function EvaluationPage() {
                   <select
                     value={compareRunB || ""}
                     onChange={(e) => setCompareRunB(Number(e.target.value))}
-                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                   >
                     {runs.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -1665,7 +1665,7 @@ export default function EvaluationPage() {
                 <button
                   onClick={() => handleCompare()}
                   disabled={loadingCompare || !compareRunA || !compareRunB || compareRunA === compareRunB}
-                  className="py-2 px-4 bg-electric hover:bg-electric/90 text-obsidian font-bold rounded flex items-center justify-center gap-2 transition-colors disabled:opacity-50 text-xs"
+                  className="py-2 px-4 bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded flex items-center justify-center gap-2 transition-colors disabled:opacity-50 text-xs"
                 >
                   {loadingCompare ? <RefreshCw className="w-4 h-4 animate-spin" /> : <GitCompare className="w-4 h-4" />}
                   <span>Compare Runs</span>
@@ -1681,7 +1681,7 @@ export default function EvaluationPage() {
                     Comparing Run #{compareResult.run_a} vs Run #{compareResult.run_b} on{" "}
                     <strong className="text-fg">{compareResult.common_items_count}</strong> common items
                     {compareResult.split && (
-                      <span className="ml-2 font-mono text-electric uppercase">({compareResult.split} split)</span>
+                      <span className="ml-2 font-mono text-primary uppercase">({compareResult.split} split)</span>
                     )}
                   </div>
                 </div>
@@ -1770,7 +1770,7 @@ export default function EvaluationPage() {
                       {Object.entries(compareResult.route_slices).map(([rt, sliceData]) => (
                         <div key={rt} className="bg-obsidian rounded-lg border border-graphite p-4 space-y-3">
                           <div className="flex items-center justify-between border-b border-graphite/40 pb-2">
-                            <span className="font-bold text-electric text-xs uppercase">Route Slice: {rt}</span>
+                            <span className="font-bold text-primary text-xs uppercase">Route Slice: {rt}</span>
                             <span className="text-[10px] font-mono text-muted">n = {sliceData.n}</span>
                           </div>
                           <div className="space-y-2">
@@ -1813,7 +1813,7 @@ export default function EvaluationPage() {
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-graphite pb-3">
                 <div>
                   <h2 className="text-sm font-bold text-fg flex items-center gap-2">
-                    <PenTool className="w-4 h-4 text-electric" />
+                    <PenTool className="w-4 h-4 text-primary" />
                     <span>Gold Set Builder</span>
                   </h2>
                   <p className="text-muted text-[11px] mt-1">
@@ -1828,7 +1828,7 @@ export default function EvaluationPage() {
                   <select
                     value={builderSuiteId || ""}
                     onChange={(e) => setBuilderSuiteId(Number(e.target.value))}
-                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                   >
                     {suites.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1847,7 +1847,7 @@ export default function EvaluationPage() {
                       setBuilderSourceId(sid);
                       loadTextUnits(sid, builderVersion, 1);
                     }}
-                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                    className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                   >
                     {sources.map((src) => (
                       <option key={src.id} value={src.id}>
@@ -1952,12 +1952,12 @@ export default function EvaluationPage() {
                           }}
                           className={`p-2.5 rounded border text-xs cursor-pointer transition-all ${
                             selectedUnit?.unit_id === u.unit_id
-                              ? "bg-slate border-electric text-fg shadow-sm"
+                              ? "bg-slate border-primary text-fg shadow-sm"
                               : "bg-obsidian/60 border-graphite/60 text-muted hover:border-graphite hover:text-fg"
                           }`}
                         >
                           <div className="flex items-center justify-between font-mono text-[10px] mb-1">
-                            <span className="text-electric truncate max-w-[120px]">{u.unit_id}</span>
+                            <span className="text-primary truncate max-w-[120px]">{u.unit_id}</span>
                             <span>{u.page_number !== undefined ? `Page ${u.page_number}` : u.row_key ? `Row ${u.row_key}` : u.source_type}</span>
                           </div>
                           <p className="line-clamp-2 text-[11px] font-sans text-fg/80">{u.text}</p>
@@ -1975,7 +1975,7 @@ export default function EvaluationPage() {
                   <div className="bg-carbon rounded-lg border border-graphite p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-graphite pb-2">
                       <div>
-                        <span className="text-xs font-bold text-fg">Active Unit: <code className="text-electric">{selectedUnit.unit_id}</code></span>
+                        <span className="text-xs font-bold text-fg">Active Unit: <code className="text-primary">{selectedUnit.unit_id}</code></span>
                         <span className="text-[10px] text-muted ml-2">
                           ({selectedUnit.page_number !== undefined ? `Page ${selectedUnit.page_number}` : selectedUnit.row_key ? `Row Key: ${selectedUnit.row_key}` : selectedUnit.source_type})
                         </span>
@@ -2028,7 +2028,7 @@ export default function EvaluationPage() {
                 <form onSubmit={handleCreateGoldItem} className="bg-carbon rounded-lg border border-graphite p-5 space-y-4">
                   <div className="border-b border-graphite pb-2">
                     <h3 className="text-xs font-bold text-fg flex items-center gap-2">
-                      <Bookmark className="w-4 h-4 text-electric" />
+                      <Bookmark className="w-4 h-4 text-primary" />
                       <span>Author New Ground-Truth Item</span>
                     </h3>
                     <p className="text-[10px] text-muted mt-0.5">Enforces verbatim span verification on the server.</p>
@@ -2041,7 +2041,7 @@ export default function EvaluationPage() {
                       value={builderQuestion}
                       onChange={(e) => setBuilderQuestion(e.target.value)}
                       placeholder="e.g. What is the total operating revenue for Q3 2024?"
-                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-electric"
+                      className="w-full bg-slate border border-graphite rounded px-3 py-2 text-fg text-xs focus:outline-none focus:border-primary"
                       required
                     />
                   </div>
@@ -2052,7 +2052,7 @@ export default function EvaluationPage() {
                       <select
                         value={builderItemType}
                         onChange={(e) => setBuilderItemType(e.target.value)}
-                        className="w-full bg-slate border border-graphite rounded px-2.5 py-1.5 text-fg text-xs focus:outline-none focus:border-electric"
+                        className="w-full bg-slate border border-graphite rounded px-2.5 py-1.5 text-fg text-xs focus:outline-none focus:border-primary"
                       >
                         <option value="answerable">answerable</option>
                         <option value="unanswerable">unanswerable</option>
@@ -2065,7 +2065,7 @@ export default function EvaluationPage() {
                       <select
                         value={builderExpectedRoute}
                         onChange={(e) => setBuilderExpectedRoute(e.target.value)}
-                        className="w-full bg-slate border border-graphite rounded px-2.5 py-1.5 text-fg text-xs focus:outline-none focus:border-electric"
+                        className="w-full bg-slate border border-graphite rounded px-2.5 py-1.5 text-fg text-xs focus:outline-none focus:border-primary"
                       >
                         <option value="semantic">semantic</option>
                         <option value="exact">exact</option>
@@ -2084,7 +2084,7 @@ export default function EvaluationPage() {
                       value={builderFacts}
                       onChange={(e) => setBuilderFacts(e.target.value)}
                       placeholder="e.g. 42000, California, 14.2%"
-                      className="w-full bg-slate border border-graphite rounded px-3 py-1.5 text-fg text-xs font-mono focus:outline-none focus:border-electric"
+                      className="w-full bg-slate border border-graphite rounded px-3 py-1.5 text-fg text-xs font-mono focus:outline-none focus:border-primary"
                     />
                   </div>
 
@@ -2095,7 +2095,7 @@ export default function EvaluationPage() {
                       value={builderReferenceAnswer}
                       onChange={(e) => setBuilderReferenceAnswer(e.target.value)}
                       placeholder="Canonical expected answer or numeric value"
-                      className="w-full bg-slate border border-graphite rounded px-3 py-1.5 text-fg text-xs focus:outline-none focus:border-electric"
+                      className="w-full bg-slate border border-graphite rounded px-3 py-1.5 text-fg text-xs focus:outline-none focus:border-primary"
                     />
                   </div>
 
@@ -2114,7 +2114,7 @@ export default function EvaluationPage() {
                   <div className="p-3 bg-obsidian rounded border border-graphite space-y-1">
                     <div className="text-[10px] text-muted font-bold uppercase">Evidence Attachment</div>
                     <div className="text-[11px] text-fg">
-                      Unit ID: <span className="font-mono text-electric">{selectedUnit?.unit_id || "None selected"}</span>
+                      Unit ID: <span className="font-mono text-primary">{selectedUnit?.unit_id || "None selected"}</span>
                     </div>
                     <div className="text-[11px] text-fg truncate">
                       Span: <span className="font-mono text-amber">{builderSelectedSpan ? `"${builderSelectedSpan}"` : "None"}</span>
@@ -2124,7 +2124,7 @@ export default function EvaluationPage() {
                   <button
                     type="submit"
                     disabled={savingItem || !builderSuiteId || !selectedUnit}
-                    className="w-full py-2.5 bg-electric hover:bg-electric/90 text-obsidian font-bold rounded flex items-center justify-center gap-2 transition-colors disabled:opacity-50 text-xs"
+                    className="w-full py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded flex items-center justify-center gap-2 transition-colors disabled:opacity-50 text-xs"
                   >
                     {savingItem ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
                     <span>Save Ground-Truth Item (POST /eval/suites/{builderSuiteId || "..."}/items)</span>

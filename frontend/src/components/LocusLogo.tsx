@@ -15,6 +15,21 @@ interface LocusLogoProps {
   tagline?: boolean;
 }
 
+/** LOCUS mark — same geometry as /locus-icon.svg, drawn inline so it follows the theme. */
+export function LocusMark({ size = 32, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg viewBox="0 0 48 48" width={size} height={size} fill="none" role="img" aria-label="LOCUS" className={`text-fg ${className}`}>
+      <circle cx="24" cy="24" r="21.5" stroke="currentColor" strokeOpacity="0.9" strokeWidth="1" />
+      <circle cx="24" cy="24" r="11" stroke="currentColor" strokeOpacity="0.4" strokeWidth="0.5" />
+      <circle cx="24" cy="24" r="4" className="fill-primary" />
+      <circle cx="24" cy="13" r="2" fill="currentColor" />
+      <circle cx="35" cy="24" r="2" fill="currentColor" />
+      <circle cx="24" cy="35" r="2" fill="currentColor" />
+      <circle cx="13" cy="24" r="2" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function LocusWordmark({
   size = "md",
   className = "",
@@ -46,13 +61,13 @@ export function LocusWordmark({
 
   return (
     <span
-      className={`inline-flex items-baseline select-none text-white leading-none ${className}`}
+      className={`inline-flex items-baseline select-none text-fg leading-none ${className}`}
     >
       <span
         style={{
           fontFamily: 'var(--font-locus-l, "Niconne", cursive)',
         }}
-        className={`${config.lSize} font-normal text-white leading-none ${config.niconneOffset}`}
+        className={`${config.lSize} font-normal text-fg leading-none ${config.niconneOffset}`}
       >
         L
       </span>
@@ -62,7 +77,7 @@ export function LocusWordmark({
           fontWeight: 300,
           letterSpacing: "0.22em",
         }}
-        className={`${config.ocusSize} ${config.spacing} uppercase leading-none text-white/95 font-light`}
+        className={`${config.ocusSize} ${config.spacing} uppercase leading-none text-fg/95 font-light`}
       >
         OCUS
       </span>
@@ -80,13 +95,7 @@ export function LocusLogo({
   return (
     <div className={`inline-flex items-center gap-[10px] select-none ${className}`}>
       {showIcon && (
-        <img
-          src="/locus-icon.svg"
-          width={iconSize}
-          height={iconSize}
-          className="shrink-0 transition-transform duration-200 group-hover:scale-105"
-          alt="LOCUS"
-        />
+        <LocusMark size={iconSize} className="shrink-0 transition-transform duration-200 group-hover:scale-105" />
       )}
       <div className="flex flex-col">
         <LocusWordmark size={size} />
@@ -96,7 +105,7 @@ export function LocusLogo({
               fontFamily: 'var(--font-locus-sans, "Satoshi", sans-serif)',
               letterSpacing: "0.24em",
             }}
-            className="text-[8.5px] font-medium text-white/50 uppercase mt-1 tracking-widest font-mono"
+            className="text-[8.5px] font-medium text-fg/50 uppercase mt-1 tracking-widest font-mono"
           >
             TRAIN &bull; EMBED &bull; RETRIEVE
           </span>

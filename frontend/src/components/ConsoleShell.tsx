@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import LocusLogo from "@/components/LocusLogo";
+import ThemeSwitcher from "@/components/ThemeSwitcher";
 import {
   Layers,
   Bot,
@@ -81,8 +82,8 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#080808] flex flex-col items-center justify-center gap-3 font-mono text-xs text-white/70">
-        <Loader2 className="w-6 h-6 animate-spin text-[#C8F432]" />
+      <div className="min-h-screen bg-obsidian flex flex-col items-center justify-center gap-3 font-mono text-xs text-fg/70">
+        <Loader2 className="w-6 h-6 animate-spin text-primary" />
         <span>Authenticating Locus workspace...</span>
       </div>
     );
@@ -115,7 +116,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
           {isMobileMenuOpen && (
             <button
               onClick={() => setIsMobileMenuOpen(false)}
-              className="md:hidden p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10"
+              className="md:hidden p-1.5 rounded-lg text-fg/60 hover:text-fg hover:bg-fg/10"
             >
               <X className="w-5 h-5" />
             </button>
@@ -123,18 +124,18 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
         </div>
 
         {/* Workspace Header Card */}
-        <div className="p-2.5 rounded-xl bg-[#131316] border border-[#1E1E22]">
-          <div className="text-xs font-semibold text-white truncate">
+        <div className="p-2.5 rounded-xl bg-slate border border-graphite">
+          <div className="text-xs font-semibold text-fg truncate">
             {authData?.tenant?.name || "Workspace"}
           </div>
-          <div className="text-[10px] text-[#71717A] capitalize truncate">
+          <div className="text-[10px] text-subtle capitalize truncate">
             {authData?.role}
           </div>
         </div>
 
         {/* Primary Nav */}
         <div className="space-y-1 pt-1">
-          <div className="px-3 mb-1 text-[10px] font-mono font-medium text-[#71717A] uppercase tracking-wider">
+          <div className="px-3 mb-1 text-[10px] font-mono font-medium text-subtle uppercase tracking-wider">
             Workspace
           </div>
           <nav className="space-y-0.5">
@@ -149,8 +150,8 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
                   href={item.href}
                   className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
                     active
-                      ? "bg-[#C8F432]/10 text-[#C8F432] border border-[#C8F432]/20 font-semibold"
-                      : "text-[#A1A1AA] hover:text-white hover:bg-[#131316]"
+                      ? "bg-primary/10 text-primary border border-primary/20 font-semibold"
+                      : "text-muted hover:text-fg hover:bg-slate"
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -161,19 +162,19 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
           </nav>
 
           {/* Collapsible Developer Tools */}
-          <div className="pt-3 mt-3 border-t border-[#1E1E22]">
+          <div className="pt-3 mt-3 border-t border-graphite">
             <button
               onClick={() => setDevToolsOpen(!devToolsOpen)}
-              className="w-full flex items-center justify-between px-3 py-1.5 text-[10px] font-mono font-medium text-[#71717A] hover:text-[#A1A1AA] uppercase tracking-wider transition-colors rounded-lg hover:bg-[#131316]"
+              className="w-full flex items-center justify-between px-3 py-1.5 text-[10px] font-mono font-medium text-subtle hover:text-muted uppercase tracking-wider transition-colors rounded-lg hover:bg-slate"
             >
               <span className="flex items-center gap-1.5">
-                <Code2 className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                <Code2 className="w-3.5 h-3.5 text-muted" />
                 Developer Tools
               </span>
               {devToolsOpen ? (
-                <ChevronDown className="w-3.5 h-3.5 text-[#71717A]" />
+                <ChevronDown className="w-3.5 h-3.5 text-subtle" />
               ) : (
-                <ChevronRight className="w-3.5 h-3.5 text-[#71717A]" />
+                <ChevronRight className="w-3.5 h-3.5 text-subtle" />
               )}
             </button>
             {devToolsOpen && (
@@ -189,8 +190,8 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
                       href={item.href}
                       className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
                         active
-                          ? "bg-[#C8F432]/10 text-[#C8F432] border border-[#C8F432]/20 font-semibold"
-                          : "text-[#A1A1AA] hover:text-white hover:bg-[#131316]"
+                          ? "bg-primary/10 text-primary border border-primary/20 font-semibold"
+                          : "text-muted hover:text-fg hover:bg-slate"
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
@@ -205,38 +206,44 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
       </div>
 
       {/* User Profile Card */}
-      <div className="p-4 border-t border-[#1E1E22] shrink-0">
+      <div className="p-4 border-t border-graphite shrink-0">
         <div className="relative">
           <button
             type="button"
             onClick={() => setUserMenuOpen(!userMenuOpen)}
-            className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-[#131316] transition-colors text-left"
+            className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-slate transition-colors text-left"
           >
             <div className="truncate">
-              <div className="text-xs font-semibold text-white truncate">
+              <div className="text-xs font-semibold text-fg truncate">
                 {authData?.user?.display_name || authData?.user?.email}
               </div>
-              <div className="text-[10px] text-[#A1A1AA] truncate flex items-center gap-1.5">
-                <span className="capitalize font-mono text-[#C8F432]/80">{authData?.role}</span>
+              <div className="text-[10px] text-muted truncate flex items-center gap-1.5">
+                <span className="capitalize font-mono text-primary/80">{authData?.role}</span>
                 <span>•</span>
-                <span className="text-[#71717A] truncate">{authData?.user?.email}</span>
+                <span className="text-subtle truncate">{authData?.user?.email}</span>
               </div>
             </div>
-            <ChevronDown className="w-3.5 h-3.5 text-[#71717A] shrink-0 ml-1" />
+            <ChevronDown className="w-3.5 h-3.5 text-subtle shrink-0 ml-1" />
           </button>
 
           {userMenuOpen && (
-            <div className="absolute left-0 right-0 bottom-full mb-1.5 bg-[#0E0E10] border border-[#1E1E22] rounded-xl shadow-card z-50 py-1 text-xs">
+            <div className="absolute left-0 right-0 bottom-full mb-1.5 bg-carbon border border-graphite rounded-xl shadow-card z-50 py-1 text-xs">
+              <div className="px-3 pt-1.5 pb-2 mb-1 border-b border-graphite">
+                <div className="mb-1.5 text-[10px] font-mono font-medium text-subtle uppercase tracking-wider">
+                  Theme
+                </div>
+                <ThemeSwitcher />
+              </div>
               <button
                 onClick={handleLogout}
-                className="w-full px-3 py-2 text-left text-white hover:bg-[#131316] flex items-center gap-2 text-xs"
+                className="w-full px-3 py-2 text-left text-fg hover:bg-slate flex items-center gap-2 text-xs"
               >
-                <LogOut className="w-3.5 h-3.5 text-[#71717A]" />
+                <LogOut className="w-3.5 h-3.5 text-subtle" />
                 <span>Sign Out</span>
               </button>
               <button
                 onClick={handleLogoutAll}
-                className="w-full px-3 py-2 text-left text-red-400 hover:bg-[#131316] flex items-center gap-2 text-xs"
+                className="w-full px-3 py-2 text-left text-red-400 hover:bg-slate flex items-center gap-2 text-xs"
               >
                 <LogOut className="w-3.5 h-3.5 text-red-400" />
                 <span>Sign Out Other Sessions</span>
@@ -249,7 +256,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
   );
 
   return (
-    <div className="min-h-screen bg-[#080808] text-white flex flex-col font-sans">
+    <div className="min-h-screen bg-obsidian text-fg flex flex-col font-sans">
       {/* 1. Support Access Banner */}
       {authData?.tenant?.support_access_active && (
         <div className="bg-purple-950/80 border-b border-purple-800/80 px-4 py-2 flex items-center justify-between text-xs text-purple-200 shrink-0">
@@ -264,13 +271,13 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
       )}
 
       {/* Mobile Top Header */}
-      <div className="md:hidden flex items-center justify-between px-4 py-3 bg-[#0E0E10] border-b border-[#1E1E22] shrink-0">
+      <div className="md:hidden flex items-center justify-between px-4 py-3 bg-carbon border-b border-graphite shrink-0">
         <Link href="/" className="flex items-center">
           <LocusLogo size="sm" iconSize={26} />
         </Link>
         <button
           onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-          className="p-2 rounded-xl text-white/70 hover:text-white hover:bg-white/10"
+          className="p-2 rounded-xl text-fg/70 hover:text-fg hover:bg-fg/10"
         >
           <Menu className="w-5 h-5" />
         </button>
@@ -278,7 +285,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
 
       <div className="flex flex-1 overflow-hidden relative">
         {/* Desktop Sidebar */}
-        <aside className="w-64 bg-[#0E0E10] border-r border-[#1E1E22] flex flex-col justify-between hidden md:flex shrink-0">
+        <aside className="w-64 bg-carbon border-r border-graphite flex flex-col justify-between hidden md:flex shrink-0">
           {sidebarContent}
         </aside>
 
@@ -289,14 +296,14 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
               className="fixed inset-0 bg-black/80 backdrop-blur-sm"
               onClick={() => setIsMobileMenuOpen(false)}
             />
-            <aside className="relative w-72 max-w-[85vw] bg-[#0E0E10] border-r border-[#1E1E22] flex flex-col z-50 h-full">
+            <aside className="relative w-72 max-w-[85vw] bg-carbon border-r border-graphite flex flex-col z-50 h-full">
               {sidebarContent}
             </aside>
           </div>
         )}
 
         {/* Main Content Area */}
-        <main className="flex-1 overflow-y-auto bg-[#080808] p-4 sm:p-8">
+        <main className="flex-1 overflow-y-auto bg-obsidian p-4 sm:p-8">
           {children}
         </main>
       </div>

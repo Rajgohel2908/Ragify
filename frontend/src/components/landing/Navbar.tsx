@@ -3,11 +3,13 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import Link from "next/link";
+import { LocusMark } from "@/components/LocusLogo";
+import ThemeSwitcher from "@/components/ThemeSwitcher";
 import { ArrowUpRight } from "lucide-react";
 
 const navLinks = [
-  { label: "Features", href: "#features" },
   { label: "How it Works", href: "#how-it-works" },
+  { label: "Features", href: "#features" },
   { label: "Use Cases", href: "#use-cases" },
   { label: "Docs", href: "/docs" },
 ];
@@ -43,24 +45,24 @@ export default function Navbar() {
     >
       <nav
         className={[
-          "pointer-events-auto flex items-center justify-between w-full max-w-5xl h-16 pl-6 pr-4 rounded-full border border-white/10 backdrop-blur-xl transition-all duration-300 shadow-[0_20px_50px_rgba(0,0,0,0.8)]",
-          scrolled ? "bg-[#080808]/95 border-white/15" : "bg-[#080808]/80",
+          "pointer-events-auto flex items-center justify-between w-full max-w-5xl h-16 pl-6 pr-4 rounded-full border border-fg/10 backdrop-blur-xl transition-all duration-300 shadow-[0_20px_50px_rgb(var(--shadow-color)/calc(0.8*var(--shadow-strength)))]",
+          scrolled ? "bg-obsidian/95 border-fg/15" : "bg-obsidian/80",
         ].join(" ")}
       >
         {/* Brand Logo with Principle 1: Squash & Stretch + Principle 2: Anticipation */}
         <Link href="/" className="flex items-center gap-[10px] shrink-0 group select-none relative py-2">
-          <motion.img
-            src="/locus-icon.svg"
+          <motion.div
             className="w-8 h-8"
-            alt="LOCUS"
             whileHover={{ scale: 1.08, rotate: 4 }}
             whileTap={{ scaleX: 1.1, scaleY: 0.88 }}
             transition={{ type: "spring", stiffness: 450, damping: 20 }}
-          />
+          >
+            <LocusMark size={32} />
+          </motion.div>
           <span className="inline-flex items-baseline leading-none">
             <span
               style={{ fontFamily: 'var(--font-locus-l, "Niconne", cursive)' }}
-              className="text-[29px] font-normal text-white -translate-y-[1px]"
+              className="text-[29px] font-normal text-fg -translate-y-[1px]"
             >
               L
             </span>
@@ -70,7 +72,7 @@ export default function Navbar() {
                 fontWeight: 300,
                 letterSpacing: "0.22em",
               }}
-              className="text-[18px] ml-[3px] uppercase text-white/95 font-light"
+              className="text-[18px] ml-[3px] uppercase text-fg/95 font-light"
             >
               OCUS
             </span>
@@ -87,7 +89,7 @@ export default function Navbar() {
                 href={link.href}
                 onClick={(e) => handleClick(e, link.href)}
                 /* Hit area expanded with px-3 py-2 -my-2 relative for effortless clicking */
-                className="relative px-3 py-2 text-xs font-mono text-white/60 hover:text-white rounded-lg transition-colors duration-150 hover:bg-white/[0.04] before:absolute before:-inset-1 before:content-['']"
+                className="relative px-3 py-2 text-xs font-mono text-fg/60 hover:text-fg rounded-lg transition-colors duration-150 hover:bg-fg/[0.04] before:absolute before:-inset-1 before:content-['']"
               >
                 {link.label}
               </a>
@@ -96,9 +98,12 @@ export default function Navbar() {
 
           {/* Action buttons */}
           <div className="flex items-center gap-2">
+            <div className="hidden sm:block w-[84px]">
+              <ThemeSwitcher />
+            </div>
             <Link
               href="/login"
-              className="px-3.5 py-2 text-xs font-medium text-white/75 hover:text-white transition-colors"
+              className="px-3.5 py-2 text-xs font-medium text-fg/75 hover:text-fg transition-colors"
             >
               Sign In
             </Link>
@@ -107,7 +112,7 @@ export default function Navbar() {
                 whileHover={{ scale: 1.03 }}
                 whileTap={{ scaleX: 1.05, scaleY: 0.92 }}
                 transition={{ type: "spring", stiffness: 500, damping: 22 }}
-                className="group relative bg-[#C8F432] text-black text-xs font-semibold px-4 py-2.5 rounded-full font-body hover:brightness-110 active:brightness-95 transition-all shadow-[0_0_20px_rgba(200,244,50,0.3)] flex items-center gap-1.5 cursor-pointer overflow-hidden"
+                className="group relative bg-primary text-primary-foreground text-xs font-semibold px-4 py-2.5 rounded-full font-body hover:brightness-110 active:brightness-95 transition-all shadow-[0_0_20px_rgb(var(--primary)/0.3)] flex items-center gap-1.5 cursor-pointer overflow-hidden"
               >
                 <span>Get Started</span>
                 {/* Principle 2: Anticipation windup — arrow pulls back slightly then drives forward */}

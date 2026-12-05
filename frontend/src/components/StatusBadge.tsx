@@ -115,7 +115,7 @@ export function StatusBadge({ status, label, className = "" }: StatusBadgeProps)
         : (label || norm);
     return (
       <span
-        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-chip text-xs font-medium font-body bg-electric/10 text-electric border border-electric/30 ${className}`}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-chip text-xs font-medium font-body bg-primary/10 text-primary border border-primary/30 ${className}`}
       >
         <Icon className="w-3.5 h-3.5 flex-shrink-0" />
         <span>{displayText}</span>

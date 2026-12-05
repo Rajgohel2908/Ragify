@@ -377,12 +377,12 @@ export default function WorkspaceChatPage() {
               onClick={() => !isEditing && selectThread(t.id)}
               className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs cursor-pointer transition-colors ${
                 active
-                  ? "bg-[#C8F432]/12 border border-[#C8F432]/30 text-white"
-                  : "text-[#A1A1AA] hover:bg-[#131316] hover:text-white border border-transparent"
+                  ? "bg-primary/12 border border-primary/30 text-fg"
+                  : "text-muted hover:bg-slate hover:text-fg border border-transparent"
               }`}
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${active ? "text-[#C8F432]" : "text-muted"}`} />
+                <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${active ? "text-primary" : "text-muted"}`} />
                 {isEditing ? (
                   <input
                     type="text"
@@ -395,7 +395,7 @@ export default function WorkspaceChatPage() {
                       if (e.key === "Escape") setEditingThreadId(null);
                     }}
                     onClick={(e) => e.stopPropagation()}
-                    className="w-full bg-[#09090B] border border-[#C8F432] rounded px-1.5 py-0.5 text-xs text-white focus:outline-none"
+                    className="w-full bg-obsidian border border-primary rounded px-1.5 py-0.5 text-xs text-fg focus:outline-none"
                   />
                 ) : (
                   <span className="truncate font-medium">{t.title}</span>
@@ -410,7 +410,7 @@ export default function WorkspaceChatPage() {
                       setEditingThreadId(t.id);
                       setEditingTitle(t.title);
                     }}
-                    className="p-1 rounded text-muted hover:text-white hover:bg-[#1E1E22]"
+                    className="p-1 rounded text-muted hover:text-fg hover:bg-graphite"
                     title="Rename"
                   >
                     <Edit3 className="w-3 h-3" />
@@ -418,7 +418,7 @@ export default function WorkspaceChatPage() {
                   <button
                     type="button"
                     onClick={() => handleDeleteThread(t.id)}
-                    className="p-1 rounded text-muted hover:text-crimson hover:bg-[#1E1E22]"
+                    className="p-1 rounded text-muted hover:text-crimson hover:bg-graphite"
                     title="Delete"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -433,7 +433,7 @@ export default function WorkspaceChatPage() {
   };
 
   return (
-    <div className="h-[calc(100dvh-5.25rem)] md:h-[calc(100vh-5.5rem)] max-w-7xl mx-auto flex rounded-2xl border border-[#1E1E22] bg-[#080808] overflow-hidden shadow-2xl relative">
+    <div className="h-[calc(100dvh-5.25rem)] md:h-[calc(100vh-5.5rem)] max-w-7xl mx-auto flex rounded-2xl border border-graphite bg-obsidian overflow-hidden shadow-2xl relative">
       {/* Mobile Backdrop for History Drawer */}
       {sidebarOpen && (
         <div
@@ -444,13 +444,13 @@ export default function WorkspaceChatPage() {
 
       {/* Left History Sidebar (Slide-over drawer on mobile, inline on desktop) */}
       {sidebarOpen && (
-        <aside className="fixed md:static inset-y-0 left-0 z-40 w-72 max-w-[85vw] border-r border-[#1E1E22] bg-[#0B0B0D] flex flex-col shrink-0 shadow-2xl md:shadow-none">
-          <div className="p-3 border-b border-[#1E1E22] space-y-2.5">
+        <aside className="fixed md:static inset-y-0 left-0 z-40 w-72 max-w-[85vw] border-r border-graphite bg-obsidian flex flex-col shrink-0 shadow-2xl md:shadow-none">
+          <div className="p-3 border-b border-graphite space-y-2.5">
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleNewChat}
-                className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-colors cursor-pointer shadow-[0_0_15px_rgba(200,244,50,0.12)]"
+                className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-colors cursor-pointer shadow-[0_0_15px_rgb(var(--primary)/0.12)]"
               >
                 <Plus className="w-4 h-4" />
                 New Chat
@@ -458,7 +458,7 @@ export default function WorkspaceChatPage() {
               <button
                 type="button"
                 onClick={() => setSidebarOpen(false)}
-                className="md:hidden p-2 rounded-xl bg-[#131316] border border-[#1E1E22] text-muted hover:text-white"
+                className="md:hidden p-2 rounded-xl bg-slate border border-graphite text-muted hover:text-fg"
                 aria-label="Close History"
               >
                 <X className="w-4 h-4" />
@@ -472,7 +472,7 @@ export default function WorkspaceChatPage() {
                 value={threadSearch}
                 onChange={(e) => setThreadSearch(e.target.value)}
                 placeholder="Search chat history..."
-                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#131316] border border-[#1E1E22] text-xs text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432]/50"
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-input border border-graphite text-xs text-fg placeholder-faint focus:outline-none focus:border-primary/50"
               />
             </div>
           </div>
@@ -480,13 +480,13 @@ export default function WorkspaceChatPage() {
           <div className="flex-1 overflow-y-auto p-2 space-y-2">
             {loadingThreads ? (
               <div className="py-10 flex flex-col items-center gap-2 text-xs text-muted">
-                <Loader2 className="w-4 h-4 animate-spin text-[#C8F432]" />
+                <Loader2 className="w-4 h-4 animate-spin text-primary" />
                 <span>Loading history...</span>
               </div>
             ) : threads.length === 0 ? (
               <div className="py-10 px-3 text-center text-xs text-muted space-y-1">
                 <p>No saved chats yet.</p>
-                <p className="text-[11px] text-[#52525B]">
+                <p className="text-[11px] text-faint">
                   Start a conversation on the right — it will be saved here automatically.
                 </p>
               </div>
@@ -502,20 +502,20 @@ export default function WorkspaceChatPage() {
       )}
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col min-w-0 bg-[#080808]">
+      <div className="flex-1 flex flex-col min-w-0 bg-obsidian">
         {/* Top Chat Header */}
-        <header className="h-14 px-3 sm:px-4 border-b border-[#1E1E22] bg-[#0E0E10] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <header className="h-14 px-3 sm:px-4 border-b border-graphite bg-carbon flex items-center justify-between gap-2 sm:gap-3 shrink-0">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setSidebarOpen((p) => !p)}
-              className="p-1.5 rounded-lg bg-[#131316] border border-[#1E1E22] text-muted hover:text-white transition-colors cursor-pointer shrink-0"
+              className="p-1.5 rounded-lg bg-slate border border-graphite text-muted hover:text-fg transition-colors cursor-pointer shrink-0"
               title="Toggle Chat History"
             >
               <PanelLeft className="w-4 h-4" />
             </button>
             <div className="min-w-0">
-              <h1 className="text-sm font-heading font-semibold text-white truncate">
+              <h1 className="text-sm font-heading font-semibold text-fg truncate">
                 {activeThreadId
                   ? threads.find((t) => t.id === activeThreadId)?.title || "Workspace Chat"
                   : "New Workspace Chat"}
@@ -531,26 +531,26 @@ export default function WorkspaceChatPage() {
             <button
               type="button"
               onClick={() => setScopePickerOpen((p) => !p)}
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#131316] border border-[#1E1E22] hover:border-[#C8F432]/50 text-xs text-white transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate border border-graphite hover:border-primary/50 text-xs text-fg transition-colors cursor-pointer"
             >
               {scopeMode === "space" ? (
-                <Folder className="w-3.5 h-3.5 text-[#C8F432] shrink-0" />
+                <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
               ) : scopeMode === "sources" ? (
-                <FileText className="w-3.5 h-3.5 text-electric shrink-0" />
+                <FileText className="w-3.5 h-3.5 text-primary shrink-0" />
               ) : (
-                <Globe className="w-3.5 h-3.5 text-[#C8F432] shrink-0" />
+                <Globe className="w-3.5 h-3.5 text-primary shrink-0" />
               )}
               <span className="max-w-[110px] sm:max-w-[200px] truncate">{activeScopeLabel}</span>
             </button>
 
             {scopePickerOpen && (
-              <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-72 max-w-xs rounded-2xl bg-[#0E0E10] border border-[#27272A] shadow-2xl p-3 z-30 space-y-3 text-xs">
-                <div className="flex items-center justify-between pb-2 border-b border-[#1E1E22]">
-                  <span className="font-heading font-semibold text-white">Knowledge Scope</span>
+              <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-72 max-w-xs rounded-2xl bg-carbon border border-steel shadow-2xl p-3 z-30 space-y-3 text-xs">
+                <div className="flex items-center justify-between pb-2 border-b border-graphite">
+                  <span className="font-heading font-semibold text-fg">Knowledge Scope</span>
                   <button
                     type="button"
                     onClick={() => setScopePickerOpen(false)}
-                    className="text-muted hover:text-white"
+                    className="text-muted hover:text-fg"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -565,15 +565,15 @@ export default function WorkspaceChatPage() {
                   }}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-left cursor-pointer ${
                     scopeMode === "all"
-                      ? "bg-[#C8F432]/10 border-[#C8F432]/40 text-white"
-                      : "bg-[#131316] border-[#1E1E22] text-muted hover:text-white"
+                      ? "bg-primary/10 border-primary/40 text-fg"
+                      : "bg-slate border-graphite text-muted hover:text-fg"
                   }`}
                 >
                   <div className="flex items-center gap-2">
-                    <Globe className="w-3.5 h-3.5 text-[#C8F432]" />
+                    <Globe className="w-3.5 h-3.5 text-primary" />
                     <span>All Workspace Documents ({sources.length})</span>
                   </div>
-                  {scopeMode === "all" && <Check className="w-3.5 h-3.5 text-[#C8F432]" />}
+                  {scopeMode === "all" && <Check className="w-3.5 h-3.5 text-primary" />}
                 </button>
 
                 {/* Specific Space */}
@@ -595,8 +595,8 @@ export default function WorkspaceChatPage() {
                             }}
                             className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left cursor-pointer ${
                               active
-                                ? "bg-[#C8F432]/10 text-[#C8F432] font-medium"
-                                : "text-muted hover:bg-[#131316] hover:text-white"
+                                ? "bg-primary/10 text-primary font-medium"
+                                : "text-muted hover:bg-slate hover:text-fg"
                             }`}
                           >
                             <span className="truncate flex items-center gap-1.5">
@@ -613,7 +613,7 @@ export default function WorkspaceChatPage() {
 
                 {/* Specific Files */}
                 {sources.length > 0 && (
-                  <div className="space-y-1 pt-1 border-t border-[#1E1E22]">
+                  <div className="space-y-1 pt-1 border-t border-graphite">
                     <div className="text-[10px] font-mono uppercase tracking-wider text-muted px-1">
                       Or Select Specific Files
                     </div>
@@ -623,7 +623,7 @@ export default function WorkspaceChatPage() {
                         return (
                           <label
                             key={src.id}
-                            className="flex items-center gap-2 px-2 py-1 rounded hover:bg-[#131316] cursor-pointer text-muted hover:text-white"
+                            className="flex items-center gap-2 px-2 py-1 rounded hover:bg-slate cursor-pointer text-muted hover:text-fg"
                           >
                             <input
                               type="checkbox"
@@ -638,7 +638,7 @@ export default function WorkspaceChatPage() {
                                   handleUpdateScope("sources", null, nextIds);
                                 }
                               }}
-                              className="accent-[#C8F432]"
+                              className="accent-primary"
                             />
                             <span className="truncate">{src.name}</span>
                           </label>
@@ -657,16 +657,16 @@ export default function WorkspaceChatPage() {
           <div className="max-w-3xl mx-auto space-y-5">
             {loadingMessages ? (
               <div className="py-16 flex flex-col items-center gap-2 text-xs text-muted">
-                <Loader2 className="w-5 h-5 animate-spin text-[#C8F432]" />
+                <Loader2 className="w-5 h-5 animate-spin text-primary" />
                 <span>Loading conversation...</span>
               </div>
             ) : messages.length === 0 ? (
               <div className="py-10 sm:py-16 text-center space-y-6">
-                <div className="w-12 h-12 rounded-2xl bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432] mx-auto">
+                <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/30 flex items-center justify-center text-primary mx-auto">
                   <Sparkles className="w-6 h-6" />
                 </div>
                 <div className="space-y-1.5">
-                  <h2 className="text-xl font-heading font-bold text-white">
+                  <h2 className="text-xl font-heading font-bold text-fg">
                     Ask anything across your documents
                   </h2>
                   <p className="text-xs text-muted max-w-md mx-auto leading-relaxed">
@@ -677,7 +677,7 @@ export default function WorkspaceChatPage() {
                 {sources.length === 0 ? (
                   <Link
                     href="/sources"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025]"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover"
                   >
                     <Upload className="w-4 h-4" />
                     Upload Your First Document
@@ -689,7 +689,7 @@ export default function WorkspaceChatPage() {
                         key={idx}
                         type="button"
                         onClick={() => handleSend(promptText)}
-                        className="p-3 rounded-xl bg-[#0E0E10] border border-[#1E1E22] hover:border-[#C8F432]/40 text-xs text-[#D4D4D8] hover:text-white transition-all text-left cursor-pointer"
+                        className="p-3 rounded-xl bg-carbon border border-graphite hover:border-primary/40 text-xs text-fg/80 hover:text-fg transition-all text-left cursor-pointer"
                       >
                         {promptText}
                       </button>
@@ -706,8 +706,8 @@ export default function WorkspaceChatPage() {
                   <div
                     className={`max-w-[88%] sm:max-w-[80%] rounded-2xl px-4 py-3 text-sm ${
                       msg.role === "user"
-                        ? "bg-[#C8F432] text-black font-medium rounded-br-sm"
-                        : "bg-[#0E0E10] border border-[#1E1E22] text-[#FAFAFA] rounded-bl-sm"
+                        ? "bg-primary text-primary-foreground font-medium rounded-br-sm"
+                        : "bg-carbon border border-graphite text-fg rounded-bl-sm"
                     }`}
                   >
                     {msg.role === "assistant" ? (
@@ -718,19 +718,19 @@ export default function WorkspaceChatPage() {
 
                     {/* Citations & Copy Footer */}
                     {msg.role === "assistant" && (
-                      <div className="mt-3 pt-2.5 border-t border-[#1E1E22] flex flex-wrap items-center justify-between gap-2">
+                      <div className="mt-3 pt-2.5 border-t border-graphite flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {msg.citations && msg.citations.length > 0 && (
                             <>
                               <span className="text-[10px] text-muted flex items-center gap-1 font-mono uppercase tracking-wider">
-                                <BookOpen className="w-3 h-3 text-[#C8F432]" /> Sources:
+                                <BookOpen className="w-3 h-3 text-primary" /> Sources:
                               </span>
                               {msg.citations.map((c, cIdx) => (
                                 <button
                                   key={cIdx}
                                   type="button"
                                   onClick={() => setActiveCitation(c)}
-                                  className="px-2 py-0.5 rounded bg-[#131316] hover:bg-[#1E1E22] border border-[#1E1E22] hover:border-[#C8F432]/50 text-[10px] text-[#C8F432] font-mono transition-colors cursor-pointer"
+                                  className="px-2 py-0.5 rounded bg-slate hover:bg-graphite border border-graphite hover:border-primary/50 text-[10px] text-primary font-mono transition-colors cursor-pointer"
                                   title="Click to inspect source paragraph"
                                 >
                                   [{c.chunk_id}] {(c.source_name || c.title || "Source").slice(0, 22)}
@@ -743,9 +743,9 @@ export default function WorkspaceChatPage() {
                         <button
                           type="button"
                           onClick={() => copyMessage(msg.id, msg.content)}
-                          className="text-[10px] font-mono text-muted hover:text-white inline-flex items-center gap-1 cursor-pointer ml-auto"
+                          className="text-[10px] font-mono text-muted hover:text-fg inline-flex items-center gap-1 cursor-pointer ml-auto"
                         >
-                          {copiedMsgId === msg.id ? <Check className="w-3 h-3 text-[#C8F432]" /> : <Copy className="w-3 h-3" />}
+                          {copiedMsgId === msg.id ? <Check className="w-3 h-3 text-primary" /> : <Copy className="w-3 h-3" />}
                           {copiedMsgId === msg.id ? "Copied" : "Copy"}
                         </button>
                       </div>
@@ -756,8 +756,8 @@ export default function WorkspaceChatPage() {
             )}
 
             {sending && (
-              <div className="flex items-center gap-2 text-xs text-muted bg-[#0E0E10] border border-[#1E1E22] rounded-xl px-4 py-2.5 w-fit">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F432]" />
+              <div className="flex items-center gap-2 text-xs text-muted bg-carbon border border-graphite rounded-xl px-4 py-2.5 w-fit">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
                 <span>Searching {activeScopeLabel} &amp; synthesizing answer...</span>
               </div>
             )}
@@ -767,9 +767,9 @@ export default function WorkspaceChatPage() {
         </div>
 
         {/* Sticky Bottom Composer */}
-        <div className="p-3 sm:p-4 border-t border-[#1E1E22] bg-[#0E0E10] shrink-0">
+        <div className="p-3 sm:p-4 border-t border-graphite bg-carbon shrink-0">
           <div className="max-w-3xl mx-auto">
-            <div className="flex items-end gap-2 bg-[#131316] border border-[#1E1E22] rounded-2xl p-2 focus-within:border-[#C8F432]/60 transition-colors">
+            <div className="flex items-end gap-2 bg-slate border border-graphite rounded-2xl p-2 focus-within:border-primary/60 transition-colors">
               <textarea
                 rows={1}
                 value={input}
@@ -782,13 +782,13 @@ export default function WorkspaceChatPage() {
                 }}
                 placeholder={`Ask a question across ${activeScopeLabel}...`}
                 disabled={sending}
-                className="flex-1 bg-transparent px-2.5 py-1.5 text-sm text-white placeholder-[#52525B] focus:outline-none resize-none max-h-36"
+                className="flex-1 bg-transparent px-2.5 py-1.5 text-sm text-fg placeholder-faint focus:outline-none resize-none max-h-36"
               />
               <button
                 type="button"
                 onClick={() => handleSend()}
                 disabled={sending || !input.trim()}
-                className="w-9 h-9 rounded-xl bg-[#C8F432] text-black flex items-center justify-center hover:bg-[#b5e025] transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
               >
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               </button>

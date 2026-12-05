@@ -81,12 +81,12 @@ export default function ComparePage() {
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="Enter comparison question..."
               required
-              className="flex-1 px-4 py-3 rounded-lg bg-obsidian border border-graphite text-sm text-fg placeholder-muted/50 focus:border-electric focus:outline-none"
+              className="flex-1 px-4 py-3 rounded-lg bg-obsidian border border-graphite text-sm text-fg placeholder-muted/50 focus:border-primary focus:outline-none"
             />
             <button
               type="submit"
               disabled={loading || !question.trim()}
-              className="px-6 py-3 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black font-bold text-sm transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-[0_0_15px_rgba(200,244,50,0.2)] flex-shrink-0 cursor-pointer"
+              className="px-6 py-3 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground font-bold text-sm transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-[0_0_15px_rgb(var(--primary)/0.2)] flex-shrink-0 cursor-pointer"
             >
               {loading ? (
                 <span>Comparing...</span>
@@ -179,7 +179,7 @@ export default function ComparePage() {
                       chunks.map((c: any, i: number) => (
                         <div key={c.chunk_id} className="pt-2.5 first:pt-0 space-y-1">
                           <div className="flex items-center justify-between text-[11px] font-mono">
-                            <span className="text-electric font-semibold">
+                            <span className="text-primary font-semibold">
                               #{i + 1} (Chunk #{c.chunk_id})
                             </span>
                             <span className="text-muted">
@@ -211,7 +211,7 @@ export default function ComparePage() {
             <div className="p-5 rounded-card border border-graphite bg-carbon space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="font-heading font-semibold text-sm text-fg flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-electric" />
+                  <Layers className="w-4 h-4 text-primary" />
                   Overlap &amp; Strategy Agreement
                 </h3>
                 <span className="text-xs font-mono px-2.5 py-1 rounded-full bg-obsidian border border-graphite text-muted">

@@ -444,7 +444,7 @@ export default function AssistantsPage() {
               {/* Section 1: Assistant Identity & Persona */}
               <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-5 shadow-card">
                 <div className="flex items-center gap-2.5 pb-3 border-b border-graphite/60">
-                  <div className="w-7 h-7 rounded-lg bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432]">
+                  <div className="w-7 h-7 rounded-lg bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
                     <SelectedPersonaComp className="w-4 h-4" />
                   </div>
                   <div>
@@ -473,11 +473,11 @@ export default function AssistantsPage() {
                           onClick={() => setSelectedPersonaId(item.id)}
                           className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer border ${
                             active
-                              ? "bg-[#C8F432]/15 border-[#C8F432] text-white shadow-[0_0_12px_rgba(200,244,50,0.15)]"
-                              : "bg-[#131316] border-graphite text-muted hover:text-fg hover:border-muted/50"
+                              ? "bg-primary/15 border-primary text-fg shadow-[0_0_12px_rgb(var(--primary)/0.15)]"
+                              : "bg-slate border-graphite text-muted hover:text-fg hover:border-muted/50"
                           }`}
                         >
-                          <IconComp className={`w-3.5 h-3.5 ${active ? "text-[#C8F432]" : "text-muted"}`} />
+                          <IconComp className={`w-3.5 h-3.5 ${active ? "text-primary" : "text-muted"}`} />
                           <span>{item.label}</span>
                         </button>
                       );
@@ -496,23 +496,23 @@ export default function AssistantsPage() {
                     value={createName}
                     onChange={(e) => handleCreateNameChange(e.target.value)}
                     placeholder="e.g. Documentation Copilot"
-                    className="w-full px-3.5 py-2.5 bg-[#131316] border border-graphite rounded-xl text-sm text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432] transition-colors"
+                    className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder:text-muted focus:outline-none focus:border-primary transition-colors"
                   />
                 </div>
 
                 {/* Slug Preview & Customization */}
-                <div className="p-3.5 rounded-xl bg-[#131316] border border-graphite/60 space-y-2">
+                <div className="p-3.5 rounded-xl bg-slate border border-graphite/60 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-muted">
                       Public Chat URL:{" "}
-                      <code className="text-[#C8F432] font-mono">
+                      <code className="text-primary font-mono">
                         /a/{createSlug || "assistant-slug"}
                       </code>
                     </span>
                     <button
                       type="button"
                       onClick={() => setIsCustomSlug(!isCustomSlug)}
-                      className="text-[11px] text-electric hover:underline font-mono"
+                      className="text-[11px] text-primary hover:underline font-mono"
                     >
                       {isCustomSlug ? "Auto-generate" : "Customize Slug"}
                     </button>
@@ -524,7 +524,7 @@ export default function AssistantsPage() {
                       value={createSlug}
                       onChange={(e) => setCreateSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
                       placeholder="custom-slug"
-                      className="w-full px-3 py-1.5 bg-[#0E0E10] border border-graphite rounded-lg text-xs font-mono text-fg focus:outline-none focus:border-[#C8F432]"
+                      className="w-full px-3 py-1.5 bg-carbon border border-graphite rounded-lg text-xs font-mono text-fg focus:outline-none focus:border-primary"
                     />
                   )}
                 </div>
@@ -539,7 +539,7 @@ export default function AssistantsPage() {
                     value={createDescription}
                     onChange={(e) => setCreateDescription(e.target.value)}
                     placeholder="e.g. Answers technical questions and product architecture questions for engineers..."
-                    className="w-full px-3.5 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432] transition-colors"
+                    className="w-full px-3.5 py-2 bg-input border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-primary transition-colors"
                   />
                 </div>
               </div>
@@ -551,7 +551,7 @@ export default function AssistantsPage() {
                     <h2 className="text-sm font-heading font-semibold text-fg">
                       Knowledge Spaces
                     </h2>
-                    <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432]">
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-primary/10 border border-primary/30 text-primary">
                       {createSelectedSpaceIds.length} Bound
                     </span>
                   </div>
@@ -563,7 +563,7 @@ export default function AssistantsPage() {
                 {availableSpaces.length === 0 ? (
                   <div className="py-6 text-center text-xs text-muted border border-dashed border-graphite rounded-xl space-y-1">
                     <p>No Knowledge Spaces created yet.</p>
-                    <Link href="/console/spaces" className="text-[#C8F432] hover:underline font-medium">
+                    <Link href="/console/spaces" className="text-primary hover:underline font-medium">
                       Create a Space in the Knowledge Spaces tab first &rarr;
                     </Link>
                   </div>
@@ -576,8 +576,8 @@ export default function AssistantsPage() {
                           key={sp.id}
                           className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
                             checked
-                              ? "bg-[#C8F432]/10 border-[#C8F432]/40 text-fg shadow-[0_0_12px_rgba(200,244,50,0.04)]"
-                              : "bg-[#131316] border-graphite text-muted hover:border-muted/50 hover:bg-[#18181B]"
+                              ? "bg-primary/10 border-primary/40 text-fg shadow-[0_0_12px_rgb(var(--primary)/0.04)]"
+                              : "bg-slate border-graphite text-muted hover:border-muted/50 hover:bg-elevated"
                           }`}
                         >
                           <input
@@ -588,7 +588,7 @@ export default function AssistantsPage() {
                                 checked ? prev.filter((id) => id !== sp.id) : [...prev, sp.id]
                               )
                             }
-                            className="mt-0.5 rounded border-graphite text-[#C8F432] focus:ring-0 focus:ring-offset-0 bg-[#0E0E10] cursor-pointer"
+                            className="mt-0.5 rounded border-graphite text-primary focus:ring-0 focus:ring-offset-0 bg-carbon cursor-pointer"
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-1">
@@ -632,11 +632,11 @@ export default function AssistantsPage() {
                       onClick={() => setCreateTone("professional")}
                       className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                         createTone === "professional"
-                          ? "bg-[#C8F432]/10 border-[#C8F432] text-fg"
-                          : "bg-[#131316] border-graphite text-muted hover:text-fg"
+                          ? "bg-primary/10 border-primary text-fg"
+                          : "bg-slate border-graphite text-muted hover:text-fg"
                       }`}
                     >
-                      <span className="font-semibold text-xs block text-white">Professional</span>
+                      <span className="font-semibold text-xs block text-fg">Professional</span>
                       <span className="text-[11px] text-muted block mt-0.5">Formal, clear, objective</span>
                     </button>
 
@@ -645,11 +645,11 @@ export default function AssistantsPage() {
                       onClick={() => setCreateTone("friendly")}
                       className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                         createTone === "friendly"
-                          ? "bg-[#C8F432]/10 border-[#C8F432] text-fg"
-                          : "bg-[#131316] border-graphite text-muted hover:text-fg"
+                          ? "bg-primary/10 border-primary text-fg"
+                          : "bg-slate border-graphite text-muted hover:text-fg"
                       }`}
                     >
-                      <span className="font-semibold text-xs block text-white">Friendly</span>
+                      <span className="font-semibold text-xs block text-fg">Friendly</span>
                       <span className="text-[11px] text-muted block mt-0.5">Warm, helpful, conversational</span>
                     </button>
 
@@ -658,11 +658,11 @@ export default function AssistantsPage() {
                       onClick={() => setCreateTone("concise")}
                       className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                         createTone === "concise"
-                          ? "bg-[#C8F432]/10 border-[#C8F432] text-fg"
-                          : "bg-[#131316] border-graphite text-muted hover:text-fg"
+                          ? "bg-primary/10 border-primary text-fg"
+                          : "bg-slate border-graphite text-muted hover:text-fg"
                       }`}
                     >
-                      <span className="font-semibold text-xs block text-white">Short &amp; Concise</span>
+                      <span className="font-semibold text-xs block text-fg">Short &amp; Concise</span>
                       <span className="text-[11px] text-muted block mt-0.5">Bullet points, direct answers</span>
                     </button>
                   </div>
@@ -679,7 +679,7 @@ export default function AssistantsPage() {
                     value={createBusinessInfo}
                     onChange={(e) => setCreateBusinessInfo(e.target.value)}
                     placeholder="e.g. We are Acme Corp. Business hours are 9am-6pm. Never quote discounts not explicitly mentioned in our documentation."
-                    className="w-full px-3.5 py-2.5 bg-[#131316] border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]"
+                    className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-primary"
                   />
                   <div className="flex items-center justify-between text-[11px] text-muted mt-1">
                     <span>Grounding and anti-hallucination rules are mathematically enforced.</span>
@@ -703,7 +703,7 @@ export default function AssistantsPage() {
                     type="checkbox"
                     checked={createIsPublic}
                     onChange={(e) => setCreateIsPublic(e.target.checked)}
-                    className="w-4 h-4 rounded text-[#C8F432] focus:ring-0 bg-[#131316] border-graphite cursor-pointer"
+                    className="w-4 h-4 rounded text-primary focus:ring-0 bg-input border-graphite cursor-pointer"
                   />
                 </div>
 
@@ -724,7 +724,7 @@ export default function AssistantsPage() {
                       <select
                         value={createModel}
                         onChange={(e) => setCreateModel(e.target.value)}
-                        className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:border-[#C8F432] outline-none"
+                        className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:border-primary outline-none"
                       >
                         <option value="gemini-3.5-flash-lite">Gemini Flash Lite (Fastest &amp; Most Cost-Effective)</option>
                         <option value="gemini-3.5-pro">Gemini Pro (Advanced Synthesis &amp; Multi-Step Reasoning)</option>
@@ -733,10 +733,10 @@ export default function AssistantsPage() {
 
                     {/* Sliders */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="p-3 rounded-xl bg-[#131316] border border-graphite">
+                      <div className="p-3 rounded-xl bg-slate border border-graphite">
                         <div className="flex justify-between mb-1">
                           <span className="text-muted font-medium">Retrieval Top K</span>
-                          <span className="text-[#C8F432] font-mono font-bold">{createRetrievalK}</span>
+                          <span className="text-primary font-mono font-bold">{createRetrievalK}</span>
                         </div>
                         <input
                           type="range"
@@ -744,15 +744,15 @@ export default function AssistantsPage() {
                           max={20}
                           value={createRetrievalK}
                           onChange={(e) => setCreateRetrievalK(Number(e.target.value))}
-                          className="w-full accent-[#C8F432]"
+                          className="w-full accent-primary"
                         />
                         <span className="text-[10px] text-muted block mt-1">Number of chunks fed to context</span>
                       </div>
 
-                      <div className="p-3 rounded-xl bg-[#131316] border border-graphite">
+                      <div className="p-3 rounded-xl bg-slate border border-graphite">
                         <div className="flex justify-between mb-1">
                           <span className="text-muted font-medium">Min Confidence Threshold</span>
-                          <span className="text-[#C8F432] font-mono font-bold">{createMinScore.toFixed(2)}</span>
+                          <span className="text-primary font-mono font-bold">{createMinScore.toFixed(2)}</span>
                         </div>
                         <input
                           type="range"
@@ -761,7 +761,7 @@ export default function AssistantsPage() {
                           step={0.05}
                           value={createMinScore}
                           onChange={(e) => setCreateMinScore(Number(e.target.value))}
-                          className="w-full accent-[#C8F432]"
+                          className="w-full accent-primary"
                         />
                         <span className="text-[10px] text-muted block mt-1">Filters weak semantic matches</span>
                       </div>
@@ -777,7 +777,7 @@ export default function AssistantsPage() {
                         value={createAllowedOrigins}
                         onChange={(e) => setCreateAllowedOrigins(e.target.value)}
                         placeholder="https://yourwebsite.com, https://app.example.com"
-                        className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg font-mono placeholder:text-muted focus:border-[#C8F432] outline-none"
+                        className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg font-mono placeholder:text-muted focus:border-primary outline-none"
                       />
                     </div>
                   </div>
@@ -787,18 +787,18 @@ export default function AssistantsPage() {
 
             {/* Right Column: Sticky Live Assistant Preview (4 Cols) */}
             <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-6">
-              <div className="p-5 rounded-2xl bg-gradient-to-b from-[#131316] to-[#0A0A0C] border border-graphite shadow-card space-y-4">
+              <div className="p-5 rounded-2xl bg-gradient-to-b from-slate to-obsidian border border-graphite shadow-card space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-mono uppercase tracking-wider text-muted">
                     Live Assistant Simulation
                   </span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432]">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-primary/10 border border-primary/30 text-primary">
                     Preview
                   </span>
                 </div>
 
                 <div className="flex items-center gap-3 pt-2">
-                  <div className="w-10 h-10 rounded-xl bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432]">
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
                     <SelectedPersonaComp className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
@@ -812,8 +812,8 @@ export default function AssistantsPage() {
                 </div>
 
                 {/* Simulated Assistant Message Bubble */}
-                <div className="p-3.5 rounded-xl bg-[#131316] border border-graphite space-y-2 text-xs">
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#C8F432]">
+                <div className="p-3.5 rounded-xl bg-slate border border-graphite space-y-2 text-xs">
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-primary">
                     <Sparkles className="w-3 h-3" />
                     <span>Grounded in {createSelectedSpaceIds.length} space(s)</span>
                   </div>
@@ -837,9 +837,9 @@ export default function AssistantsPage() {
                   </div>
                 </div>
 
-                <div className="p-3 rounded-xl bg-[#131316] border border-graphite/60 text-[11px] text-muted space-y-1">
+                <div className="p-3 rounded-xl bg-slate border border-graphite/60 text-[11px] text-muted space-y-1">
                   <span className="text-fg font-medium flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#C8F432]" /> Mathematical Evidence Gate
+                    <CheckCircle2 className="w-3.5 h-3.5 text-primary" /> Mathematical Evidence Gate
                   </span>
                   <p>
                     Every answer produced by this assistant contains citation tags mapping back to exact source text chunks.
@@ -852,7 +852,7 @@ export default function AssistantsPage() {
                 <button
                   type="submit"
                   disabled={savingBuild || !createName.trim()}
-                  className="w-full py-2.5 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgba(200,244,50,0.2)] disabled:opacity-50 cursor-pointer"
+                  className="w-full py-2.5 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgb(var(--primary)/0.2)] disabled:opacity-50 cursor-pointer"
                 >
                   {savingBuild ? (
                     <>
@@ -897,8 +897,8 @@ export default function AssistantsPage() {
           <div
             className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl border shadow-xl flex items-center gap-3 text-xs ${
               toast.type === "success"
-                ? "bg-[#131316] border-emerald/40 text-emerald"
-                : "bg-[#131316] border-crimson/40 text-crimson"
+                ? "bg-slate border-emerald/40 text-emerald"
+                : "bg-slate border-crimson/40 text-crimson"
             }`}
           >
             {toast.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
@@ -942,7 +942,7 @@ export default function AssistantsPage() {
                 href={hostedUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-all shadow-[0_0_20px_rgba(200,244,50,0.15)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-all shadow-[0_0_20px_rgb(var(--primary)/0.15)] cursor-pointer"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 Open Public Chat
@@ -960,11 +960,11 @@ export default function AssistantsPage() {
         </div>
 
         {/* Hero Banner with Assistant Info */}
-        <div className="p-6 rounded-2xl bg-gradient-to-b from-[#131316] to-[#0A0A0C] border border-graphite shadow-card relative overflow-hidden">
+        <div className="p-6 rounded-2xl bg-gradient-to-b from-slate to-obsidian border border-graphite shadow-card relative overflow-hidden">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
             <div className="space-y-2 max-w-2xl">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432]">
+                <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
                   <Bot className="w-5 h-5" />
                 </div>
                 <div>
@@ -977,13 +977,13 @@ export default function AssistantsPage() {
                         <Globe className="w-2.5 h-2.5" /> Public
                       </span>
                     ) : (
-                      <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[#131316] border border-graphite text-muted font-mono">
+                      <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-slate border border-graphite text-muted font-mono">
                         <Lock className="w-2.5 h-2.5" /> Private
                       </span>
                     )}
                   </div>
                   <span className="text-[11px] font-mono text-muted">
-                    Endpoint: <code className="text-[#C8F432]">/a/{asst.slug}</code> &bull; Model: {asst.model}
+                    Endpoint: <code className="text-primary">/a/{asst.slug}</code> &bull; Model: {asst.model}
                   </span>
                 </div>
               </div>
@@ -1008,7 +1008,7 @@ export default function AssistantsPage() {
               </div>
               <div className="flex flex-col px-2">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Rate Limit</span>
-                <span className="text-xs font-mono font-bold text-electric mt-1.5">
+                <span className="text-xs font-mono font-bold text-primary mt-1.5">
                   {asst.rate_limit_rpm} RPM
                 </span>
               </div>
@@ -1023,7 +1023,7 @@ export default function AssistantsPage() {
             {/* Shareable Links & Embed Code */}
             <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-4 shadow-card">
               <h2 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
-                <Globe className="w-4 h-4 text-electric" /> Share &amp; Embed
+                <Globe className="w-4 h-4 text-primary" /> Share &amp; Embed
               </h2>
 
               {asst.is_public ? (
@@ -1032,12 +1032,12 @@ export default function AssistantsPage() {
                     <label className="block text-[11px] text-muted mb-1 font-mono uppercase tracking-wider">
                       Hosted Chat Page URL
                     </label>
-                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#131316] border border-graphite text-xs">
+                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate border border-graphite text-xs">
                       <span className="font-mono text-fg truncate mr-2">{hostedUrl}</span>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           onClick={() => copyText(hostedUrl, "hosted-url")}
-                          className="px-2.5 py-1 rounded-lg bg-[#C8F432]/10 text-[#C8F432] border border-[#C8F432]/30 hover:bg-[#C8F432]/20 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-primary/10 text-primary border border-primary/30 hover:bg-primary/20 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
                         >
                           {copiedKey === "hosted-url" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                           Copy Link
@@ -1050,7 +1050,7 @@ export default function AssistantsPage() {
                     <label className="block text-[11px] text-muted mb-1 font-mono uppercase tracking-wider">
                       Website Embed Script
                     </label>
-                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#131316] border border-graphite text-xs">
+                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate border border-graphite text-xs">
                       <span className="font-mono text-muted truncate mr-2">{embedCode}</span>
                       <button
                         onClick={() => copyText(embedCode, "embed-code")}
@@ -1063,7 +1063,7 @@ export default function AssistantsPage() {
                   </div>
                 </div>
               ) : (
-                <div className="p-3.5 rounded-xl bg-[#131316] border border-graphite text-xs text-muted">
+                <div className="p-3.5 rounded-xl bg-slate border border-graphite text-xs text-muted">
                   This assistant is private. Enable &quot;Public Hosted Page&quot; in settings to get a shareable chat link and embed code.
                 </div>
               )}
@@ -1073,7 +1073,7 @@ export default function AssistantsPage() {
             <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-3 shadow-card">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
-                  <Folder className="w-4 h-4 text-[#C8F432]" /> Bound Knowledge Spaces
+                  <Folder className="w-4 h-4 text-primary" /> Bound Knowledge Spaces
                 </h2>
                 <span className="text-[11px] font-mono text-muted">
                   {asst.spaces?.length || 0} Partition(s)
@@ -1088,9 +1088,9 @@ export default function AssistantsPage() {
                   asst.spaces.map((sp) => (
                     <div
                       key={sp.id}
-                      className="px-3 py-1.5 rounded-xl bg-[#131316] border border-graphite flex items-center gap-2 text-xs"
+                      className="px-3 py-1.5 rounded-xl bg-slate border border-graphite flex items-center gap-2 text-xs"
                     >
-                      <Folder className="w-3.5 h-3.5 text-[#C8F432]" />
+                      <Folder className="w-3.5 h-3.5 text-primary" />
                       <span className="font-medium text-fg">{sp.name}</span>
                       <span className="text-[10px] font-mono text-muted">/{sp.slug}</span>
                     </div>
@@ -1107,7 +1107,7 @@ export default function AssistantsPage() {
                 <h2 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
                   <Shield className="w-4 h-4 text-emerald" /> Business Guidelines &amp; Rules
                 </h2>
-                <p className="text-muted leading-relaxed p-3 rounded-xl bg-[#131316] border border-graphite">
+                <p className="text-muted leading-relaxed p-3 rounded-xl bg-slate border border-graphite">
                   {asst.business_info}
                 </p>
               </div>
@@ -1120,7 +1120,7 @@ export default function AssistantsPage() {
               {/* Playground Header */}
               <div className="flex items-center justify-between pb-3 border-b border-graphite">
                 <div className="flex items-center gap-2">
-                  <MessageSquare className="w-4 h-4 text-[#C8F432]" />
+                  <MessageSquare className="w-4 h-4 text-primary" />
                   <h3 className="text-sm font-heading font-semibold text-fg">
                     Test Chat Playground
                   </h3>
@@ -1140,8 +1140,8 @@ export default function AssistantsPage() {
                     <div
                       className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
                         msg.role === "user"
-                          ? "bg-[#C8F432] text-black font-medium"
-                          : "bg-[#131316] border border-graphite text-fg"
+                          ? "bg-primary text-primary-foreground font-medium"
+                          : "bg-slate border border-graphite text-fg"
                       }`}
                     >
                       {msg.role === "assistant" ? (
@@ -1158,7 +1158,7 @@ export default function AssistantsPage() {
                             key={i}
                             type="button"
                             onClick={() => setActiveCitation(c)}
-                            className="text-[10px] font-mono px-2 py-0.5 rounded bg-carbon border border-graphite hover:border-[#C8F432]/50 text-[#C8F432] cursor-pointer transition-colors"
+                            className="text-[10px] font-mono px-2 py-0.5 rounded bg-carbon border border-graphite hover:border-primary/50 text-primary cursor-pointer transition-colors"
                             title="Click to inspect source paragraph"
                           >
                             [{c.source_name || "Chunk"} #{c.chunk_id}]
@@ -1171,7 +1171,7 @@ export default function AssistantsPage() {
 
                 {playgroundLoading && (
                   <div className="flex items-center gap-2 text-xs font-mono text-muted py-2">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8F432]" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
                     <span>Searching bound spaces &amp; synthesizing grounded response...</span>
                   </div>
                 )}
@@ -1185,12 +1185,12 @@ export default function AssistantsPage() {
                   value={playgroundQuery}
                   onChange={(e) => setPlaygroundQuery(e.target.value)}
                   disabled={playgroundLoading}
-                  className="flex-1 px-3.5 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]"
+                  className="flex-1 px-3.5 py-2 bg-input border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-primary"
                 />
                 <button
                   type="submit"
                   disabled={playgroundLoading || !playgroundQuery.trim()}
-                  className="p-2 rounded-xl bg-[#C8F432] text-black hover:bg-[#b5e025] disabled:opacity-50 transition-colors cursor-pointer"
+                  className="p-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary-hover disabled:opacity-50 transition-colors cursor-pointer"
                   title="Send message"
                 >
                   <Send className="w-4 h-4" />
@@ -1218,8 +1218,8 @@ export default function AssistantsPage() {
         <div
           className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl border shadow-xl flex items-center gap-3 text-xs ${
             toast.type === "success"
-              ? "bg-[#131316] border-emerald/40 text-emerald"
-              : "bg-[#131316] border-crimson/40 text-crimson"
+              ? "bg-slate border-emerald/40 text-emerald"
+              : "bg-slate border-crimson/40 text-crimson"
           }`}
         >
           {toast.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
@@ -1240,7 +1240,7 @@ export default function AssistantsPage() {
 
         <button
           onClick={handleOpenBuildPage}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-all shadow-[0_0_20px_rgba(200,244,50,0.15)] self-start sm:self-auto cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover transition-all shadow-[0_0_20px_rgb(var(--primary)/0.15)] self-start sm:self-auto cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           Build Assistant
@@ -1256,7 +1256,7 @@ export default function AssistantsPage() {
             placeholder="Search assistants by name or slug..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-carbon border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]/50"
+            className="w-full pl-9 pr-3 py-2 bg-carbon border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-primary/50"
           />
         </div>
 
@@ -1267,13 +1267,13 @@ export default function AssistantsPage() {
 
       {/* Main Assistants Grid */}
       {loading ? (
-        <div className="p-16 text-center text-[#C8F432] flex flex-col items-center justify-center space-y-3">
+        <div className="p-16 text-center text-primary flex flex-col items-center justify-center space-y-3">
           <Loader2 className="w-7 h-7 animate-spin" />
           <span className="text-xs font-mono text-muted">Loading assistants...</span>
         </div>
       ) : assistants.length === 0 ? (
         <div className="p-16 text-center rounded-2xl bg-carbon border border-dashed border-graphite space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#131316] border border-graphite mx-auto flex items-center justify-center text-muted">
+          <div className="w-14 h-14 rounded-2xl bg-slate border border-graphite mx-auto flex items-center justify-center text-muted">
             <Bot className="w-7 h-7" />
           </div>
           <div className="space-y-1">
@@ -1286,7 +1286,7 @@ export default function AssistantsPage() {
           </div>
           <button
             onClick={handleOpenBuildPage}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-all cursor-pointer shadow-[0_0_15px_rgba(200,244,50,0.15)]"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover transition-all cursor-pointer shadow-[0_0_15px_rgb(var(--primary)/0.15)]"
           >
             <Plus className="w-4 h-4" />
             Build Your First Assistant
@@ -1301,17 +1301,17 @@ export default function AssistantsPage() {
               <div
                 key={a.id}
                 onClick={() => setSelectedAssistantId(a.id)}
-                className="p-5 rounded-2xl bg-carbon border border-graphite hover:border-[#C8F432]/40 hover:shadow-[0_4px_25px_rgba(200,244,50,0.06)] transition-all cursor-pointer flex flex-col justify-between group relative overflow-hidden space-y-4"
+                className="p-5 rounded-2xl bg-carbon border border-graphite hover:border-primary/40 hover:shadow-[0_4px_25px_rgb(var(--primary)/0.06)] transition-all cursor-pointer flex flex-col justify-between group relative overflow-hidden space-y-4"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3 mb-2">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-[#131316] border border-graphite group-hover:border-[#C8F432]/40 flex items-center justify-center text-[#C8F432] transition-colors">
+                      <div className="w-8 h-8 rounded-lg bg-slate border border-graphite group-hover:border-primary/40 flex items-center justify-center text-primary transition-colors">
                         <Bot className="w-4 h-4" />
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-heading font-semibold text-fg group-hover:text-white transition-colors">
+                          <h3 className="text-sm font-heading font-semibold text-fg group-hover:text-fg transition-colors">
                             {a.name}
                           </h3>
                           {a.is_public ? (
@@ -1319,7 +1319,7 @@ export default function AssistantsPage() {
                               <Globe className="w-2.5 h-2.5" /> Public
                             </span>
                           ) : (
-                            <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-[#131316] border border-graphite text-muted font-mono">
+                            <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-slate border border-graphite text-muted font-mono">
                               <Lock className="w-2.5 h-2.5" /> Private
                             </span>
                           )}
@@ -1330,7 +1330,7 @@ export default function AssistantsPage() {
                       </div>
                     </div>
 
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#131316] text-muted border border-graphite">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate text-muted border border-graphite">
                       {a.model}
                     </span>
                   </div>
@@ -1345,7 +1345,7 @@ export default function AssistantsPage() {
                       a.spaces.map((sp) => (
                         <span
                           key={sp.id}
-                          className="px-2 py-0.5 rounded bg-[#131316] border border-graphite text-[10px] text-fg font-mono"
+                          className="px-2 py-0.5 rounded bg-slate border border-graphite text-[10px] text-fg font-mono"
                         >
                           {sp.name}
                         </span>
@@ -1361,7 +1361,7 @@ export default function AssistantsPage() {
                   {a.is_public ? (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="flex items-center justify-between p-2 rounded-xl bg-[#131316] border border-graphite"
+                      className="flex items-center justify-between p-2 rounded-xl bg-slate border border-graphite"
                     >
                       <span className="text-[11px] text-muted truncate font-mono">
                         {hostedUrl}
@@ -1369,7 +1369,7 @@ export default function AssistantsPage() {
                       <div className="flex items-center gap-2 shrink-0 ml-2">
                         <button
                           onClick={() => copyText(hostedUrl, `url-${a.id}`)}
-                          className="text-[#C8F432] hover:underline text-[11px] flex items-center gap-1 cursor-pointer"
+                          className="text-primary hover:underline text-[11px] flex items-center gap-1 cursor-pointer"
                         >
                           {copiedKey === `url-${a.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                           Copy URL
@@ -1378,14 +1378,14 @@ export default function AssistantsPage() {
                           href={hostedUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-muted hover:text-white"
+                          className="text-muted hover:text-fg"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                       </div>
                     </div>
                   ) : (
-                    <div className="p-2 rounded-xl bg-[#131316] border border-graphite text-[11px] text-muted">
+                    <div className="p-2 rounded-xl bg-slate border border-graphite text-[11px] text-muted">
                       Private assistant &bull; Click to open details and enable public chat link.
                     </div>
                   )}
@@ -1394,7 +1394,7 @@ export default function AssistantsPage() {
                     <span className="text-[11px] font-mono text-muted">
                       Rate limit: {a.rate_limit_rpm} RPM
                     </span>
-                    <span className="text-xs font-semibold text-[#C8F432] group-hover:translate-x-0.5 transition-transform flex items-center gap-1">
+                    <span className="text-xs font-semibold text-primary group-hover:translate-x-0.5 transition-transform flex items-center gap-1">
                       Details &amp; Test Chat &rarr;
                     </span>
                   </div>
@@ -1421,7 +1421,7 @@ export default function AssistantsPage() {
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="bg-[#0E0E10] border border-graphite rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl text-center"
+          className="bg-carbon border border-graphite rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl text-center"
         >
           <div className="w-12 h-12 rounded-2xl bg-crimson/10 border border-crimson/30 flex items-center justify-center text-crimson mx-auto">
             <Trash2 className="w-6 h-6" />
@@ -1439,7 +1439,7 @@ export default function AssistantsPage() {
           <div className="flex items-center justify-center gap-2.5 pt-2">
             <button
               onClick={() => setDeleteModalTarget(null)}
-              className="px-4 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-muted hover:text-fg transition-colors cursor-pointer"
+              className="px-4 py-2 bg-slate border border-graphite rounded-xl text-xs text-muted hover:text-fg transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -1493,11 +1493,11 @@ export default function AssistantsPage() {
         <motion.div
           initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="bg-[#0E0E10] border border-graphite rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl my-8"
+          className="bg-carbon border border-graphite rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl my-8"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
-              <Edit3 className="w-4 h-4 text-[#C8F432]" /> Edit Assistant Settings
+              <Edit3 className="w-4 h-4 text-primary" /> Edit Assistant Settings
             </h3>
             <button
               onClick={() => setEditModalOpen(false)}
@@ -1515,7 +1515,7 @@ export default function AssistantsPage() {
                 required
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+                className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:outline-none focus:border-primary"
               />
             </div>
 
@@ -1525,7 +1525,7 @@ export default function AssistantsPage() {
                 rows={2}
                 value={editDescription}
                 onChange={(e) => setEditDescription(e.target.value)}
-                className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+                className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:outline-none focus:border-primary"
               />
             </div>
 
@@ -1535,7 +1535,7 @@ export default function AssistantsPage() {
                 <select
                   value={editTone}
                   onChange={(e) => setEditTone(e.target.value as "professional" | "friendly" | "concise")}
-                  className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+                  className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:outline-none focus:border-primary"
                 >
                   <option value="professional">Professional</option>
                   <option value="friendly">Friendly</option>
@@ -1547,7 +1547,7 @@ export default function AssistantsPage() {
                 <select
                   value={editModel}
                   onChange={(e) => setEditModel(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+                  className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:outline-none focus:border-primary"
                 >
                   <option value="gemini-3.5-flash-lite">Gemini Flash Lite</option>
                   <option value="gemini-3.5-pro">Gemini Pro</option>
@@ -1562,17 +1562,17 @@ export default function AssistantsPage() {
                 maxLength={500}
                 value={editBusinessInfo}
                 onChange={(e) => setEditBusinessInfo(e.target.value)}
-                className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-fg focus:outline-none focus:border-[#C8F432]"
+                className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:outline-none focus:border-primary"
               />
             </div>
 
             <div>
               <label className="block font-medium text-fg mb-1.5">Bound Knowledge Spaces</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-32 overflow-y-auto p-2 bg-[#131316] border border-graphite rounded-xl">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-32 overflow-y-auto p-2 bg-slate border border-graphite rounded-xl">
                 {availableSpaces.map((sp) => {
                   const checked = editSpaceIds.includes(sp.id);
                   return (
-                    <label key={sp.id} className="flex items-center gap-2 cursor-pointer py-1 px-1.5 rounded hover:bg-white/[0.04]">
+                    <label key={sp.id} className="flex items-center gap-2 cursor-pointer py-1 px-1.5 rounded hover:bg-fg/[0.04]">
                       <input
                         type="checkbox"
                         checked={checked}
@@ -1581,7 +1581,7 @@ export default function AssistantsPage() {
                             checked ? prev.filter((id) => id !== sp.id) : [...prev, sp.id]
                           )
                         }
-                        className="accent-[#C8F432]"
+                        className="accent-primary"
                       />
                       <span className="truncate text-fg">{sp.name}</span>
                     </label>
@@ -1599,7 +1599,7 @@ export default function AssistantsPage() {
                 type="checkbox"
                 checked={editIsPublic}
                 onChange={(e) => setEditIsPublic(e.target.checked)}
-                className="w-4 h-4 accent-[#C8F432] cursor-pointer"
+                className="w-4 h-4 accent-primary cursor-pointer"
               />
             </div>
 
@@ -1607,14 +1607,14 @@ export default function AssistantsPage() {
               <button
                 type="button"
                 onClick={() => setEditModalOpen(false)}
-                className="px-4 py-2 bg-[#131316] border border-graphite rounded-xl text-muted hover:text-fg cursor-pointer"
+                className="px-4 py-2 bg-slate border border-graphite rounded-xl text-muted hover:text-fg cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || !editName.trim()}
-                className="px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl hover:bg-[#b5e025] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 bg-primary text-primary-foreground font-semibold rounded-xl hover:bg-primary-hover flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Save Changes

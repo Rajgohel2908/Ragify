@@ -72,7 +72,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
               y1={40 + i * 40}
               x2="210"
               y2={40 + i * 40}
-              stroke="rgba(255,255,255,0.06)"
+              style={{ stroke: "rgb(var(--foreground) / 0.06)" }}
               strokeDasharray="3 3"
             />
           ))}
@@ -83,7 +83,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
               y1="30"
               x2={40 + i * 40}
               y2="210"
-              stroke="rgba(255,255,255,0.06)"
+              style={{ stroke: "rgb(var(--foreground) / 0.06)" }}
               strokeDasharray="3 3"
             />
           ))}
@@ -91,7 +91,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
           {/* Curved Knowledge Arc (Principle 7) */}
           <motion.path
             d="M 40 160 Q 120 40 200 120"
-            stroke="#C8F432"
+            style={{ stroke: "rgb(var(--primary))" }}
             strokeWidth="2"
             strokeOpacity="0.7"
             fill="none"
@@ -102,7 +102,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
 
           <motion.path
             d="M 50 180 Q 100 210 180 170"
-            stroke="rgba(255,255,255,0.25)"
+            style={{ stroke: "rgb(var(--foreground) / 0.25)" }}
             strokeWidth="1.5"
             strokeDasharray="4 4"
             fill="none"
@@ -122,7 +122,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
                   cx={node.cx}
                   cy={node.cy}
                   r={node.r * 2.2}
-                  fill="#C8F432"
+                  style={{ fill: "rgb(var(--primary))" }}
                   initial={{ opacity: 0.4, scale: 0.8 }}
                   animate={{ opacity: [0.4, 0], scale: [0.8, 1.8] }}
                   transition={{
@@ -137,7 +137,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
                 cx={node.cx}
                 cy={node.cy}
                 r={node.r}
-                fill={node.pulse ? "#C8F432" : "#FFFFFF"}
+                style={{ fill: node.pulse ? "rgb(var(--primary))" : "rgb(var(--foreground))" }}
                 opacity={node.pulse ? 0.95 : 0.4}
               />
             </g>
@@ -149,13 +149,13 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
           initial={{ opacity: 0, y: 10, scale: 0.9 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ delay: 0.3, duration: 0.4 }}
-          className="absolute bottom-4 left-6 right-6 bg-[#0B0B0B]/90 backdrop-blur-md border border-[#C8F432]/30 px-3 py-2 rounded-xl flex items-center justify-between text-xs font-mono shadow-xl"
+          className="absolute bottom-4 left-6 right-6 bg-obsidian/90 backdrop-blur-md border border-primary/30 px-3 py-2 rounded-xl flex items-center justify-between text-xs font-mono shadow-xl"
         >
-          <span className="text-[#C8F432] flex items-center gap-1.5 font-semibold">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#C8F432] animate-pulse" />
+          <span className="text-primary flex items-center gap-1.5 font-semibold">
+            <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
             Chapter 8 • Page 142
           </span>
-          <span className="text-white/40">98.4% match</span>
+          <span className="text-fg/40">98.4% match</span>
         </motion.div>
       </div>
     );
@@ -192,7 +192,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
               y1={nodes[a].y}
               x2={nodes[b].x}
               y2={nodes[b].y}
-              stroke="rgba(200, 244, 50, 0.3)"
+              style={{ stroke: "rgb(var(--primary) / 0.3)" }}
               strokeWidth="1.2"
               initial={{ pathLength: 0 }}
               animate={{ pathLength: 1 }}
@@ -207,7 +207,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
                 cx={node.x}
                 cy={node.y}
                 r={node.r}
-                fill="#C8F432"
+                style={{ fill: "rgb(var(--primary))" }}
                 animate={{
                   y: [0, i % 2 === 0 ? -4 : 4, 0],
                   x: [0, i % 3 === 0 ? 3 : -3, 0],
@@ -217,12 +217,12 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
                   repeat: Infinity,
                   ease: "easeInOut",
                 }}
-                className="drop-shadow-[0_0_8px_rgba(200,244,50,0.6)]"
+                className="drop-shadow-[0_0_8px_rgb(var(--primary)/0.6)]"
               />
               <text
                 x={node.x + 10}
                 y={node.y + 3}
-                fill="rgba(255,255,255,0.5)"
+                style={{ fill: "rgb(var(--foreground) / 0.5)" }}
                 fontSize="8"
                 fontFamily="monospace"
               >
@@ -237,10 +237,10 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
           initial={{ opacity: 0, y: 10, scale: 0.9 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ delay: 0.3, duration: 0.4 }}
-          className="absolute bottom-4 left-6 right-6 bg-[#0B0B0B]/90 backdrop-blur-md border border-white/10 px-3 py-2 rounded-xl flex items-center justify-between text-xs font-mono shadow-xl"
+          className="absolute bottom-4 left-6 right-6 bg-obsidian/90 backdrop-blur-md border border-fg/10 px-3 py-2 rounded-xl flex items-center justify-between text-xs font-mono shadow-xl"
         >
-          <span className="text-white/80 font-mono">Organized by Folder</span>
-          <span className="text-[#C8F432]">Team Safe</span>
+          <span className="text-fg/80 font-mono">Organized by Folder</span>
+          <span className="text-primary">Team Safe</span>
         </motion.div>
       </div>
     );
@@ -260,7 +260,7 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
           <motion.path
             key={`wave-${i}`}
             d={`M 10 ${y} Q 60 ${y - 14} 120 ${y} T 230 ${y}`}
-            stroke="#C8F432"
+            style={{ stroke: "rgb(var(--primary))" }}
             strokeOpacity={0.25 + i * 0.15}
             strokeWidth="1.5"
             fill="none"
@@ -286,29 +286,29 @@ function DynamicPatternVisual({ pattern }: { pattern: string }) {
           initial={{ opacity: 0, x: -12 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.3 }}
-          className="bg-white/[0.08] border border-white/15 p-2.5 rounded-xl rounded-tl-sm text-xs font-mono text-white/90 max-w-[85%]"
+          className="bg-fg/[0.08] border border-fg/15 p-2.5 rounded-xl rounded-tl-sm text-xs font-mono text-fg/90 max-w-[85%]"
         >
-          <span className="text-[#C8F432]">Visitor:</span> What are your support hours?
+          <span className="text-primary">Visitor:</span> What are your support hours?
         </motion.div>
 
         <motion.div
           initial={{ opacity: 0, x: 12 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.3, delay: 0.15 }}
-          className="bg-[#C8F432]/10 border border-[#C8F432]/30 p-2.5 rounded-xl rounded-tr-sm text-xs font-mono text-white max-w-[90%] ml-auto"
+          className="bg-primary/10 border border-primary/30 p-2.5 rounded-xl rounded-tr-sm text-xs font-mono text-fg max-w-[90%] ml-auto"
         >
-          <span className="text-[#C8F432] font-semibold">LOCUS:</span> Our team is online Monday–Saturday, 9 AM to 6 PM IST.
-          <span className="block mt-1 text-[10px] text-[#C8F432]/70">From: help-center.pdf</span>
+          <span className="text-primary font-semibold">LOCUS:</span> Our team is online Monday–Saturday, 9 AM to 6 PM IST.
+          <span className="block mt-1 text-[10px] text-primary/70">From: help-center.pdf</span>
         </motion.div>
       </div>
 
       {/* Latency badge */}
-      <div className="mt-3 bg-[#0B0B0B]/90 border border-white/10 px-3 py-1.5 rounded-lg flex items-center justify-between text-[11px] font-mono text-white/40">
-        <span className="flex items-center gap-1.5 text-white/70">
+      <div className="mt-3 bg-obsidian/90 border border-fg/10 px-3 py-1.5 rounded-lg flex items-center justify-between text-[11px] font-mono text-fg/40">
+        <span className="flex items-center gap-1.5 text-fg/70">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
           Hosted Assistant Link
         </span>
-        <span className="text-[#C8F432]">Ready to share</span>
+        <span className="text-primary">Ready to share</span>
       </div>
     </div>
   );
@@ -319,9 +319,9 @@ export default function UseCases() {
   const currentTab = tabs[active];
 
   return (
-    <section id="use-cases" className="relative bg-[#080808] py-24 overflow-hidden border-t border-white/5">
+    <section id="use-cases" className="relative bg-obsidian py-24 overflow-hidden border-t border-fg/5">
       {/* Background radial gradient */}
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_50%_40%,rgba(200,244,50,0.03),transparent)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_50%_40%,rgb(var(--primary)/0.03),transparent)]" />
 
       <div className="relative z-10 mx-auto max-w-5xl px-4 sm:px-6">
         {/* Section header (Principle 3: Staging the Focus) */}
@@ -332,22 +332,22 @@ export default function UseCases() {
           viewport={{ once: true }}
           transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
         >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] border border-white/10 text-white/70 text-xs font-mono mb-4">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#C8F432]" />
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-fg/[0.05] border border-fg/10 text-fg/70 text-xs font-mono mb-4">
+            <span className="w-1.5 h-1.5 rounded-full bg-primary" />
             VERSATILE RETRIEVAL
           </div>
 
-          <h2 className="font-heading text-3xl md:text-4xl font-bold text-white tracking-tight">
+          <h2 className="font-heading text-3xl md:text-4xl font-bold text-fg tracking-tight">
             One retrieval engine. Endless applications.
           </h2>
-          <p className="mt-3 text-white/50 font-body text-sm md:text-base leading-relaxed">
+          <p className="mt-3 text-fg/50 font-body text-sm md:text-base leading-relaxed">
             Whether accelerating technical research, passing university finals, or serving production customer queries.
           </p>
         </motion.div>
 
         {/* Tab Bar (Principle 13: Fitts's Law + Principle 20: Frequency of Use) */}
         <div className="flex justify-center mb-12">
-          <div className="inline-flex bg-white/[0.04] border border-white/10 rounded-full p-1.5 gap-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.6)] mb-6">
+          <div className="inline-flex bg-fg/[0.04] border border-fg/10 rounded-full p-1.5 gap-1.5 shadow-[0_8px_30px_rgb(var(--shadow-color)/calc(0.6*var(--shadow-strength)))] mb-6">
             {tabs.map((tab, i) => {
               const Icon = tab.icon;
               const isSelected = active === i;
@@ -364,7 +364,7 @@ export default function UseCases() {
                   {isSelected && (
                     <motion.div
                       layoutId="activeUseCasePill"
-                      className="absolute inset-0 rounded-full bg-white text-black shadow-lg"
+                      className="absolute inset-0 rounded-full bg-fg text-obsidian shadow-lg"
                       transition={{ type: "spring", stiffness: 450, damping: 32 }}
                     />
                   )}
@@ -372,7 +372,7 @@ export default function UseCases() {
                   {/* Icon & Label */}
                   <span
                     className={`relative z-10 flex items-center gap-2 ${
-                      isSelected ? "text-black font-semibold" : "text-white/60 hover:text-white"
+                      isSelected ? "text-obsidian font-semibold" : "text-fg/60 hover:text-fg"
                     }`}
                   >
                     <Icon className="w-4 h-4" strokeWidth={isSelected ? 2 : 1.5} />
@@ -395,17 +395,17 @@ export default function UseCases() {
             className="grid grid-cols-1 md:grid-cols-12 gap-6 items-stretch"
           >
             {/* Left text column (7 cols) */}
-            <div className="md:col-span-7 bg-[#0E0E0E]/90 border border-white/10 rounded-2xl p-7 md:p-8 flex flex-col justify-between shadow-[0_12px_40px_rgba(0,0,0,0.7)] relative overflow-hidden before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/20 before:to-transparent">
+            <div className="md:col-span-7 bg-carbon/90 border border-fg/10 rounded-2xl p-7 md:p-8 flex flex-col justify-between shadow-[0_12px_40px_rgb(var(--shadow-color)/calc(0.7*var(--shadow-strength)))] relative overflow-hidden before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-fg/20 before:to-transparent">
               <div>
-                <div className="inline-block px-2.5 py-0.5 rounded-full bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432] text-[11px] font-mono font-semibold mb-4">
+                <div className="inline-block px-2.5 py-0.5 rounded-full bg-primary/10 border border-primary/30 text-primary text-[11px] font-mono font-semibold mb-4">
                   {currentTab.badge}
                 </div>
 
-                <h3 className="font-heading text-2xl md:text-3xl font-bold text-white mb-3 tracking-tight">
+                <h3 className="font-heading text-2xl md:text-3xl font-bold text-fg mb-3 tracking-tight">
                   {currentTab.title}
                 </h3>
 
-                <p className="font-body text-white/55 text-sm md:text-base leading-relaxed mb-6">
+                <p className="font-body text-fg/55 text-sm md:text-base leading-relaxed mb-6">
                   {currentTab.desc}
                 </p>
 
@@ -414,9 +414,9 @@ export default function UseCases() {
                   {currentTab.features.map((feat) => (
                     <div
                       key={feat}
-                      className="flex items-start gap-3 text-sm font-body text-white/80"
+                      className="flex items-start gap-3 text-sm font-body text-fg/80"
                     >
-                      <CheckCircle2 className="w-4 h-4 text-[#C8F432] shrink-0 mt-0.5" />
+                      <CheckCircle2 className="w-4 h-4 text-primary shrink-0 mt-0.5" />
                       <span>{feat}</span>
                     </div>
                   ))}
@@ -424,20 +424,20 @@ export default function UseCases() {
               </div>
 
               {/* Bottom CTA link */}
-              <div className="mt-8 pt-5 border-t border-white/5 flex items-center justify-between">
+              <div className="mt-8 pt-5 border-t border-fg/5 flex items-center justify-between">
                 <a
                   href="/signup"
-                  className="inline-flex items-center gap-2 text-xs font-mono text-[#C8F432] hover:underline"
+                  className="inline-flex items-center gap-2 text-xs font-mono text-primary hover:underline"
                 >
                   <span>Create your first assistant</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </a>
-                <span className="text-white/30 text-xs font-mono">Powered by Google Gemini</span>
+                <span className="text-fg/30 text-xs font-mono">Powered by Google Gemini</span>
               </div>
             </div>
 
             {/* Right interactive visual column (5 cols) */}
-            <div className="md:col-span-5 bg-[#0A0A0A] border border-white/10 rounded-2xl flex items-center justify-center min-h-[300px] shadow-[0_12px_40px_rgba(0,0,0,0.7)] overflow-hidden relative">
+            <div className="md:col-span-5 bg-obsidian border border-fg/10 rounded-2xl flex items-center justify-center min-h-[300px] shadow-[0_12px_40px_rgb(var(--shadow-color)/calc(0.7*var(--shadow-strength)))] overflow-hidden relative">
               <DynamicPatternVisual pattern={currentTab.pattern} />
             </div>
           </motion.div>

@@ -252,7 +252,7 @@ export default function SourcesPage() {
             {toast.sourceId && (
               <Link
                 href={`/sources/${toast.sourceId}?tab=health`}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-electric hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
               >
                 Inspect Data Health <ArrowRight className="w-3.5 h-3.5" />
               </Link>
@@ -295,9 +295,9 @@ export default function SourcesPage() {
           }}
           className={`p-6 rounded-card border transition-all flex flex-col items-center justify-center text-center min-h-[220px] relative overflow-hidden ${
             uploading
-              ? "border-[#C8F432]/50 bg-[#0E0E10] shadow-[0_0_30px_rgba(200,244,50,0.08)] cursor-wait"
+              ? "border-primary/50 bg-carbon shadow-[0_0_30px_rgb(var(--primary)/0.08)] cursor-wait"
               : isDragging
-              ? "border-electric bg-electric/10 cursor-copy"
+              ? "border-primary bg-primary/10 cursor-copy"
               : "border-graphite bg-carbon hover:border-muted/50 cursor-pointer"
           }`}
           onClick={() => {
@@ -339,13 +339,13 @@ export default function SourcesPage() {
               {/* Radar pulse with scanning laser */}
               <div className="relative flex items-center justify-center">
                 <motion.div
-                  className="absolute w-20 h-20 rounded-full border-2 border-[#C8F432]/30"
+                  className="absolute w-20 h-20 rounded-full border-2 border-primary/30"
                   animate={{ scale: [1, 1.45, 1], opacity: [0.6, 0.1, 0.6] }}
                   transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
                 />
-                <div className="relative w-14 h-14 rounded-2xl bg-[#131316] border border-[#C8F432]/40 flex items-center justify-center text-[#C8F432] shadow-[0_0_20px_rgba(200,244,50,0.2)] overflow-hidden">
+                <div className="relative w-14 h-14 rounded-2xl bg-slate border border-primary/40 flex items-center justify-center text-primary shadow-[0_0_20px_rgb(var(--primary)/0.2)] overflow-hidden">
                   <motion.div
-                    className="absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-[#C8F432] to-transparent shadow-[0_0_8px_#C8F432]"
+                    className="absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-primary to-transparent shadow-[0_0_8px_rgb(var(--primary))]"
                     animate={{ top: ["0%", "100%", "0%"] }}
                     transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}
                   />
@@ -356,25 +356,25 @@ export default function SourcesPage() {
               {/* Title & Batch Progress */}
               <div className="space-y-1 max-w-sm">
                 <div className="flex items-center justify-center gap-2">
-                  <span className="font-heading font-semibold text-sm text-white">
+                  <span className="font-heading font-semibold text-sm text-fg">
                     {uploadProgress
                       ? `Uploading file ${uploadProgress.current} of ${uploadProgress.total}`
                       : "Processing Documents..."}
                   </span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432] animate-pulse">
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-primary/10 border border-primary/30 text-primary animate-pulse">
                     Saving
                   </span>
                 </div>
-                <p className="text-xs text-[#A1A1AA] font-mono truncate max-w-xs">
+                <p className="text-xs text-muted font-mono truncate max-w-xs">
                   {uploadProgress?.name || "Reading file stream..."}
                 </p>
               </div>
 
               {/* Progress Bar */}
               <div className="w-full max-w-xs space-y-1.5">
-                <div className="h-1.5 w-full bg-[#1E1E22] rounded-full overflow-hidden relative">
+                <div className="h-1.5 w-full bg-graphite rounded-full overflow-hidden relative">
                   <motion.div
-                    className="h-full rounded-full bg-gradient-to-r from-[#C8F432]/70 via-[#C8F432] to-[#b5e025]"
+                    className="h-full rounded-full bg-gradient-to-r from-primary/70 via-primary to-primary-hover"
                     initial={{ width: "10%" }}
                     animate={{
                       width: uploadProgress
@@ -384,14 +384,14 @@ export default function SourcesPage() {
                     transition={{ duration: 0.3, ease: "easeOut" }}
                   />
                 </div>
-                <span className="text-[10px] font-mono text-[#71717A]">
+                <span className="text-[10px] font-mono text-subtle">
                   Uploading to server (ready for indexing next)
                 </span>
               </div>
             </div>
           ) : (
             <>
-              <div className="w-12 h-12 rounded-full bg-slate flex items-center justify-center text-electric mb-3 border border-graphite">
+              <div className="w-12 h-12 rounded-full bg-slate flex items-center justify-center text-primary mb-3 border border-graphite">
                 <UploadCloud className="w-6 h-6" />
               </div>
 
@@ -410,7 +410,7 @@ export default function SourcesPage() {
                     e.stopPropagation();
                     if (!uploading) docInputRef.current?.click();
                   }}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-all shadow-[0_0_15px_rgba(200,244,50,0.2)] active:scale-95 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-all shadow-[0_0_15px_rgb(var(--primary)/0.2)] active:scale-95 cursor-pointer"
                 >
                   <FileText className="w-4 h-4" />
                   Choose Documents (PDF / Word / TXT)
@@ -422,7 +422,7 @@ export default function SourcesPage() {
                     e.stopPropagation();
                     if (!uploading) imgInputRef.current?.click();
                   }}
-                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] text-fg font-medium text-xs transition-all active:scale-95 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-elevated hover:bg-steel border border-steel text-fg font-medium text-xs transition-all active:scale-95 cursor-pointer"
                 >
                   <ImageIcon className="w-3.5 h-3.5 text-muted" />
                   Choose Images / Photos
@@ -440,7 +440,7 @@ export default function SourcesPage() {
         <div className="p-6 rounded-card border border-graphite bg-carbon flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-2 mb-2">
-              <Globe className="w-5 h-5 text-electric" />
+              <Globe className="w-5 h-5 text-primary" />
               <h2 className="font-heading font-semibold text-base text-fg">
                 Connect Website Link
               </h2>
@@ -461,7 +461,7 @@ export default function SourcesPage() {
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder="https://example.com/docs"
                 required
-                className="w-full px-3 py-2 rounded-lg bg-obsidian border border-graphite text-sm text-fg placeholder-muted/50 focus:border-electric focus:outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-obsidian border border-graphite text-sm text-fg placeholder-muted/50 focus:border-primary focus:outline-none"
               />
             </div>
 
@@ -476,7 +476,7 @@ export default function SourcesPage() {
                   max="50"
                   value={maxPages}
                   onChange={(e) => setMaxPages(Math.min(50, Math.max(1, parseInt(e.target.value) || 1)))}
-                  className="w-full px-3 py-2 rounded-lg bg-obsidian border border-graphite text-sm text-fg focus:border-electric focus:outline-none font-mono"
+                  className="w-full px-3 py-2 rounded-lg bg-obsidian border border-graphite text-sm text-fg focus:border-primary focus:outline-none font-mono"
                 />
               </div>
 
@@ -484,7 +484,7 @@ export default function SourcesPage() {
                 <button
                   type="submit"
                   disabled={ingesting || !urlInput.trim()}
-                  className="px-5 py-2 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black font-semibold text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer shadow-[0_0_12px_rgba(200,244,50,0.15)]"
+                  className="px-5 py-2 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground font-semibold text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer shadow-[0_0_12px_rgb(var(--primary)/0.15)]"
                 >
                   {ingesting ? "Crawling..." : "Start Ingest"}
                 </button>
@@ -498,7 +498,7 @@ export default function SourcesPage() {
       <div className="rounded-card border border-graphite bg-carbon overflow-hidden">
         <div className="px-6 py-4 border-b border-graphite flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2">
-            <Database className="w-4 h-4 text-electric" />
+            <Database className="w-4 h-4 text-primary" />
             <h3 className="font-heading font-semibold text-base text-fg">
               Uploaded Documents & Files ({sources.length})
             </h3>
@@ -509,7 +509,7 @@ export default function SourcesPage() {
               <button
                 onClick={handleIndexUnindexed}
                 disabled={batchIndexing}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black text-xs font-bold transition-all shadow-[0_0_12px_rgba(200,244,50,0.2)] disabled:opacity-50 disabled:cursor-wait cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground text-xs font-bold transition-all shadow-[0_0_12px_rgb(var(--primary)/0.2)] disabled:opacity-50 disabled:cursor-wait cursor-pointer"
               >
                 {batchIndexing ? (
                   <>
@@ -578,12 +578,12 @@ export default function SourcesPage() {
                       <td className="py-4 px-6 font-medium text-fg">
                         <Link
                           href={`/sources/${s.id}`}
-                          className="flex items-center gap-2.5 hover:text-electric transition-colors"
+                          className="flex items-center gap-2.5 hover:text-primary transition-colors"
                         >
                           {isStructured ? (
                             <TableIcon className="w-4 h-4 text-amber flex-shrink-0" />
                           ) : (
-                            <FileText className="w-4 h-4 text-electric flex-shrink-0" />
+                            <FileText className="w-4 h-4 text-primary flex-shrink-0" />
                           )}
                           <span>{s.name}</span>
                         </Link>
@@ -606,7 +606,7 @@ export default function SourcesPage() {
                             <button
                               onClick={() => handleIndexSingle(s.id, s.name)}
                               disabled={indexingSourceId === s.id}
-                              className="text-[11px] text-electric hover:underline font-medium"
+                              className="text-[11px] text-primary hover:underline font-medium"
                             >
                               {indexingSourceId === s.id ? "Indexing..." : "Index Now"}
                             </button>
@@ -627,7 +627,7 @@ export default function SourcesPage() {
                         <div className="inline-flex items-center gap-3">
                           <Link
                             href={`/sources/${s.id}`}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-electric hover:underline"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                           >
                             Details <ArrowRight className="w-3.5 h-3.5" />
                           </Link>
@@ -658,7 +658,7 @@ export default function SourcesPage() {
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
-            className="bg-[#0E0E10] border border-[#1E1E22] rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl relative overflow-hidden"
+            className="bg-carbon border border-graphite rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl relative overflow-hidden"
           >
             {isDeleting ? (
               /* 2-Second Purge Animation */
@@ -675,16 +675,16 @@ export default function SourcesPage() {
                 </div>
 
                 <div className="space-y-1">
-                  <h3 className="text-base font-heading font-semibold text-white">
+                  <h3 className="text-base font-heading font-semibold text-fg">
                     Purging Document &amp; Vector Chunks
                   </h3>
-                  <p className="text-xs text-[#A1A1AA] font-mono">
+                  <p className="text-xs text-muted font-mono">
                     Deleting &quot;{deleteModalTarget.name}&quot; and removing embeddings from pgvector...
                   </p>
                 </div>
 
                 <div className="w-full max-w-xs space-y-1 pt-2">
-                  <div className="h-1.5 w-full bg-[#1E1E22] rounded-full overflow-hidden relative">
+                  <div className="h-1.5 w-full bg-graphite rounded-full overflow-hidden relative">
                     <motion.div
                       className="h-full bg-gradient-to-r from-red-600 via-red-500 to-amber-500"
                       initial={{ width: "0%" }}
@@ -692,7 +692,7 @@ export default function SourcesPage() {
                       transition={{ duration: 2, ease: "easeInOut" }}
                     />
                   </div>
-                  <span className="text-[10px] text-[#71717A] font-mono">
+                  <span className="text-[10px] text-subtle font-mono">
                     Deep database purge in progress...
                   </span>
                 </div>
@@ -705,20 +705,20 @@ export default function SourcesPage() {
                     <AlertTriangle className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="text-base font-heading font-semibold text-white">
+                    <h3 className="text-base font-heading font-semibold text-fg">
                       Delete Document Permanently?
                     </h3>
-                    <p className="text-xs text-[#A1A1AA] mt-1 leading-relaxed">
-                      Are you sure you want to delete <strong className="text-white">&quot;{deleteModalTarget.name}&quot;</strong>?
+                    <p className="text-xs text-muted mt-1 leading-relaxed">
+                      Are you sure you want to delete <strong className="text-fg">&quot;{deleteModalTarget.name}&quot;</strong>?
                     </p>
                   </div>
                 </div>
 
-                <div className="p-3 rounded-xl bg-[#131316] border border-[#1E1E22] text-xs text-[#A1A1AA] space-y-1.5">
-                  <div className="text-[11px] font-mono text-[#71717A] uppercase tracking-wider">
+                <div className="p-3 rounded-xl bg-slate border border-graphite text-xs text-muted space-y-1.5">
+                  <div className="text-[11px] font-mono text-subtle uppercase tracking-wider">
                     Purge Scope:
                   </div>
-                  <ul className="list-disc list-inside space-y-1 text-[11px] text-[#A1A1AA]">
+                  <ul className="list-disc list-inside space-y-1 text-[11px] text-muted">
                     <li>Original file record &amp; document metadata</li>
                     <li>All generated text sections &amp; chunk records</li>
                     <li>Dense vector embeddings in PostgreSQL pgvector</li>
@@ -730,7 +730,7 @@ export default function SourcesPage() {
                   <button
                     type="button"
                     onClick={() => setDeleteModalTarget(null)}
-                    className="px-4 py-2 rounded-xl bg-[#131316] border border-[#1E1E22] text-xs font-medium text-white hover:bg-[#1E1E22] transition-colors"
+                    className="px-4 py-2 rounded-xl bg-slate border border-graphite text-xs font-medium text-fg hover:bg-graphite transition-colors"
                   >
                     Cancel
                   </button>

@@ -60,19 +60,19 @@ function AcceptInviteForm() {
   if (success) {
     return (
       <div className="text-center py-4">
-        <div className="w-12 h-12 rounded-2xl bg-[#C8F432]/10 border border-[#C8F432]/40 flex items-center justify-center text-[#C8F432] mx-auto mb-4">
+        <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/40 flex items-center justify-center text-primary mx-auto mb-4">
           <CheckCircle2 className="w-6 h-6" />
         </div>
-        <h3 className="text-base font-heading font-semibold text-white">
+        <h3 className="text-base font-heading font-semibold text-fg">
           Invitation Accepted
         </h3>
-        <p className="mt-2 text-xs text-[#A1A1AA]">
+        <p className="mt-2 text-xs text-muted">
           You have joined the workspace. Sign in to access your knowledge spaces.
         </p>
         <div className="mt-6">
           <Link
             href="/login"
-            className="inline-flex items-center justify-center py-2.5 px-6 bg-[#C8F432] text-black font-semibold text-xs rounded-xl hover:bg-[#b5e025] transition-colors"
+            className="inline-flex items-center justify-center py-2.5 px-6 bg-primary text-primary-foreground font-semibold text-xs rounded-xl hover:bg-primary-hover transition-colors"
           >
             Sign In to Console
           </Link>
@@ -91,7 +91,7 @@ function AcceptInviteForm() {
       )}
 
       <div>
-        <label className="block text-xs font-medium text-[#A1A1AA] mb-1.5">
+        <label className="block text-xs font-medium text-muted mb-1.5">
           Your Full Name
         </label>
         <input
@@ -100,12 +100,12 @@ function AcceptInviteForm() {
           value={displayName}
           onChange={(e) => setDisplayName(e.target.value)}
           placeholder="Elena Rostova"
-          className="w-full px-3.5 py-2.5 bg-[#131316] border border-[#1E1E22] rounded-xl text-sm text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432] transition-colors"
+          className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
         />
       </div>
 
       <div>
-        <label className="block text-xs font-medium text-[#A1A1AA] mb-1.5">
+        <label className="block text-xs font-medium text-muted mb-1.5">
           Choose Password (min 10 characters)
         </label>
         <input
@@ -114,14 +114,14 @@ function AcceptInviteForm() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="••••••••••••"
-          className="w-full px-3.5 py-2.5 bg-[#131316] border border-[#1E1E22] rounded-xl text-sm text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432] transition-colors"
+          className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
         />
       </div>
 
       <button
         type="submit"
         disabled={loading}
-        className="w-full py-2.5 px-4 bg-[#C8F432] text-black font-semibold rounded-xl text-sm hover:bg-[#b5e025] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+        className="w-full py-2.5 px-4 bg-primary text-primary-foreground font-semibold rounded-xl text-sm hover:bg-primary-hover transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
       >
         {loading && <Loader2 className="w-4 h-4 animate-spin" />}
         Accept Invite & Join
@@ -132,22 +132,22 @@ function AcceptInviteForm() {
 
 export default function AcceptInvitePage() {
   return (
-    <div className="min-h-screen bg-[#080808] text-white flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-obsidian text-fg flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center mb-8">
         <Link href="/" className="inline-flex items-center group mb-4">
           <LocusLogo size="lg" iconSize={38} />
         </Link>
-        <h2 className="text-xl font-heading font-semibold text-white tracking-tight">
+        <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
           Workspace Invitation
         </h2>
-        <p className="mt-1 text-xs text-[#A1A1AA]">
+        <p className="mt-1 text-xs text-muted">
           You have been invited to collaborate on a Locus workspace
         </p>
       </div>
 
       <div className="sm:mx-auto sm:w-full sm:max-w-md px-4">
-        <div className="bg-[#0E0E10] py-8 px-6 border border-[#1E1E22] rounded-2xl shadow-card sm:px-10">
-          <Suspense fallback={<div className="text-center text-xs text-[#A1A1AA]">Loading invite...</div>}>
+        <div className="bg-carbon py-8 px-6 border border-graphite rounded-2xl shadow-card sm:px-10">
+          <Suspense fallback={<div className="text-center text-xs text-muted">Loading invite...</div>}>
             <AcceptInviteForm />
           </Suspense>
         </div>

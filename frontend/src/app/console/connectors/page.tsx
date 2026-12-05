@@ -287,17 +287,17 @@ export default function ConnectorsPage() {
   return (
     <div className="space-y-6">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#1E1E22] pb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-graphite pb-6">
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="font-heading font-bold text-2xl text-white tracking-tight">
+              <h1 className="font-heading font-bold text-2xl text-fg tracking-tight">
                 External Connectors
               </h1>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-[#131316] text-[#C8F432] border border-[#1E1E22]">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-slate text-primary border border-graphite">
                 Vault Encrypted
               </span>
             </div>
-            <p className="text-xs text-[#71717A] mt-1">
+            <p className="text-xs text-subtle mt-1">
               Connect external databases with AES-256-GCM envelope encryption, read-only privilege enforcement, and immutable snapshot versioning.
             </p>
           </div>
@@ -307,7 +307,7 @@ export default function ConnectorsPage() {
               resetWizard();
               setWizardOpen(true);
             }}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#C8F432] hover:bg-[#d8fc52] text-black font-semibold text-xs transition-colors shrink-0"
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary-hover text-primary-foreground font-semibold text-xs transition-colors shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>New Connector</span>
@@ -316,17 +316,17 @@ export default function ConnectorsPage() {
 
         {/* Connectors List */}
         {loading ? (
-          <div className="py-24 flex flex-col items-center justify-center gap-2 text-xs text-[#71717A] font-mono">
-            <Loader2 className="w-5 h-5 animate-spin text-[#C8F432]" />
+          <div className="py-24 flex flex-col items-center justify-center gap-2 text-xs text-subtle font-mono">
+            <Loader2 className="w-5 h-5 animate-spin text-primary" />
             <span>Loading connectors...</span>
           </div>
         ) : connectors.length === 0 ? (
-          <div className="border border-dashed border-[#1E1E22] rounded-2xl p-12 text-center bg-[#131316]/30">
-            <div className="w-12 h-12 rounded-2xl bg-[#131316] border border-[#1E1E22] flex items-center justify-center mx-auto text-[#C8F432] mb-3">
+          <div className="border border-dashed border-graphite rounded-2xl p-12 text-center bg-slate/30">
+            <div className="w-12 h-12 rounded-2xl bg-slate border border-graphite flex items-center justify-center mx-auto text-primary mb-3">
               <Database className="w-6 h-6" />
             </div>
-            <h3 className="font-medium text-sm text-white mb-1">No connectors created</h3>
-            <p className="text-xs text-[#71717A] max-w-sm mx-auto mb-5">
+            <h3 className="font-medium text-sm text-fg mb-1">No connectors created</h3>
+            <p className="text-xs text-subtle max-w-sm mx-auto mb-5">
               Connect PostgreSQL snapshot databases to ingest tables into your Locus Knowledge Spaces with zero plaintext credentials stored.
             </p>
             <button
@@ -334,7 +334,7 @@ export default function ConnectorsPage() {
                 resetWizard();
                 setWizardOpen(true);
               }}
-              className="px-3 py-1.5 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#d8fc52] transition-colors"
+              className="px-3 py-1.5 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-colors"
             >
               + Create First Connector
             </button>
@@ -344,12 +344,12 @@ export default function ConnectorsPage() {
             {connectors.map((conn) => (
               <div
                 key={conn.id}
-                className="p-5 rounded-2xl bg-[#131316] border border-[#1E1E22] hover:border-[#2A2A30] transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4"
+                className="p-5 rounded-2xl bg-slate border border-graphite hover:border-steel transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4"
               >
                 <div className="space-y-2">
                   <div className="flex items-center gap-3">
-                    <span className="font-semibold text-sm text-white">{conn.name}</span>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-[#1E1E22] text-[#A1A1AA] uppercase">
+                    <span className="font-semibold text-sm text-fg">{conn.name}</span>
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-graphite text-muted uppercase">
                       {conn.type}
                     </span>
                     <span
@@ -366,7 +366,7 @@ export default function ConnectorsPage() {
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#71717A] font-mono">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-subtle font-mono">
                     <span>Host: {conn.config.host}:{conn.config.port}</span>
                     <span>Database: {conn.config.database}</span>
                     <span>Tables: {conn.config.tables?.length || 0}</span>
@@ -384,17 +384,17 @@ export default function ConnectorsPage() {
                 <div className="flex items-center gap-2 self-end md:self-center shrink-0">
                   <button
                     onClick={() => handleViewHistory(conn)}
-                    className="p-2 rounded-xl bg-[#1A1A1E] hover:bg-[#24242A] text-[#FAFAFA] text-xs font-mono flex items-center gap-1.5 transition-colors border border-[#2A2A30]"
+                    className="p-2 rounded-xl bg-elevated hover:bg-elevated text-fg text-xs font-mono flex items-center gap-1.5 transition-colors border border-steel"
                     title="View Sync History"
                   >
-                    <History className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                    <History className="w-3.5 h-3.5 text-muted" />
                     <span>History</span>
                   </button>
 
                   <button
                     disabled={syncingId === conn.id}
                     onClick={() => handleSyncNow(conn.id)}
-                    className="px-3 py-2 rounded-xl bg-[#1A1A1E] hover:bg-[#24242A] text-[#C8F432] text-xs font-semibold flex items-center gap-1.5 transition-colors border border-[#2A2A30] disabled:opacity-50"
+                    className="px-3 py-2 rounded-xl bg-elevated hover:bg-elevated text-primary text-xs font-semibold flex items-center gap-1.5 transition-colors border border-steel disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncingId === conn.id ? "animate-spin" : ""}`} />
                     <span>Sync Now</span>
@@ -402,7 +402,7 @@ export default function ConnectorsPage() {
 
                   <button
                     onClick={() => handleDeleteConnector(conn.id)}
-                    className="p-2 rounded-xl bg-[#1A1A1E] hover:bg-red-500/10 text-[#71717A] hover:text-red-400 transition-colors border border-[#2A2A30]"
+                    className="p-2 rounded-xl bg-elevated hover:bg-red-500/10 text-subtle hover:text-red-400 transition-colors border border-steel"
                     title="Delete Connector"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -416,14 +416,14 @@ export default function ConnectorsPage() {
         {/* New Connector Wizard Modal */}
         {wizardOpen && (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-            <div className="bg-[#131316] border border-[#1E1E22] rounded-3xl max-w-xl w-full p-6 space-y-6 shadow-2xl my-8">
+            <div className="bg-slate border border-graphite rounded-3xl max-w-xl w-full p-6 space-y-6 shadow-2xl my-8">
               {/* Wizard Step Bar */}
-              <div className="flex items-center justify-between border-b border-[#1E1E22] pb-4">
+              <div className="flex items-center justify-between border-b border-graphite pb-4">
                 <div>
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#C8F432]">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-primary">
                     Step {wizardStep} of 4
                   </div>
-                  <h2 className="font-heading font-bold text-lg text-white">
+                  <h2 className="font-heading font-bold text-lg text-fg">
                     {wizardStep === 1 && "Choose Connector Type"}
                     {wizardStep === 2 && "Database Credentials"}
                     {wizardStep === 3 && "Privilege Check & Discovery"}
@@ -432,7 +432,7 @@ export default function ConnectorsPage() {
                 </div>
                 <button
                   onClick={() => setWizardOpen(false)}
-                  className="p-1 rounded-lg text-[#71717A] hover:text-white hover:bg-white/10"
+                  className="p-1 rounded-lg text-subtle hover:text-fg hover:bg-fg/10"
                 >
                   ✕
                 </button>
@@ -446,13 +446,13 @@ export default function ConnectorsPage() {
                       onClick={() => setConnectorType("postgres")}
                       className={`p-4 rounded-2xl border cursor-pointer transition-all ${
                         connectorType === "postgres"
-                          ? "bg-[#1A1A1E] border-[#C8F432]"
-                          : "bg-[#131316] border-[#1E1E22] opacity-70"
+                          ? "bg-elevated border-primary"
+                          : "bg-slate border-graphite opacity-70"
                       }`}
                     >
-                      <Database className="w-6 h-6 text-[#C8F432] mb-2" />
-                      <div className="font-semibold text-xs text-white">PostgreSQL</div>
-                      <div className="text-[10px] text-[#71717A] mt-0.5">
+                      <Database className="w-6 h-6 text-primary mb-2" />
+                      <div className="font-semibold text-xs text-fg">PostgreSQL</div>
+                      <div className="text-[10px] text-subtle mt-0.5">
                         Read-only snapshot sync with least-privilege check &amp; vault-encrypted password
                       </div>
                     </div>
@@ -461,7 +461,7 @@ export default function ConnectorsPage() {
                   <div className="pt-4 flex justify-end">
                     <button
                       onClick={() => setWizardStep(2)}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#d8fc52]"
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover"
                     >
                       <span>Continue</span>
                       <ArrowRight className="w-4 h-4" />
@@ -474,22 +474,22 @@ export default function ConnectorsPage() {
               {wizardStep === 2 && (
                 <div className="space-y-4">
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-white/90">Connector Name</label>
+                    <label className="text-xs font-medium text-fg/90">Connector Name</label>
                     <input
                       type="text"
                       placeholder="e.g. Analytics Replica"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+                      className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-white/90">Knowledge Space</label>
+                    <label className="text-xs font-medium text-fg/90">Knowledge Space</label>
                     <select
                       value={spaceId || ""}
                       onChange={(e) => setSpaceId(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+                      className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
                     >
                       <option value="">No Space (Tenant-wide default)</option>
                       {spaces.map((s) => (
@@ -502,42 +502,42 @@ export default function ConnectorsPage() {
 
                   <div className="grid grid-cols-3 gap-3">
                     <div className="col-span-2 space-y-1">
-                      <label className="text-xs font-medium text-white/90">Host / Hostname</label>
+                      <label className="text-xs font-medium text-fg/90">Host / Hostname</label>
                       <input
                         type="text"
                         value={host}
                         onChange={(e) => setHost(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+                        className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-white/90">Port</label>
+                      <label className="text-xs font-medium text-fg/90">Port</label>
                       <input
                         type="number"
                         value={port}
                         onChange={(e) => setPort(Number(e.target.value))}
-                        className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+                        className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-white/90">Database Name</label>
+                      <label className="text-xs font-medium text-fg/90">Database Name</label>
                       <input
                         type="text"
                         placeholder="mydb"
                         value={database}
                         onChange={(e) => setDatabase(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+                        className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-white/90">SSL Mode</label>
+                      <label className="text-xs font-medium text-fg/90">SSL Mode</label>
                       <select
                         value={sslmode}
                         onChange={(e) => setSslmode(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+                        className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
                       >
                         <option value="require">require (default)</option>
                         <option value="verify-full">verify-full</option>
@@ -549,23 +549,23 @@ export default function ConnectorsPage() {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-white/90">Read-Only Username</label>
+                      <label className="text-xs font-medium text-fg/90">Read-Only Username</label>
                       <input
                         type="text"
                         placeholder="locus_reader"
                         value={user}
                         onChange={(e) => setUser(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+                        className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-white/90">Password</label>
+                      <label className="text-xs font-medium text-fg/90">Password</label>
                       <input
                         type="password"
                         placeholder="••••••••••••"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+                        className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
                       />
                     </div>
                   </div>
@@ -573,7 +573,7 @@ export default function ConnectorsPage() {
                   <div className="pt-4 flex items-center justify-between">
                     <button
                       onClick={() => setWizardStep(1)}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 text-white/70 hover:text-white text-xs"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-fg/5 text-fg/70 hover:text-fg text-xs"
                     >
                       <ArrowLeft className="w-4 h-4" />
                       <span>Back</span>
@@ -584,7 +584,7 @@ export default function ConnectorsPage() {
                         setWizardStep(3);
                         handleTestConnection();
                       }}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#d8fc52] disabled:opacity-50"
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover disabled:opacity-50"
                     >
                       <span>Test & Verify</span>
                       <ArrowRight className="w-4 h-4" />
@@ -598,11 +598,11 @@ export default function ConnectorsPage() {
                 <div className="space-y-4">
                   {testing ? (
                     <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
-                      <Loader2 className="w-8 h-8 animate-spin text-[#C8F432]" />
-                      <div className="text-xs text-white font-medium">
+                      <Loader2 className="w-8 h-8 animate-spin text-primary" />
+                      <div className="text-xs text-fg font-medium">
                         Connecting to {host}:{port} and inspecting database role privileges...
                       </div>
-                      <div className="text-[10px] text-[#71717A] font-mono">
+                      <div className="text-[10px] text-subtle font-mono">
                         Validating read-only constraints and table catalog
                       </div>
                     </div>
@@ -632,17 +632,17 @@ export default function ConnectorsPage() {
 
                           {testResult.remediation_sql && (
                             <div className="space-y-2">
-                              <div className="flex items-center justify-between text-xs text-white/90">
+                              <div className="flex items-center justify-between text-xs text-fg/90">
                                 <span className="font-medium">Required Remediation SQL:</span>
                                 <button
                                   onClick={() => copyToClipboard(testResult.remediation_sql!)}
-                                  className="flex items-center gap-1 text-[11px] text-[#C8F432] hover:underline font-mono"
+                                  className="flex items-center gap-1 text-[11px] text-primary hover:underline font-mono"
                                 >
                                   {copiedSql ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                                   <span>{copiedSql ? "Copied" : "Copy SQL"}</span>
                                 </button>
                               </div>
-                              <pre className="p-3 rounded-xl bg-[#080808] border border-[#2A2A30] text-[10px] font-mono text-[#FAFAFA] overflow-x-auto whitespace-pre-wrap">
+                              <pre className="p-3 rounded-xl bg-obsidian border border-steel text-[10px] font-mono text-fg overflow-x-auto whitespace-pre-wrap">
                                 {testResult.remediation_sql}
                               </pre>
                             </div>
@@ -653,7 +653,7 @@ export default function ConnectorsPage() {
                       <div className="pt-4 flex items-center justify-between">
                         <button
                           onClick={() => setWizardStep(2)}
-                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 text-white/70 hover:text-white text-xs"
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-fg/5 text-fg/70 hover:text-fg text-xs"
                         >
                           <ArrowLeft className="w-4 h-4" />
                           <span>Edit Config</span>
@@ -661,7 +661,7 @@ export default function ConnectorsPage() {
                         {testResult.success ? (
                           <button
                             onClick={() => setWizardStep(4)}
-                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#d8fc52]"
+                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover"
                           >
                             <span>Configure Tables</span>
                             <ArrowRight className="w-4 h-4" />
@@ -669,7 +669,7 @@ export default function ConnectorsPage() {
                         ) : (
                           <button
                             onClick={handleTestConnection}
-                            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
+                            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-fg/10 hover:bg-fg/20 text-fg text-xs font-semibold"
                           >
                             <RefreshCw className="w-3.5 h-3.5" />
                             <span>Retry Check</span>
@@ -685,25 +685,25 @@ export default function ConnectorsPage() {
               {wizardStep === 4 && (
                 <div className="space-y-4">
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-white/90">Maximum Rows Per Table</label>
+                    <label className="text-xs font-medium text-fg/90">Maximum Rows Per Table</label>
                     <input
                       type="number"
                       value={maxRows}
                       onChange={(e) => setMaxRows(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] text-xs text-white focus:outline-none focus:border-[#C8F432]"
+                      className="w-full px-3 py-2 rounded-xl bg-elevated border border-steel text-xs text-fg focus:outline-none focus:border-primary"
                     />
-                    <p className="text-[10px] text-[#71717A]">Protects against runaway queries during snapshot imports.</p>
+                    <p className="text-[10px] text-subtle">Protects against runaway queries during snapshot imports.</p>
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-white/90">Tables to Sync</label>
-                    <div className="max-h-56 overflow-y-auto space-y-1.5 border border-[#1E1E22] rounded-xl p-2 bg-[#0E0E10]">
+                    <label className="text-xs font-medium text-fg/90">Tables to Sync</label>
+                    <div className="max-h-56 overflow-y-auto space-y-1.5 border border-graphite rounded-xl p-2 bg-carbon">
                       {testResult?.discovered_tables?.map((t) => {
                         const isChecked = selectedTables.includes(t.name);
                         return (
                           <label
                             key={t.name}
-                            className="flex items-center justify-between p-2 rounded-lg bg-[#131316] hover:bg-[#1A1A1E] cursor-pointer text-xs transition-colors"
+                            className="flex items-center justify-between p-2 rounded-lg bg-slate hover:bg-elevated cursor-pointer text-xs transition-colors"
                           >
                             <div className="flex items-center gap-2">
                               <input
@@ -716,11 +716,11 @@ export default function ConnectorsPage() {
                                     setSelectedTables(selectedTables.filter((x) => x !== t.name));
                                   }
                                 }}
-                                className="rounded text-[#C8F432] focus:ring-0"
+                                className="rounded text-primary focus:ring-0"
                               />
-                              <span className="font-semibold text-white">{t.name}</span>
+                              <span className="font-semibold text-fg">{t.name}</span>
                             </div>
-                            <span className="text-[10px] text-[#71717A] font-mono">
+                            <span className="text-[10px] text-subtle font-mono">
                               {t.columns.length} columns (sensitive excluded)
                             </span>
                           </label>
@@ -729,15 +729,15 @@ export default function ConnectorsPage() {
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] flex items-center gap-2 text-xs text-[#A1A1AA]">
-                    <Lock className="w-4 h-4 text-[#C8F432] shrink-0" />
+                  <div className="p-3 rounded-xl bg-elevated border border-steel flex items-center gap-2 text-xs text-muted">
+                    <Lock className="w-4 h-4 text-primary shrink-0" />
                     <span>Credentials will be encrypted with AES-256-GCM envelope vault key.</span>
                   </div>
 
                   <div className="pt-4 flex items-center justify-between">
                     <button
                       onClick={() => setWizardStep(3)}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 text-white/70 hover:text-white text-xs"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-fg/5 text-fg/70 hover:text-fg text-xs"
                     >
                       <ArrowLeft className="w-4 h-4" />
                       <span>Back</span>
@@ -745,7 +745,7 @@ export default function ConnectorsPage() {
                     <button
                       disabled={saving || selectedTables.length === 0}
                       onClick={handleSaveConnector}
-                      className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#d8fc52] disabled:opacity-50"
+                      className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover disabled:opacity-50"
                     >
                       {saving ? (
                         <>
@@ -766,24 +766,24 @@ export default function ConnectorsPage() {
         {/* Sync History Modal */}
         {historyModalOpen && (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-[#131316] border border-[#1E1E22] rounded-3xl max-w-2xl w-full p-6 space-y-4 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-[#1E1E22] pb-3">
+            <div className="bg-slate border border-graphite rounded-3xl max-w-2xl w-full p-6 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-graphite pb-3">
                 <div>
-                  <h3 className="font-heading font-bold text-base text-white">
+                  <h3 className="font-heading font-bold text-base text-fg">
                     Sync History: {activeConnectorName}
                   </h3>
-                  <p className="text-xs text-[#71717A]">Past synchronizations, status, and versioning diffs.</p>
+                  <p className="text-xs text-subtle">Past synchronizations, status, and versioning diffs.</p>
                 </div>
                 <button
                   onClick={() => setHistoryModalOpen(false)}
-                  className="p-1 rounded-lg text-[#71717A] hover:text-white hover:bg-white/10"
+                  className="p-1 rounded-lg text-subtle hover:text-fg hover:bg-fg/10"
                 >
                   ✕
                 </button>
               </div>
 
               {historyRuns.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[#71717A] font-mono">
+                <div className="py-12 text-center text-xs text-subtle font-mono">
                   No sync runs recorded yet.
                 </div>
               ) : (
@@ -791,11 +791,11 @@ export default function ConnectorsPage() {
                   {historyRuns.map((run) => (
                     <div
                       key={run.id}
-                      className="p-3 rounded-xl bg-[#1A1A1E] border border-[#2A2A30] flex items-center justify-between text-xs"
+                      className="p-3 rounded-xl bg-elevated border border-steel flex items-center justify-between text-xs"
                     >
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-semibold text-white">Run #{run.id}</span>
+                          <span className="font-mono font-semibold text-fg">Run #{run.id}</span>
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-mono ${
                               run.status === "completed"
@@ -808,7 +808,7 @@ export default function ConnectorsPage() {
                             {run.status}
                           </span>
                         </div>
-                        <div className="text-[10px] text-[#71717A] font-mono">
+                        <div className="text-[10px] text-subtle font-mono">
                           Started: {new Date(run.started_at).toLocaleString()}
                         </div>
                       </div>
@@ -817,7 +817,7 @@ export default function ConnectorsPage() {
                         <span className="text-emerald-400">+{run.stats?.added || 0}</span>
                         <span className="text-amber-400">~{run.stats?.changed || 0}</span>
                         <span className="text-red-400">-{run.stats?.removed || 0}</span>
-                        <span className="text-[#71717A]">={run.stats?.unchanged || 0}</span>
+                        <span className="text-subtle">={run.stats?.unchanged || 0}</span>
                       </div>
                     </div>
                   ))}

@@ -199,7 +199,7 @@ export default function PipelinePage() {
               <select
                 value={selectedGoal}
                 onChange={(e) => setSelectedGoal(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-obsidian border border-graphite text-xs text-fg focus:border-electric focus:outline-none"
+                className="w-full px-3 py-2 rounded-lg bg-obsidian border border-graphite text-xs text-fg focus:border-primary focus:outline-none"
               >
                 <option value="qa">qa (Exact extraction &amp; low hallucination)</option>
                 <option value="search">search (Broad retrieval recall)</option>
@@ -235,7 +235,7 @@ export default function PipelinePage() {
             <button
               type="submit"
               disabled={analyzing || selectedSourceIds.length === 0}
-              className="px-6 py-2.5 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black font-bold text-xs transition-all disabled:opacity-50 flex items-center gap-2 shadow-[0_0_12px_rgba(200,244,50,0.15)] cursor-pointer"
+              className="px-6 py-2.5 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground font-bold text-xs transition-all disabled:opacity-50 flex items-center gap-2 shadow-[0_0_12px_rgb(var(--primary)/0.15)] cursor-pointer"
             >
               <Sparkles className="w-4 h-4" />
               <span>{analyzing ? "Evaluating Priors..." : "Analyze & Recommend"}</span>
@@ -286,14 +286,14 @@ export default function PipelinePage() {
                       type="checkbox"
                       checked={buildIndexChecked}
                       onChange={(e) => setBuildIndexChecked(e.target.checked)}
-                      className="rounded bg-obsidian border-graphite text-electric focus:ring-0"
+                      className="rounded bg-obsidian border-graphite text-primary focus:ring-0"
                     />
                     <span>Re-index KB</span>
                   </label>
                   <button
                     onClick={handleApply}
                     disabled={actionLoading}
-                    className="px-5 py-2 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black font-semibold text-xs shadow-subtle cursor-pointer"
+                    className="px-5 py-2 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground font-semibold text-xs shadow-subtle cursor-pointer"
                   >
                     Apply Recommendation
                   </button>
@@ -379,7 +379,7 @@ export default function PipelinePage() {
                       <span className="font-heading font-semibold text-xs text-fg">
                         {rf.name}
                       </span>
-                      <span className="text-xs font-mono text-electric">
+                      <span className="text-xs font-mono text-primary">
                         &rarr; {rf.effect}
                       </span>
                     </div>
@@ -452,7 +452,7 @@ export default function PipelinePage() {
                   <tr key={d.field} className="hover:bg-slate/30">
                     <td className="py-3 px-4 text-fg font-medium">{d.field}</td>
                     <td className="py-3 px-4 text-muted">{JSON.stringify(d.a)}</td>
-                    <td className="py-3 px-4 text-electric font-semibold">{JSON.stringify(d.b)}</td>
+                    <td className="py-3 px-4 text-primary font-semibold">{JSON.stringify(d.b)}</td>
                     <td className="py-3 px-4 text-amber">{d.rules.join(", ")}</td>
                   </tr>
                 ))}
@@ -467,7 +467,7 @@ export default function PipelinePage() {
         <div className="rounded-card border border-graphite bg-carbon p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <GitBranch className="w-5 h-5 text-electric" />
+              <GitBranch className="w-5 h-5 text-primary" />
               <h3 className="font-heading font-semibold text-base text-fg">
                 Architecture Graph (Config #{selectedConfigForGraph})
               </h3>
@@ -483,7 +483,7 @@ export default function PipelinePage() {
                     onClick={() => loadGraph(c.id)}
                     className={`px-2.5 py-1 rounded text-xs font-mono transition-colors ${
                       selectedConfigForGraph === c.id
-                        ? "bg-electric text-black font-semibold"
+                        ? "bg-primary text-primary-foreground font-semibold"
                         : "bg-slate text-muted hover:text-fg"
                     }`}
                   >

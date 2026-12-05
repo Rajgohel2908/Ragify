@@ -12,7 +12,7 @@ import Footer from "@/components/landing/Footer";
 
 export default function HomePage() {
   return (
-    <div className="relative w-full min-h-screen bg-[#080808] text-[#F5F5F0] overflow-x-hidden selection:bg-[#C8F432] selection:text-black">
+    <div className="relative w-full min-h-screen bg-obsidian text-fg overflow-x-hidden selection:bg-primary selection:text-primary-foreground">
       <Navbar />
       <Hero />
       <SocialProof />

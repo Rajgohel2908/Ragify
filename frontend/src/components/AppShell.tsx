@@ -26,7 +26,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (isStandalone) {
     return (
-      <div className="min-h-screen bg-[#080808] text-[#F5F5F0] selection:bg-[#C8F432] selection:text-black overflow-x-hidden">
+      <div className="min-h-screen bg-obsidian text-fg selection:bg-primary selection:text-primary-foreground overflow-x-hidden">
         {children}
       </div>
     );

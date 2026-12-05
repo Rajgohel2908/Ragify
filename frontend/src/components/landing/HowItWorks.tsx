@@ -16,16 +16,16 @@ import { FileUp, Cpu, Sparkles, Check, ArrowRight } from "lucide-react";
 function IngestionProgress() {
   return (
     <div className="mt-4 space-y-2">
-      <div className="flex items-center justify-between text-[11px] font-mono text-white/50">
-        <span className="flex items-center gap-1.5 text-[#C8F432]">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#C8F432] animate-pulse" />
+      <div className="flex items-center justify-between text-[11px] font-mono text-fg/50">
+        <span className="flex items-center gap-1.5 text-primary">
+          <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
           Content Extraction
         </span>
         <span>100% Processed</span>
       </div>
-      <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden relative">
+      <div className="h-2 w-full rounded-full bg-fg/10 overflow-hidden relative">
         <motion.div
-          className="h-full rounded-full bg-[#C8F432]"
+          className="h-full rounded-full bg-primary"
           initial={{ width: "0%" }}
           animate={{ width: "100%" }}
           transition={{
@@ -36,9 +36,9 @@ function IngestionProgress() {
           }}
         />
       </div>
-      <div className="flex gap-2 text-[10px] font-mono text-white/40">
-        <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10">school_policy.pdf</span>
-        <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10">34,120 words</span>
+      <div className="flex gap-2 text-[10px] font-mono text-fg/40">
+        <span className="px-1.5 py-0.5 rounded bg-fg/[0.06] border border-fg/10">school_policy.pdf</span>
+        <span className="px-1.5 py-0.5 rounded bg-fg/[0.06] border border-fg/10">34,120 words</span>
       </div>
     </div>
   );
@@ -62,7 +62,7 @@ function EmbeddingTelemetry() {
         {barHeights.map((heights, i) => (
           <motion.div
             key={i}
-            className="w-1.5 rounded-full bg-[#C8F432]"
+            className="w-1.5 rounded-full bg-primary"
             animate={{ height: heights.map((h) => `${h}px`) }}
             transition={{
               duration: 1.4,
@@ -74,13 +74,13 @@ function EmbeddingTelemetry() {
           />
         ))}
         <div className="ml-3 flex flex-col justify-end">
-          <span className="text-xs font-mono text-white/80 font-medium">Smart Semantic Indexing</span>
-          <span className="text-[10px] font-mono text-[#C8F432]">Instant Neural Search</span>
+          <span className="text-xs font-mono text-fg/80 font-medium">Smart Semantic Indexing</span>
+          <span className="text-[10px] font-mono text-primary">Instant Neural Search</span>
         </div>
       </div>
-      <div className="flex items-center justify-between text-[11px] font-mono text-white/40 pt-1 border-t border-white/5">
+      <div className="flex items-center justify-between text-[11px] font-mono text-fg/40 pt-1 border-t border-fg/5">
         <span>Knowledge Space</span>
-        <span className="text-white/70">84 sections ready</span>
+        <span className="text-fg/70">84 sections ready</span>
       </div>
     </div>
   );
@@ -110,12 +110,12 @@ function SynthesisPreview() {
   }, []);
 
   return (
-    <div className="mt-4 rounded-xl bg-black/40 border border-white/10 px-3.5 py-3">
-      <p className="text-xs font-mono text-white/90 min-h-[1.5rem] leading-relaxed">
+    <div className="mt-4 rounded-xl bg-obsidian/40 border border-fg/10 px-3.5 py-3">
+      <p className="text-xs font-mono text-fg/90 min-h-[1.5rem] leading-relaxed">
         {displayed}
         {!done && (
           <motion.span
-            className="inline-block w-[2px] h-3.5 bg-[#C8F432] ml-1 align-middle"
+            className="inline-block w-[2px] h-3.5 bg-primary ml-1 align-middle"
             animate={{ opacity: [1, 0] }}
             transition={{ duration: 0.4, repeat: Infinity, repeatType: "mirror" }}
           />
@@ -125,7 +125,7 @@ function SynthesisPreview() {
         <motion.div
           initial={{ opacity: 0, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
-          className="mt-2 flex items-center justify-between text-[10px] font-mono text-[#C8F432] pt-2 border-t border-white/5"
+          className="mt-2 flex items-center justify-between text-[10px] font-mono text-primary pt-2 border-t border-fg/5"
         >
           <span>100% Grounded</span>
           <span>Instant Response</span>
@@ -151,7 +151,7 @@ function StepNode({
       <AnimatePresence>
         {active && (
           <motion.div
-            className="absolute inset-0 rounded-full border-2 border-[#C8F432]/60"
+            className="absolute inset-0 rounded-full border-2 border-primary/60"
             initial={{ scale: 0.8, opacity: 0 }}
             animate={{ scale: [1, 1.8], opacity: [0.7, 0] }}
             transition={{
@@ -165,22 +165,22 @@ function StepNode({
 
       {/* Circle Button with Squash and Stretch (Spring Physics with Overshoot) */}
       <motion.div
-        className="w-10 h-10 rounded-full flex items-center justify-center font-heading font-bold text-sm shadow-xl border border-white/10"
+        className="w-10 h-10 rounded-full flex items-center justify-center font-heading font-bold text-sm shadow-xl border border-fg/10"
         initial={false}
         animate={
           active
             ? {
                 scale: 1.05,
-                backgroundColor: "#C8F432",
-                color: "#080808",
-                borderColor: "#C8F432",
-                boxShadow: "0 0 20px rgba(200, 244, 50, 0.5)",
+                backgroundColor: "var(--color-primary)",
+                color: "#FFFFFF",
+                borderColor: "var(--color-primary)",
+                boxShadow: "0 0 20px rgb(var(--primary) / 0.5)",
               }
             : {
                 scale: 0.92,
-                backgroundColor: "rgba(255,255,255,0.06)",
-                color: "rgba(245,245,240,0.4)",
-                borderColor: "rgba(255,255,255,0.1)",
+                backgroundColor: "rgb(var(--foreground) / 0.06)",
+                color: "rgb(var(--foreground) / 0.4)",
+                borderColor: "rgb(var(--foreground) / 0.1)",
                 boxShadow: "none",
               }
         }
@@ -233,15 +233,15 @@ function StepCard({
 
   return (
     <motion.div
-      className={`group relative bg-[#0D0D0D]/95 border rounded-2xl p-6 md:p-7 max-w-md w-full transition-all duration-300 shadow-[0_12px_40px_rgba(0,0,0,0.6)] before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/20 before:to-transparent ${
+      className={`group relative bg-carbon/95 border rounded-2xl p-6 md:p-7 max-w-md w-full transition-all duration-300 shadow-[0_12px_40px_rgb(var(--shadow-color)/calc(0.6*var(--shadow-strength)))] before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-fg/20 before:to-transparent ${
         active
-          ? "border-[#C8F432]/40 shadow-[0_0_30px_rgba(200,244,50,0.1)]"
-          : "border-white/10 opacity-60"
+          ? "border-primary/40 shadow-[0_0_30px_rgb(var(--primary)/0.1)]"
+          : "border-fg/10 opacity-60"
       }`}
       whileHover={{
         y: -5,
         scale: 1.01,
-        borderColor: "rgba(200,244,50,0.5)",
+        borderColor: "rgb(var(--primary)/0.5)",
         opacity: 1,
       }}
       whileTap={{ scale: 0.98 }} // Squash & Stretch
@@ -250,19 +250,19 @@ function StepCard({
       {/* Icon + Step Title + Number */}
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-white text-black flex items-center justify-center shadow-md">
-            <Icon className="w-4 h-4 text-black" strokeWidth={2} />
+          <div className="w-9 h-9 rounded-xl bg-fg text-obsidian flex items-center justify-center shadow-md">
+            <Icon className="w-4 h-4 text-obsidian" strokeWidth={2} />
           </div>
-          <h3 className="font-heading font-bold text-lg text-white">
+          <h3 className="font-heading font-bold text-lg text-fg">
             {step.title}
           </h3>
         </div>
-        <span className="font-mono text-xs text-white/30 font-semibold group-hover:text-[#C8F432] transition-colors">
+        <span className="font-mono text-xs text-fg/30 font-semibold group-hover:text-primary transition-colors">
           {step.stepNumber}
         </span>
       </div>
 
-      <p className="text-sm text-white/60 font-body leading-relaxed">
+      <p className="text-sm text-fg/60 font-body leading-relaxed">
         {step.description}
       </p>
 
@@ -356,9 +356,9 @@ export default function HowItWorks() {
   }, [scrollYProgress]);
 
   return (
-    <section id="how-it-works" className="relative py-24 overflow-hidden bg-[#080808] border-t border-white/5">
+    <section id="how-it-works" className="relative py-24 overflow-hidden bg-obsidian border-t border-fg/5">
       {/* Background ambient spotlight */}
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_70%_50%_at_50%_50%,rgba(200,244,50,0.03),transparent)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_70%_50%_at_50%_50%,rgb(var(--primary)/0.03),transparent)]" />
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 relative z-10">
         {/* Section header (Principle 3: Staging the Focus) */}
@@ -369,14 +369,14 @@ export default function HowItWorks() {
           viewport={{ once: true, margin: "-80px" }}
           transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
         >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] border border-white/10 text-white/70 text-xs font-mono mb-4">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#C8F432]" />
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-fg/[0.05] border border-fg/10 text-fg/70 text-xs font-mono mb-4">
+            <span className="w-1.5 h-1.5 rounded-full bg-primary" />
             STEP-BY-STEP PIPELINE
           </div>
-          <h2 className="text-3xl md:text-4xl font-heading font-bold text-white tracking-tight">
+          <h2 className="text-3xl md:text-4xl font-heading font-bold text-fg tracking-tight">
             How LOCUS indexes knowledge
           </h2>
-          <p className="mt-3 text-white/50 font-body text-sm md:text-base leading-relaxed">
+          <p className="mt-3 text-fg/50 font-body text-sm md:text-base leading-relaxed">
             Three deterministic stages: from raw heterogeneous documents to citation-backed intelligence.
           </p>
         </motion.div>
@@ -386,14 +386,14 @@ export default function HowItWorks() {
           {/* Timeline track */}
           <div className="absolute left-[24px] md:left-1/2 md:-translate-x-1/2 top-4 bottom-4 w-[2px]">
             {/* Background track */}
-            <div className="absolute inset-0 bg-white/10 rounded-full" />
+            <div className="absolute inset-0 bg-fg/10 rounded-full" />
 
-            {/* Active lime line with glow */}
+            {/* Active burgundy line with glow */}
             <motion.div
-              className="absolute top-0 left-0 w-full rounded-full bg-[#C8F432]"
+              className="absolute top-0 left-0 w-full rounded-full bg-primary"
               style={{
                 height: lineHeight,
-                boxShadow: "0 0 12px #C8F432",
+                boxShadow: "0 0 12px rgb(var(--primary))",
               }}
             />
           </div>

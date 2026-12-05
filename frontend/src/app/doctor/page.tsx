@@ -187,7 +187,7 @@ export default function DoctorPage() {
       {/* Top Bar */}
       <div className="min-h-16 py-3 px-4 sm:px-6 border-b border-graphite bg-carbon flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded bg-electric/10 border border-electric/30 flex items-center justify-center text-electric shrink-0">
+          <div className="w-8 h-8 rounded bg-primary/10 border border-primary/30 flex items-center justify-center text-primary shrink-0">
             <Activity className="w-4 h-4" />
           </div>
           <div>
@@ -203,7 +203,7 @@ export default function DoctorPage() {
             <select
               value={activeReport?.id || ""}
               onChange={(e) => handleSelectReport(Number(e.target.value))}
-              className="bg-slate border border-graphite rounded px-3 py-1.5 text-fg text-xs focus:outline-none focus:border-electric w-full sm:w-auto"
+              className="bg-slate border border-graphite rounded px-3 py-1.5 text-fg text-xs focus:outline-none focus:border-primary w-full sm:w-auto"
             >
               {reports.map((rep) => (
                 <option key={rep.id} value={rep.id}>
@@ -223,7 +223,7 @@ export default function DoctorPage() {
               ? "bg-crimson/10 border-crimson/30 text-crimson"
               : notification.type === "success"
               ? "bg-emerald/10 border-emerald/30 text-emerald"
-              : "bg-electric/10 border-electric/30 text-electric"
+              : "bg-primary/10 border-primary/30 text-primary"
           }`}
         >
           <span>{notification.msg}</span>
@@ -253,7 +253,7 @@ export default function DoctorPage() {
                   }}
                   className={`px-3 py-1.5 rounded text-xs flex items-center gap-2 transition-colors ${
                     isSelected
-                      ? "bg-electric/20 text-electric border border-electric/50 font-bold"
+                      ? "bg-primary/20 text-primary border border-primary/50 font-bold"
                       : "bg-slate border border-graphite text-muted hover:text-fg"
                   }`}
                 >
@@ -261,7 +261,7 @@ export default function DoctorPage() {
                     type="checkbox"
                     checked={isSelected}
                     readOnly
-                    className="accent-electric pointer-events-none"
+                    className="accent-primary pointer-events-none"
                   />
                   <span>Run #{r.id}: {r.name}</span>
                   <span className="text-[10px] text-muted">({r.variant.strategy})</span>
@@ -272,7 +272,7 @@ export default function DoctorPage() {
             <button
               onClick={handleAnalyze}
               disabled={analyzing || selectedRunIds.length === 0}
-              className="ml-auto px-4 py-2 bg-electric hover:bg-electric/90 text-obsidian font-bold rounded flex items-center gap-2 transition-colors disabled:opacity-50 text-xs"
+              className="ml-auto px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded flex items-center gap-2 transition-colors disabled:opacity-50 text-xs"
             >
               {analyzing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               <span>{analyzing ? "Running Doctor Engine..." : `Diagnose Selected (${selectedRunIds.length})`}</span>
@@ -292,8 +292,8 @@ export default function DoctorPage() {
               <div className="flex items-center gap-2 text-[11px] text-muted">
                 <span>Evidence Levels:</span>
                 <span className="px-2 py-0.5 rounded bg-blue-600 text-white font-bold">observed</span>
-                <span className="px-2 py-0.5 rounded border border-electric text-electric">counterfactual</span>
-                <span className="px-2 py-0.5 rounded bg-emerald text-obsidian font-bold">measured_effect</span>
+                <span className="px-2 py-0.5 rounded border border-primary text-primary">counterfactual</span>
+                <span className="px-2 py-0.5 rounded bg-emerald text-black font-bold">measured_effect</span>
                 <span className="px-2 py-0.5 rounded bg-amber/20 text-amber border border-amber/40">hypothesis</span>
               </div>
             </div>
@@ -320,7 +320,7 @@ export default function DoctorPage() {
                               ? "bg-crimson/20 text-crimson border border-crimson/40"
                               : f.severity === "warning"
                               ? "bg-amber/20 text-amber border border-amber/40"
-                              : "bg-electric/15 text-electric border border-electric/30"
+                              : "bg-primary/15 text-primary border border-primary/30"
                           }`}
                         >
                           {f.severity}
@@ -339,12 +339,12 @@ export default function DoctorPage() {
                           </span>
                         )}
                         {f.evidence_level === "counterfactual" && (
-                          <span className="px-2.5 py-0.5 rounded text-[10px] font-bold border border-electric text-electric bg-transparent">
+                          <span className="px-2.5 py-0.5 rounded text-[10px] font-bold border border-primary text-primary bg-transparent">
                             counterfactual
                           </span>
                         )}
                         {f.evidence_level === "measured_effect" && (
-                          <span className="px-2.5 py-0.5 rounded text-[10px] font-bold bg-emerald text-obsidian">
+                          <span className="px-2.5 py-0.5 rounded text-[10px] font-bold bg-emerald text-black">
                             measured_effect
                           </span>
                         )}
@@ -366,7 +366,7 @@ export default function DoctorPage() {
                               : f.status === "verified_regression"
                               ? "bg-crimson/20 text-crimson border border-crimson/50"
                               : f.status === "applied"
-                              ? "bg-electric/20 text-electric border border-electric/50"
+                              ? "bg-primary/20 text-primary border border-primary/50"
                               : f.status === "approved"
                               ? "bg-emerald/15 text-emerald"
                               : f.status === "rejected"
@@ -399,7 +399,7 @@ export default function DoctorPage() {
                     {/* Expected Effect & Cost Note */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                       <div className="p-3 rounded bg-slate/30 border border-graphite space-y-1">
-                        <span className="font-bold text-electric">Expected Effect:</span>
+                        <span className="font-bold text-primary">Expected Effect:</span>
                         <p className="text-fg/90">{f.expected_effect}</p>
                       </div>
 
@@ -413,7 +413,7 @@ export default function DoctorPage() {
                     {hasCounterfactual && sweep.length > 0 && (
                       <div className="p-4 rounded-lg bg-obsidian border border-graphite space-y-3">
                         <div className="flex items-center justify-between border-b border-graphite/60 pb-2">
-                          <span className="font-bold text-electric text-xs">
+                          <span className="font-bold text-primary text-xs">
                             Threshold Counterfactual Sweep (Unsafe Rate vs False Refusal Rate)
                           </span>
                           <span className="text-[10px] text-muted font-mono">
@@ -425,15 +425,15 @@ export default function DoctorPage() {
                         <div className="py-2">
                           <svg viewBox="0 0 500 140" className="w-full h-36 bg-carbon/50 rounded border border-graphite">
                             {/* Grid lines */}
-                            <line x1="40" y1="20" x2="480" y2="20" stroke="#2a2e39" strokeDasharray="2,2" />
-                            <line x1="40" y1="70" x2="480" y2="70" stroke="#2a2e39" strokeDasharray="2,2" />
-                            <line x1="40" y1="120" x2="480" y2="120" stroke="#2a2e39" />
-                            <line x1="40" y1="20" x2="40" y2="120" stroke="#2a2e39" />
+                            <line x1="40" y1="20" x2="480" y2="20" className="stroke-graphite" strokeDasharray="2,2" />
+                            <line x1="40" y1="70" x2="480" y2="70" className="stroke-graphite" strokeDasharray="2,2" />
+                            <line x1="40" y1="120" x2="480" y2="120" className="stroke-graphite" />
+                            <line x1="40" y1="20" x2="40" y2="120" className="stroke-graphite" />
 
                             {/* Y axis labels */}
-                            <text x="32" y="24" fill="#8892b0" fontSize="9" textAnchor="end">1.0</text>
-                            <text x="32" y="74" fill="#8892b0" fontSize="9" textAnchor="end">0.5</text>
-                            <text x="32" y="124" fill="#8892b0" fontSize="9" textAnchor="end">0.0</text>
+                            <text x="32" y="24" className="fill-subtle" fontSize="9" textAnchor="end">1.0</text>
+                            <text x="32" y="74" className="fill-subtle" fontSize="9" textAnchor="end">0.5</text>
+                            <text x="32" y="124" className="fill-subtle" fontSize="9" textAnchor="end">0.0</text>
 
                             {/* Polylines for unsafe rate (crimson) and false refusal rate (amber) */}
                             {(() => {
@@ -459,12 +459,12 @@ export default function DoctorPage() {
 
                               return (
                                 <g>
-                                  <polyline fill="none" stroke="#ff4d4f" strokeWidth="2" points={pointsUnsafe} />
-                                  <polyline fill="none" stroke="#faad14" strokeWidth="2" points={pointsFR} />
+                                  <polyline fill="none" className="stroke-crimson" strokeWidth="2" points={pointsUnsafe} />
+                                  <polyline fill="none" className="stroke-amber" strokeWidth="2" points={pointsFR} />
                                   {/* Optimal threshold indicator vertical line */}
-                                  <line x1={optX} y1="20" x2={optX} y2="120" stroke="#00f0ff" strokeWidth="1.5" strokeDasharray="3,3" />
-                                  <circle cx={optX} cy="70" r="4" fill="#00f0ff" />
-                                  <text x={optX + 4} y="40" fill="#00f0ff" fontSize="9" fontWeight="bold">Optimal t*</text>
+                                  <line x1={optX} y1="20" x2={optX} y2="120" className="stroke-primary" strokeWidth="1.5" strokeDasharray="3,3" />
+                                  <circle cx={optX} cy="70" r="4" className="fill-primary" />
+                                  <text x={optX + 4} y="40" className="fill-[color:var(--color-primary-text)]" fontSize="9" fontWeight="bold">Optimal t*</text>
                                 </g>
                               );
                             })()}
@@ -577,7 +577,7 @@ export default function DoctorPage() {
                         <button
                           onClick={() => handleApply(f.id)}
                           disabled={isLoading || Object.keys(f.proposed_patch || {}).length === 0}
-                          className="px-4 py-1.5 bg-electric hover:bg-electric/90 text-obsidian rounded flex items-center gap-1.5 font-bold transition-colors disabled:opacity-50"
+                          className="px-4 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded flex items-center gap-1.5 font-bold transition-colors disabled:opacity-50"
                         >
                           {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Layers className="w-3.5 h-3.5" />}
                           <span>Apply Patch to Pipeline</span>
@@ -588,7 +588,7 @@ export default function DoctorPage() {
                         <button
                           onClick={() => handleVerify(f.id)}
                           disabled={isLoading}
-                          className="px-4 py-1.5 bg-emerald hover:bg-emerald/90 text-obsidian rounded flex items-center gap-1.5 font-bold transition-colors disabled:opacity-50"
+                          className="px-4 py-1.5 bg-emerald hover:bg-emerald/90 text-black rounded flex items-center gap-1.5 font-bold transition-colors disabled:opacity-50"
                         >
                           {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                           <span>Verify Patch (Run Benchmark Suite)</span>
@@ -597,7 +597,7 @@ export default function DoctorPage() {
 
                       {isLoading && (
                         <div className="flex items-center gap-2 text-muted text-xs ml-2">
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-electric" />
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-primary" />
                           <span>Processing patch lifecycle...</span>
                         </div>
                       )}
@@ -624,7 +624,7 @@ export default function DoctorPage() {
                 <div className="p-4 bg-obsidian border-t border-graphite space-y-2 text-xs">
                   {Object.entries(notFiredReasons).map(([ruleId, reason]) => (
                     <div key={ruleId} className="flex items-start gap-3 p-2 rounded bg-carbon border border-graphite/40">
-                      <span className="font-mono text-electric font-bold w-12 flex-shrink-0">{ruleId}:</span>
+                      <span className="font-mono text-primary font-bold w-12 flex-shrink-0">{ruleId}:</span>
                       <span className="text-muted/90">{reason}</span>
                     </div>
                   ))}

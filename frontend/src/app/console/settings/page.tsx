@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Users, UserPlus, Trash2, AlertTriangle, Loader2, CheckCircle2, ShieldAlert } from "lucide-react";
+import { Users, UserPlus, Trash2, AlertTriangle, Loader2, CheckCircle2, ShieldAlert, Palette } from "lucide-react";
+import ThemeSwitcher from "@/components/ThemeSwitcher";
 import { authFetch, getMe, AuthMeResponse } from "@/lib/auth";
 
 interface MemberItem {
@@ -116,7 +117,7 @@ export default function SettingsPage() {
 
   if (loading) {
     return (
-      <div className="p-12 text-center text-[#C8F432] flex justify-center">
+      <div className="p-12 text-center text-primary flex justify-center">
         <Loader2 className="w-6 h-6 animate-spin" />
       </div>
     );
@@ -125,36 +126,36 @@ export default function SettingsPage() {
   return (
     <div className="max-w-4xl mx-auto space-y-8">
       <div>
-        <h1 className="text-xl font-heading font-bold text-white tracking-tight">
+        <h1 className="text-xl font-heading font-bold text-fg tracking-tight">
           Workspace Settings
         </h1>
-        <p className="text-xs text-[#A1A1AA] mt-1">
+        <p className="text-xs text-muted mt-1">
           Manage workspace members, role permissions, and workspace lifecycle.
         </p>
       </div>
 
       {/* 1. Members List */}
-      <div className="p-6 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-4 shadow-card">
-        <div className="flex items-center justify-between border-b border-[#1E1E22] pb-3">
+      <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-4 shadow-card">
+        <div className="flex items-center justify-between border-b border-graphite pb-3">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#C8F432]" />
-            <h2 className="text-sm font-heading font-semibold text-white">
+            <Users className="w-4 h-4 text-primary" />
+            <h2 className="text-sm font-heading font-semibold text-fg">
               Team Members ({members.length})
             </h2>
           </div>
         </div>
 
-        <div className="divide-y divide-[#1E1E22] text-xs">
+        <div className="divide-y divide-graphite text-xs">
           {members.map((m) => (
             <div key={m.user_id} className="py-3 flex items-center justify-between">
               <div>
-                <span className="font-medium text-white block">
+                <span className="font-medium text-fg block">
                   {m.display_name || m.email}
                 </span>
-                <span className="text-[11px] text-[#71717A]">{m.email}</span>
+                <span className="text-[11px] text-subtle">{m.email}</span>
               </div>
               <div className="flex items-center gap-3">
-                <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono bg-[#131316] border border-[#1E1E22] text-[#A1A1AA]">
+                <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono bg-slate border border-graphite text-muted">
                   {m.role}
                 </span>
               </div>
@@ -165,16 +166,16 @@ export default function SettingsPage() {
 
       {/* 2. Invite Team Member */}
       {isOwner && (
-        <div className="p-6 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-4 shadow-card">
-          <div className="flex items-center gap-2 border-b border-[#1E1E22] pb-3">
-            <UserPlus className="w-4 h-4 text-[#C8F432]" />
-            <h2 className="text-sm font-heading font-semibold text-white">
+        <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-4 shadow-card">
+          <div className="flex items-center gap-2 border-b border-graphite pb-3">
+            <UserPlus className="w-4 h-4 text-primary" />
+            <h2 className="text-sm font-heading font-semibold text-fg">
               Invite Team Member
             </h2>
           </div>
 
           {inviteMsg && (
-            <div className="p-3 rounded-lg bg-[#131316] border border-[#1E1E22] text-xs text-[#C8F432] flex items-center gap-2">
+            <div className="p-3 rounded-lg bg-slate border border-graphite text-xs text-primary flex items-center gap-2">
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>{inviteMsg}</span>
             </div>
@@ -187,12 +188,12 @@ export default function SettingsPage() {
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
               placeholder="colleague@company.com"
-              className="flex-1 px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-xs text-white placeholder-[#52525B] focus:border-[#C8F432] outline-none"
+              className="flex-1 px-3 py-2 bg-input border border-graphite rounded-xl text-xs text-fg placeholder-faint focus:border-primary outline-none"
             />
             <select
               value={inviteRole}
               onChange={(e) => setInviteRole(e.target.value)}
-              className="px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-xs text-white focus:border-[#C8F432] outline-none"
+              className="px-3 py-2 bg-input border border-graphite rounded-xl text-xs text-fg focus:border-primary outline-none"
             >
               <option value="member">Member</option>
               <option value="admin">Admin</option>
@@ -201,7 +202,7 @@ export default function SettingsPage() {
             <button
               type="submit"
               disabled={inviting || !inviteEmail.trim()}
-              className="px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
               {inviting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Send Invite
@@ -209,6 +210,22 @@ export default function SettingsPage() {
           </form>
         </div>
       )}
+
+      {/* Appearance (personal preference, saved on this device) */}
+      <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-4 shadow-card">
+        <div className="flex items-center gap-2 border-b border-graphite pb-3">
+          <Palette className="w-4 h-4 text-primary" />
+          <h2 className="text-sm font-heading font-semibold text-fg">
+            Appearance
+          </h2>
+        </div>
+        <p className="text-xs text-muted">
+          Choose Light, Dark, or System to follow your device setting.
+        </p>
+        <div className="max-w-md">
+          <ThemeSwitcher variant="full" />
+        </div>
+      </div>
 
       {/* 3. Delete Workspace Section (Owner only) */}
       {isOwner && (
@@ -219,7 +236,7 @@ export default function SettingsPage() {
               Delete Workspace
             </h2>
           </div>
-          <p className="text-xs text-[#A1A1AA] leading-relaxed">
+          <p className="text-xs text-muted leading-relaxed">
             Deleting this workspace permanently removes all associated knowledge spaces, assistants, API keys, and indexed data. This action cannot be reversed.
           </p>
 
@@ -231,8 +248,8 @@ export default function SettingsPage() {
 
           <form onSubmit={handleDeleteWorkspace} className="space-y-3 pt-2">
             <div>
-              <label className="block text-[11px] text-[#A1A1AA] mb-1">
-                Type workspace slug <code className="text-white font-mono font-bold">{authData?.tenant?.slug}</code> to confirm:
+              <label className="block text-[11px] text-muted mb-1">
+                Type workspace slug <code className="text-fg font-mono font-bold">{authData?.tenant?.slug}</code> to confirm:
               </label>
               <input
                 type="text"
@@ -240,7 +257,7 @@ export default function SettingsPage() {
                 value={confirmSlug}
                 onChange={(e) => setConfirmSlug(e.target.value)}
                 placeholder={authData?.tenant?.slug}
-                className="w-full sm:w-80 px-3 py-2 bg-[#131316] border border-red-900/60 rounded-xl text-xs text-white font-mono focus:border-red-500 outline-none"
+                className="w-full sm:w-80 px-3 py-2 bg-input border border-red-900/60 rounded-xl text-xs text-fg font-mono focus:border-red-500 outline-none"
               />
             </div>
 

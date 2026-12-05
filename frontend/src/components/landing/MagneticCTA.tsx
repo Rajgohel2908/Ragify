@@ -28,7 +28,10 @@ function DotGrid() {
     const offset = offsetRef.current;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "rgba(255,255,255,0.04)";
+    const fgChannels = getComputedStyle(document.documentElement)
+      .getPropertyValue("--foreground")
+      .trim() || "245 245 245";
+    ctx.fillStyle = `rgb(${fgChannels} / 0.04)`;
 
     const spacing = 40;
     const dotR = 1.2;
@@ -83,15 +86,15 @@ export default function MagneticCTA() {
   }, []);
 
   return (
-    <section id="get-started" className="relative w-full py-32 overflow-hidden bg-[#080808]">
+    <section id="get-started" className="relative w-full py-32 overflow-hidden bg-obsidian">
       <DotGrid />
 
       {/* Atmospheric Focus Glow */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[350px] bg-[radial-gradient(circle_at_center,rgba(200,244,50,0.12)_0%,transparent_65%)] blur-3xl pointer-events-none" />
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[350px] bg-[radial-gradient(circle_at_center,rgb(var(--primary)/0.12)_0%,transparent_65%)] blur-3xl pointer-events-none" />
 
       <div className="relative z-10 flex flex-col items-center text-center px-6">
         <motion.h2
-          className="font-heading text-4xl md:text-5xl lg:text-6xl font-bold text-white max-w-2xl tracking-tight leading-[1.1]"
+          className="font-heading text-4xl md:text-5xl lg:text-6xl font-bold text-fg max-w-2xl tracking-tight leading-[1.1]"
           initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
@@ -101,7 +104,7 @@ export default function MagneticCTA() {
         </motion.h2>
 
         <motion.p
-          className="mt-5 text-white/50 font-body text-base md:text-lg max-w-lg"
+          className="mt-5 text-fg/50 font-body text-base md:text-lg max-w-lg"
           initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
@@ -137,7 +140,7 @@ export default function MagneticCTA() {
               stiffness: 350,
               damping: 18,
             }}
-            className="group relative bg-[#C8F432] text-black px-9 py-4.5 rounded-full text-base md:text-lg font-semibold font-body cursor-pointer select-none shadow-[0_0_35px_rgba(200,244,50,0.4)] hover:brightness-105 active:brightness-95 transition-all flex items-center gap-2.5 overflow-hidden"
+            className="group relative bg-primary text-primary-foreground px-9 py-4.5 rounded-full text-base md:text-lg font-semibold font-body cursor-pointer select-none shadow-[0_0_35px_rgb(var(--primary)/0.4)] hover:brightness-105 active:brightness-95 transition-all flex items-center gap-2.5 overflow-hidden"
           >
             <span>Start Building — Free</span>
             {/* Principle 2: Anticipation arrow recoil & jump */}
@@ -155,7 +158,7 @@ export default function MagneticCTA() {
         {/* Principle 14: Bigger Hit Area on Link */}
         <motion.a
           href="/login"
-          className="relative mt-7 text-sm font-mono text-white/50 hover:text-white transition-colors duration-150 p-2 -m-2"
+          className="relative mt-7 text-sm font-mono text-fg/50 hover:text-fg transition-colors duration-150 p-2 -m-2"
           initial={{ opacity: 0 }}
           whileInView={{ opacity: 1 }}
           viewport={{ once: true }}

@@ -119,10 +119,10 @@ export default function ApiKeysPage() {
     <div className="max-w-6xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-xl font-heading font-bold text-white tracking-tight">
+          <h1 className="text-xl font-heading font-bold text-fg tracking-tight">
             API Keys
           </h1>
-          <p className="text-xs text-[#A1A1AA] mt-1">
+          <p className="text-xs text-muted mt-1">
             Publishable client-side tokens and secret server-side credentials with atomic rate limiting.
           </p>
         </div>
@@ -132,7 +132,7 @@ export default function ApiKeysPage() {
             setRevealedKey(null);
             setCreateModalOpen(true);
           }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-colors"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
           Create API Key
@@ -142,12 +142,12 @@ export default function ApiKeysPage() {
       {/* Reveal Modal / Create Modal */}
       {createModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-[#0E0E10] border border-[#1E1E22] rounded-2xl w-full max-w-lg p-6 space-y-5 shadow-2xl">
+          <div className="bg-carbon border border-graphite rounded-2xl w-full max-w-lg p-6 space-y-5 shadow-2xl">
             {revealedKey ? (
               <div className="space-y-4">
-                <div className="flex items-center gap-2 text-[#C8F432]">
+                <div className="flex items-center gap-2 text-primary">
                   <ShieldCheck className="w-5 h-5" />
-                  <h3 className="text-sm font-heading font-semibold text-white">
+                  <h3 className="text-sm font-heading font-semibold text-fg">
                     API Key Generated
                   </h3>
                 </div>
@@ -159,13 +159,13 @@ export default function ApiKeysPage() {
                   </p>
                 </div>
 
-                <div className="p-3 bg-[#131316] border border-[#1E1E22] rounded-xl flex items-center justify-between font-mono text-xs text-[#C8F432] break-all">
+                <div className="p-3 bg-slate border border-graphite rounded-xl flex items-center justify-between font-mono text-xs text-primary break-all">
                   <span>{revealedKey}</span>
                   <button
                     onClick={copyKey}
-                    className="ml-3 shrink-0 p-2 rounded-lg bg-[#1E1E22] text-white hover:text-[#C8F432] transition-colors"
+                    className="ml-3 shrink-0 p-2 rounded-lg bg-graphite text-fg hover:text-primary transition-colors"
                   >
-                    {copied ? <Check className="w-4 h-4 text-[#C8F432]" /> : <Copy className="w-4 h-4" />}
+                    {copied ? <Check className="w-4 h-4 text-primary" /> : <Copy className="w-4 h-4" />}
                   </button>
                 </div>
 
@@ -174,21 +174,21 @@ export default function ApiKeysPage() {
                     setCreateModalOpen(false);
                     setRevealedKey(null);
                   }}
-                  className="w-full py-2.5 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-colors"
+                  className="w-full py-2.5 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover transition-colors"
                 >
                   I have saved this key safely
                 </button>
               </div>
             ) : (
               <form onSubmit={handleCreate} className="space-y-4 text-xs">
-                <div className="flex items-center justify-between border-b border-[#1E1E22] pb-3">
-                  <h3 className="text-sm font-heading font-semibold text-white">
+                <div className="flex items-center justify-between border-b border-graphite pb-3">
+                  <h3 className="text-sm font-heading font-semibold text-fg">
                     Create API Key
                   </h3>
                   <button
                     type="button"
                     onClick={() => setCreateModalOpen(false)}
-                    className="text-[#71717A] hover:text-white"
+                    className="text-subtle hover:text-fg"
                   >
                     Close
                   </button>
@@ -202,31 +202,31 @@ export default function ApiKeysPage() {
                 )}
 
                 <div>
-                  <label className="block font-medium text-[#A1A1AA] mb-1">Key Label</label>
+                  <label className="block font-medium text-muted mb-1">Key Label</label>
                   <input
                     type="text"
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Next.js Production Client"
-                    className="w-full px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white placeholder-[#52525B] focus:border-[#C8F432] outline-none"
+                    className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg placeholder-faint focus:border-primary outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-medium text-[#A1A1AA] mb-1">Key Type</label>
+                  <label className="block font-medium text-muted mb-1">Key Type</label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setKind("pk")}
                       className={`p-3 rounded-xl border text-left transition-colors ${
                         kind === "pk"
-                          ? "bg-[#C8F432]/10 border-[#C8F432] text-white"
-                          : "bg-[#131316] border-[#1E1E22] text-[#A1A1AA]"
+                          ? "bg-primary/10 border-primary text-fg"
+                          : "bg-slate border-graphite text-muted"
                       }`}
                     >
-                      <div className="font-semibold text-white">Publishable (pk)</div>
-                      <div className="text-[10px] text-[#71717A] mt-0.5">
+                      <div className="font-semibold text-fg">Publishable (pk)</div>
+                      <div className="text-[10px] text-subtle mt-0.5">
                         Client-side, restricted to allowed origins
                       </div>
                     </button>
@@ -235,12 +235,12 @@ export default function ApiKeysPage() {
                       onClick={() => setKind("sk")}
                       className={`p-3 rounded-xl border text-left transition-colors ${
                         kind === "sk"
-                          ? "bg-[#C8F432]/10 border-[#C8F432] text-white"
-                          : "bg-[#131316] border-[#1E1E22] text-[#A1A1AA]"
+                          ? "bg-primary/10 border-primary text-fg"
+                          : "bg-slate border-graphite text-muted"
                       }`}
                     >
-                      <div className="font-semibold text-white">Secret (sk)</div>
-                      <div className="text-[10px] text-[#71717A] mt-0.5">
+                      <div className="font-semibold text-fg">Secret (sk)</div>
+                      <div className="text-[10px] text-subtle mt-0.5">
                         Server-side, bearer authenticated
                       </div>
                     </button>
@@ -249,7 +249,7 @@ export default function ApiKeysPage() {
 
                 {kind === "pk" && (
                   <div>
-                    <label className="block font-medium text-[#A1A1AA] mb-1">
+                    <label className="block font-medium text-muted mb-1">
                       Allowed Origins (comma separated)
                     </label>
                     <input
@@ -258,13 +258,13 @@ export default function ApiKeysPage() {
                       value={allowedOrigins}
                       onChange={(e) => setAllowedOrigins(e.target.value)}
                       placeholder="https://company.com, https://app.company.com"
-                      className="w-full px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white placeholder-[#52525B] focus:border-[#C8F432] outline-none font-mono"
+                      className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg placeholder-faint focus:border-primary outline-none font-mono"
                     />
                   </div>
                 )}
 
                 <div>
-                  <label className="block font-medium text-[#A1A1AA] mb-1">
+                  <label className="block font-medium text-muted mb-1">
                     Rate Limit (Requests Per Minute)
                   </label>
                   <input
@@ -273,22 +273,22 @@ export default function ApiKeysPage() {
                     max={1000}
                     value={rateLimitRpm}
                     onChange={(e) => setRateLimitRpm(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white focus:border-[#C8F432] outline-none font-mono"
+                    className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:border-primary outline-none font-mono"
                   />
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#1E1E22]">
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-graphite">
                   <button
                     type="button"
                     onClick={() => setCreateModalOpen(false)}
-                    className="px-4 py-2 bg-[#131316] border border-[#1E1E22] rounded-xl text-white hover:bg-[#1E1E22]"
+                    className="px-4 py-2 bg-slate border border-graphite rounded-xl text-fg hover:bg-graphite"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={creating || !name.trim()}
-                    className="px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl hover:bg-[#b5e025] flex items-center gap-1.5 disabled:opacity-50"
+                    className="px-4 py-2 bg-primary text-primary-foreground font-semibold rounded-xl hover:bg-primary-hover flex items-center gap-1.5 disabled:opacity-50"
                   >
                     {creating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                     Generate Key
@@ -302,22 +302,22 @@ export default function ApiKeysPage() {
 
       {/* Keys Table */}
       {loading ? (
-        <div className="p-12 text-center text-[#C8F432] flex justify-center">
+        <div className="p-12 text-center text-primary flex justify-center">
           <Loader2 className="w-6 h-6 animate-spin" />
         </div>
       ) : keys.length === 0 ? (
-        <div className="p-12 text-center rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-3">
-          <Key className="w-10 h-10 text-[#52525B] mx-auto" />
-          <h3 className="text-sm font-heading font-medium text-white">No API keys created</h3>
-          <p className="text-xs text-[#71717A] max-w-sm mx-auto">
+        <div className="p-12 text-center rounded-2xl bg-carbon border border-graphite space-y-3">
+          <Key className="w-10 h-10 text-faint mx-auto" />
+          <h3 className="text-sm font-heading font-medium text-fg">No API keys created</h3>
+          <p className="text-xs text-subtle max-w-sm mx-auto">
             Generate an API key to authenticate requests against the public chat API or embed assistants.
           </p>
         </div>
       ) : (
-        <div className="bg-[#0E0E10] border border-[#1E1E22] rounded-2xl overflow-hidden shadow-card">
+        <div className="bg-carbon border border-graphite rounded-2xl overflow-hidden shadow-card">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#131316] border-b border-[#1E1E22] text-[#A1A1AA] font-mono text-[11px]">
+              <thead className="bg-slate border-b border-graphite text-muted font-mono text-[11px]">
                 <tr>
                   <th className="py-3 px-4">Name</th>
                   <th className="py-3 px-4">Prefix</th>
@@ -328,10 +328,10 @@ export default function ApiKeysPage() {
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1E1E22]">
+              <tbody className="divide-y divide-graphite">
                 {keys.map((k) => (
-                  <tr key={k.id} className="hover:bg-[#131316]/50 transition-colors">
-                    <td className="py-3.5 px-4 font-medium text-white">
+                  <tr key={k.id} className="hover:bg-slate/50 transition-colors">
+                    <td className="py-3.5 px-4 font-medium text-fg">
                       {k.name}
                       {k.revoked && (
                         <span className="ml-2 px-1.5 py-0.5 rounded bg-red-950/50 border border-red-800/40 text-[10px] text-red-400">
@@ -339,28 +339,28 @@ export default function ApiKeysPage() {
                         </span>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 font-mono text-[#C8F432]">
+                    <td className="py-3.5 px-4 font-mono text-primary">
                       {k.key_prefix}••••
                     </td>
                     <td className="py-3.5 px-4">
-                      <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono bg-[#131316] border border-[#1E1E22] text-white">
+                      <span className="px-2 py-0.5 rounded text-[10px] uppercase font-mono bg-slate border border-graphite text-fg">
                         {k.kind}
                       </span>
                     </td>
-                    <td className="py-3.5 px-4 font-mono text-[#A1A1AA]">
+                    <td className="py-3.5 px-4 font-mono text-muted">
                       {k.rate_limit_rpm} rpm
                     </td>
-                    <td className="py-3.5 px-4 text-[#71717A]">
+                    <td className="py-3.5 px-4 text-subtle">
                       {k.created_at ? new Date(k.created_at).toLocaleDateString() : "—"}
                     </td>
-                    <td className="py-3.5 px-4 text-[#71717A]">
+                    <td className="py-3.5 px-4 text-subtle">
                       {k.last_used_at ? new Date(k.last_used_at).toLocaleDateString() : "Never"}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       {!k.revoked && (
                         <button
                           onClick={() => handleRevoke(k.id)}
-                          className="text-[#71717A] hover:text-red-400 transition-colors p-1"
+                          className="text-subtle hover:text-red-400 transition-colors p-1"
                           title="Revoke key"
                         >
                           <Trash2 className="w-3.5 h-3.5" />

@@ -49,7 +49,7 @@ export default function InsightsPage() {
   if (loading) {
     return (
       <div className="p-16 flex flex-col items-center justify-center gap-3 text-xs font-mono text-muted">
-        <Loader2 className="w-6 h-6 animate-spin text-[#C8F432]" />
+        <Loader2 className="w-6 h-6 animate-spin text-primary" />
         <span>Loading workspace insights...</span>
       </div>
     );
@@ -72,17 +72,17 @@ export default function InsightsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-heading font-bold text-white tracking-tight">
+          <h1 className="text-2xl font-heading font-bold text-fg tracking-tight">
             Insights &amp; Knowledge Gaps
           </h1>
-          <p className="text-xs text-[#A1A1AA] mt-1">
+          <p className="text-xs text-muted mt-1">
             Track what users are asking and spot missing topics in your documents before users hit dead ends.
           </p>
         </div>
 
         <Link
           href="/sources"
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-colors self-start sm:self-auto"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-colors self-start sm:self-auto"
         >
           <Upload className="w-3.5 h-3.5" />
           Upload Missing Docs
@@ -91,56 +91,56 @@ export default function InsightsPage() {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-1">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-[#A1A1AA] flex items-center gap-1.5">
-            <MessageSquare className="w-3.5 h-3.5 text-[#C8F432]" /> Total Questions
+        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-1">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-muted flex items-center gap-1.5">
+            <MessageSquare className="w-3.5 h-3.5 text-primary" /> Total Questions
           </span>
-          <div className="text-2xl font-heading font-bold text-white">{stats.total_queries}</div>
-          <span className="text-[11px] text-[#71717A]">{stats.thread_count} saved chat threads</span>
+          <div className="text-2xl font-heading font-bold text-fg">{stats.total_queries}</div>
+          <span className="text-[11px] text-subtle">{stats.thread_count} saved chat threads</span>
         </div>
 
-        <div className="p-5 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-1">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-[#A1A1AA] flex items-center gap-1.5">
+        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-1">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-muted flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-emerald" /> Answer Rate
           </span>
           <div className="text-2xl font-heading font-bold text-emerald">{stats.answer_rate}%</div>
-          <span className="text-[11px] text-[#71717A]">Grounded with citations</span>
+          <span className="text-[11px] text-subtle">Grounded with citations</span>
         </div>
 
-        <div className="p-5 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-1">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-[#A1A1AA] flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 text-electric" /> Answered
+        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-1">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-muted flex items-center gap-1.5">
+            <CheckCircle2 className="w-3.5 h-3.5 text-primary" /> Answered
           </span>
-          <div className="text-2xl font-heading font-bold text-white">{stats.answered_count}</div>
-          <span className="text-[11px] text-[#71717A]">Passed evidence gate</span>
+          <div className="text-2xl font-heading font-bold text-fg">{stats.answered_count}</div>
+          <span className="text-[11px] text-subtle">Passed evidence gate</span>
         </div>
 
-        <div className="p-5 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-1">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-[#A1A1AA] flex items-center gap-1.5">
+        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-1">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-muted flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 text-amber" /> Knowledge Gaps
           </span>
           <div className="text-2xl font-heading font-bold text-amber">{stats.gaps_count}</div>
-          <span className="text-[11px] text-[#71717A]">Insufficient evidence</span>
+          <span className="text-[11px] text-subtle">Insufficient evidence</span>
         </div>
       </div>
 
       {/* Two-Column Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Knowledge Gaps */}
-        <div className="p-5 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-4">
-          <div className="flex items-center justify-between border-b border-[#1E1E22] pb-3">
+        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-4">
+          <div className="flex items-center justify-between border-b border-graphite pb-3">
             <div>
-              <h2 className="text-sm font-heading font-semibold text-white flex items-center gap-2">
+              <h2 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
                 <HelpCircle className="w-4 h-4 text-amber" /> Unanswered Questions (Knowledge Gaps)
               </h2>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-muted">
                 Upload documents covering these topics to improve your Answer Rate.
               </p>
             </div>
           </div>
 
           {stats.knowledge_gaps.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#71717A]">
+            <div className="py-10 text-center text-xs text-subtle">
               No knowledge gaps detected yet — your documents are covering user questions well!
             </div>
           ) : (
@@ -148,10 +148,10 @@ export default function InsightsPage() {
               {stats.knowledge_gaps.map((g) => (
                 <div
                   key={g.id}
-                  className="p-3 rounded-xl bg-[#131316] border border-[#1E1E22] flex items-center justify-between gap-3 text-xs"
+                  className="p-3 rounded-xl bg-slate border border-graphite flex items-center justify-between gap-3 text-xs"
                 >
-                  <span className="text-[#E4E4E7] line-clamp-2">{g.question}</span>
-                  <span className="text-[10px] font-mono text-[#71717A] shrink-0">
+                  <span className="text-fg/90 line-clamp-2">{g.question}</span>
+                  <span className="text-[10px] font-mono text-subtle shrink-0">
                     {g.created_at ? new Date(g.created_at).toLocaleDateString() : ""}
                   </span>
                 </div>
@@ -161,18 +161,18 @@ export default function InsightsPage() {
         </div>
 
         {/* Top Questions */}
-        <div className="p-5 rounded-2xl bg-[#0E0E10] border border-[#1E1E22] space-y-4">
-          <div className="border-b border-[#1E1E22] pb-3">
-            <h2 className="text-sm font-heading font-semibold text-white flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-[#C8F432]" /> Most Frequently Asked
+        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-4">
+          <div className="border-b border-graphite pb-3">
+            <h2 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-primary" /> Most Frequently Asked
             </h2>
-            <p className="text-[11px] text-[#A1A1AA]">
+            <p className="text-[11px] text-muted">
               Popular topics your users ask about most often.
             </p>
           </div>
 
           {stats.top_questions.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#71717A]">
+            <div className="py-10 text-center text-xs text-subtle">
               Ask a few questions in Workspace Chat or an Assistant to see analytics here.
             </div>
           ) : (
@@ -180,10 +180,10 @@ export default function InsightsPage() {
               {stats.top_questions.map((tq, idx) => (
                 <div
                   key={idx}
-                  className="p-3 rounded-xl bg-[#131316] border border-[#1E1E22] flex items-center justify-between gap-3 text-xs"
+                  className="p-3 rounded-xl bg-slate border border-graphite flex items-center justify-between gap-3 text-xs"
                 >
-                  <span className="text-[#E4E4E7] truncate">{tq.question}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432] font-mono text-[10px] shrink-0">
+                  <span className="text-fg/90 truncate">{tq.question}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-primary/10 border border-primary/30 text-primary font-mono text-[10px] shrink-0">
                     {tq.count}x
                   </span>
                 </div>

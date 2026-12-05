@@ -403,7 +403,7 @@ export default function SpacesPage() {
     if (cat === "data") return <FileSpreadsheet className="w-4 h-4 text-emerald" />;
     const lower = name.toLowerCase();
     if (lower.endsWith(".pdf")) return <FileText className="w-4 h-4 text-crimson" />;
-    return <FileText className="w-4 h-4 text-electric" />;
+    return <FileText className="w-4 h-4 text-primary" />;
   };
 
   // Filtered spaces for directory
@@ -503,7 +503,7 @@ export default function SpacesPage() {
               {/* Section 1: Space Identity */}
               <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-5 shadow-card">
                 <div className="flex items-center gap-2.5 pb-3 border-b border-graphite/60">
-                  <div className="w-7 h-7 rounded-lg bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432]">
+                  <div className="w-7 h-7 rounded-lg bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
                     <SelectedIconComponent className="w-4 h-4" />
                   </div>
                   <div>
@@ -532,11 +532,11 @@ export default function SpacesPage() {
                           onClick={() => setSelectedIconId(item.id)}
                           className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer border ${
                             active
-                              ? "bg-[#C8F432]/15 border-[#C8F432] text-white shadow-[0_0_12px_rgba(200,244,50,0.15)]"
-                              : "bg-[#131316] border-graphite text-muted hover:text-fg hover:border-muted/50"
+                              ? "bg-primary/15 border-primary text-fg shadow-[0_0_12px_rgb(var(--primary)/0.15)]"
+                              : "bg-slate border-graphite text-muted hover:text-fg hover:border-muted/50"
                           }`}
                         >
-                          <IconComp className={`w-3.5 h-3.5 ${active ? "text-[#C8F432]" : "text-muted"}`} />
+                          <IconComp className={`w-3.5 h-3.5 ${active ? "text-primary" : "text-muted"}`} />
                           <span>{item.label}</span>
                         </button>
                       );
@@ -555,23 +555,23 @@ export default function SpacesPage() {
                     value={createName}
                     onChange={(e) => handleCreateNameChange(e.target.value)}
                     placeholder="e.g. Employee Handbook & HR Policies"
-                    className="w-full px-3.5 py-2.5 bg-[#131316] border border-graphite rounded-xl text-sm text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432] transition-colors"
+                    className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder:text-muted focus:outline-none focus:border-primary transition-colors"
                   />
                 </div>
 
                 {/* Slug Preview & Toggle */}
-                <div className="p-3.5 rounded-xl bg-[#131316] border border-graphite/60 space-y-2">
+                <div className="p-3.5 rounded-xl bg-slate border border-graphite/60 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-muted">
                       Unique Partition Slug:{" "}
-                      <code className="text-[#C8F432] font-mono">
+                      <code className="text-primary font-mono">
                         /{createSlug || "space-slug"}
                       </code>
                     </span>
                     <button
                       type="button"
                       onClick={() => setIsCustomSlug(!isCustomSlug)}
-                      className="text-[11px] text-electric hover:underline font-mono"
+                      className="text-[11px] text-primary hover:underline font-mono"
                     >
                       {isCustomSlug ? "Auto-generate" : "Customize Slug"}
                     </button>
@@ -583,7 +583,7 @@ export default function SpacesPage() {
                       value={createSlug}
                       onChange={(e) => setCreateSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
                       placeholder="custom-slug"
-                      className="w-full px-3 py-1.5 bg-[#0E0E10] border border-graphite rounded-lg text-xs font-mono text-fg focus:outline-none focus:border-[#C8F432]"
+                      className="w-full px-3 py-1.5 bg-carbon border border-graphite rounded-lg text-xs font-mono text-fg focus:outline-none focus:border-primary"
                     />
                   )}
                 </div>
@@ -598,7 +598,7 @@ export default function SpacesPage() {
                     value={createDescription}
                     onChange={(e) => setCreateDescription(e.target.value)}
                     placeholder="e.g. Leave rules, medical insurance, onboarding procedures, and code of conduct..."
-                    className="w-full px-3.5 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432] transition-colors"
+                    className="w-full px-3.5 py-2 bg-input border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-primary transition-colors"
                   />
                   <p className="text-[11px] text-muted mt-1">
                     Helps team members and assistants understand what knowledge lives inside this space.
@@ -614,7 +614,7 @@ export default function SpacesPage() {
                       <h2 className="text-sm font-heading font-semibold text-fg">
                         Initial Documents (Optional)
                       </h2>
-                      <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432]">
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-primary/10 border border-primary/30 text-primary">
                         {createSelectedSourceIds.length} Selected
                       </span>
                     </div>
@@ -632,14 +632,14 @@ export default function SpacesPage() {
                         const combined = Array.from(new Set([...createSelectedSourceIds, ...filteredIds]));
                         setCreateSelectedSourceIds(combined);
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-[#131316] border border-graphite text-[11px] font-mono text-muted hover:text-fg transition-colors"
+                      className="px-2.5 py-1 rounded-lg bg-slate border border-graphite text-[11px] font-mono text-muted hover:text-fg transition-colors"
                     >
                       Select All
                     </button>
                     <button
                       type="button"
                       onClick={() => setCreateSelectedSourceIds([])}
-                      className="px-2.5 py-1 rounded-lg bg-[#131316] border border-graphite text-[11px] font-mono text-muted hover:text-fg transition-colors"
+                      className="px-2.5 py-1 rounded-lg bg-slate border border-graphite text-[11px] font-mono text-muted hover:text-fg transition-colors"
                     >
                       Clear
                     </button>
@@ -655,16 +655,16 @@ export default function SpacesPage() {
                       placeholder="Search files..."
                       value={createDocSearch}
                       onChange={(e) => setCreateDocSearch(e.target.value)}
-                      className="w-full pl-9 pr-3 py-1.5 bg-[#131316] border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]/50"
+                      className="w-full pl-9 pr-3 py-1.5 bg-input border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-primary/50"
                     />
                   </div>
 
-                  <div className="flex items-center bg-[#131316] border border-graphite rounded-xl p-0.5 text-xs self-start sm:self-auto">
+                  <div className="flex items-center bg-slate border border-graphite rounded-xl p-0.5 text-xs self-start sm:self-auto">
                     <button
                       type="button"
                       onClick={() => setCreateDocFilter("all")}
                       className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                        createDocFilter === "all" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                        createDocFilter === "all" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                       }`}
                     >
                       All ({allWorkspaceSources.length})
@@ -673,7 +673,7 @@ export default function SpacesPage() {
                       type="button"
                       onClick={() => setCreateDocFilter("doc")}
                       className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                        createDocFilter === "doc" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                        createDocFilter === "doc" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                       }`}
                     >
                       Docs
@@ -682,7 +682,7 @@ export default function SpacesPage() {
                       type="button"
                       onClick={() => setCreateDocFilter("data")}
                       className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                        createDocFilter === "data" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                        createDocFilter === "data" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                       }`}
                     >
                       Data
@@ -711,8 +711,8 @@ export default function SpacesPage() {
                           key={src.id}
                           className={`flex items-center justify-between p-3 rounded-xl border text-xs cursor-pointer transition-all ${
                             checked
-                              ? "bg-[#C8F432]/10 border-[#C8F432]/40 text-fg shadow-[0_0_12px_rgba(200,244,50,0.03)]"
-                              : "bg-[#131316] border-graphite text-muted hover:border-muted/50 hover:bg-[#18181B]"
+                              ? "bg-primary/10 border-primary/40 text-fg shadow-[0_0_12px_rgb(var(--primary)/0.03)]"
+                              : "bg-slate border-graphite text-muted hover:border-muted/50 hover:bg-elevated"
                           }`}
                         >
                           <div className="flex items-center gap-3 min-w-0 pr-2">
@@ -726,9 +726,9 @@ export default function SpacesPage() {
                                   setCreateSelectedSourceIds(createSelectedSourceIds.filter((id) => id !== src.id));
                                 }
                               }}
-                              className="rounded border-graphite text-[#C8F432] focus:ring-0 focus:ring-offset-0 bg-[#0E0E10] cursor-pointer"
+                              className="rounded border-graphite text-primary focus:ring-0 focus:ring-offset-0 bg-carbon cursor-pointer"
                             />
-                            <div className="shrink-0 p-1 rounded bg-[#0E0E10] border border-graphite">
+                            <div className="shrink-0 p-1 rounded bg-carbon border border-graphite">
                               {getSourceIcon(src.name, src.source_type)}
                             </div>
                             <span className={`font-medium truncate ${checked ? "text-fg" : "text-muted"}`}>
@@ -737,7 +737,7 @@ export default function SpacesPage() {
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-[#0E0E10] border border-graphite text-muted">
+                            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-carbon border border-graphite text-muted">
                               {src.source_type}
                             </span>
                           </div>
@@ -751,18 +751,18 @@ export default function SpacesPage() {
 
             {/* Right Column: Live Space Preview (4 Cols) */}
             <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-6">
-              <div className="p-5 rounded-2xl bg-gradient-to-b from-[#131316] to-[#0A0A0C] border border-graphite shadow-card space-y-4">
+              <div className="p-5 rounded-2xl bg-gradient-to-b from-slate to-obsidian border border-graphite shadow-card space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-mono uppercase tracking-wider text-muted">
                     Live Space Preview
                   </span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432]">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-primary/10 border border-primary/30 text-primary">
                     Draft
                   </span>
                 </div>
 
                 <div className="flex items-center gap-3 pt-2">
-                  <div className="w-10 h-10 rounded-xl bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432]">
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
                     <SelectedIconComponent className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
@@ -794,9 +794,9 @@ export default function SpacesPage() {
                   </div>
                 </div>
 
-                <div className="p-3 rounded-xl bg-[#131316] border border-graphite/60 text-[11px] text-muted space-y-1">
+                <div className="p-3 rounded-xl bg-slate border border-graphite/60 text-[11px] text-muted space-y-1">
                   <span className="text-fg font-medium flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#C8F432]" /> How Spaces Work
+                    <Sparkles className="w-3.5 h-3.5 text-primary" /> How Spaces Work
                   </span>
                   <p>
                     When you create an AI Assistant, you can bind it to this space. It will answer queries using only these documents.
@@ -809,7 +809,7 @@ export default function SpacesPage() {
                 <button
                   type="submit"
                   disabled={savingCreate || !createName.trim()}
-                  className="w-full py-2.5 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgba(200,244,50,0.2)] disabled:opacity-50 cursor-pointer"
+                  className="w-full py-2.5 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgb(var(--primary)/0.2)] disabled:opacity-50 cursor-pointer"
                 >
                   {savingCreate ? (
                     <>
@@ -854,8 +854,8 @@ export default function SpacesPage() {
           <div
             className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl border shadow-xl flex items-center gap-3 text-xs ${
               toast.type === "success"
-                ? "bg-[#131316] border-emerald/40 text-emerald"
-                : "bg-[#131316] border-crimson/40 text-crimson"
+                ? "bg-slate border-emerald/40 text-emerald"
+                : "bg-slate border-crimson/40 text-crimson"
             }`}
           >
             {toast.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
@@ -878,7 +878,7 @@ export default function SpacesPage() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => openManageDocumentsModal(space)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-all shadow-[0_0_20px_rgba(200,244,50,0.15)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-all shadow-[0_0_20px_rgb(var(--primary)/0.15)] cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Manage Documents
@@ -908,11 +908,11 @@ export default function SpacesPage() {
         </div>
 
         {/* Space Hero Banner with Stats */}
-        <div className="p-6 rounded-2xl bg-gradient-to-b from-[#131316] to-[#0A0A0C] border border-graphite shadow-card relative overflow-hidden">
+        <div className="p-6 rounded-2xl bg-gradient-to-b from-slate to-obsidian border border-graphite shadow-card relative overflow-hidden">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
             <div className="space-y-2 max-w-2xl">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#C8F432]/10 border border-[#C8F432]/30 flex items-center justify-center text-[#C8F432]">
+                <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
                   <FolderOpen className="w-5 h-5" />
                 </div>
                 <div>
@@ -920,7 +920,7 @@ export default function SpacesPage() {
                     {space.name}
                   </h1>
                   <span className="text-[11px] font-mono text-muted">
-                    Slug: <code className="text-[#C8F432]">/{space.slug}</code> &bull; Created {space.created_at ? new Date(space.created_at).toLocaleDateString() : "Recently"}
+                    Slug: <code className="text-primary">/{space.slug}</code> &bull; Created {space.created_at ? new Date(space.created_at).toLocaleDateString() : "Recently"}
                   </span>
                 </div>
               </div>
@@ -945,7 +945,7 @@ export default function SpacesPage() {
               </div>
               <div className="flex flex-col px-2">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Assistants</span>
-                <span className="text-lg font-heading font-bold text-electric mt-0.5">
+                <span className="text-lg font-heading font-bold text-primary mt-0.5">
                   {space.assistants_count || 0}
                 </span>
               </div>
@@ -974,7 +974,7 @@ export default function SpacesPage() {
                   placeholder="Search files in space..."
                   value={spaceDocSearch}
                   onChange={(e) => setSpaceDocSearch(e.target.value)}
-                  className="pl-8 pr-3 py-1.5 rounded-xl bg-carbon border border-graphite text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]/50 w-44 sm:w-56"
+                  className="pl-8 pr-3 py-1.5 rounded-xl bg-carbon border border-graphite text-xs text-fg placeholder:text-muted focus:outline-none focus:border-primary/50 w-44 sm:w-56"
                 />
               </div>
 
@@ -982,7 +982,7 @@ export default function SpacesPage() {
                 <button
                   onClick={() => setSpaceDocFilter("all")}
                   className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                    spaceDocFilter === "all" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                    spaceDocFilter === "all" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                   }`}
                 >
                   All
@@ -990,7 +990,7 @@ export default function SpacesPage() {
                 <button
                   onClick={() => setSpaceDocFilter("doc")}
                   className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                    spaceDocFilter === "doc" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                    spaceDocFilter === "doc" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                   }`}
                 >
                   Docs
@@ -998,7 +998,7 @@ export default function SpacesPage() {
                 <button
                   onClick={() => setSpaceDocFilter("data")}
                   className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                    spaceDocFilter === "data" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                    spaceDocFilter === "data" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                   }`}
                 >
                   Data
@@ -1006,7 +1006,7 @@ export default function SpacesPage() {
                 <button
                   onClick={() => setSpaceDocFilter("web")}
                   className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                    spaceDocFilter === "web" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                    spaceDocFilter === "web" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                   }`}
                 >
                   Web
@@ -1018,7 +1018,7 @@ export default function SpacesPage() {
           {/* Documents Table / Grid */}
           {!space.sources || space.sources.length === 0 ? (
             <div className="p-12 text-center rounded-2xl bg-carbon border border-dashed border-graphite space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-[#131316] border border-graphite mx-auto flex items-center justify-center text-muted">
+              <div className="w-12 h-12 rounded-2xl bg-slate border border-graphite mx-auto flex items-center justify-center text-muted">
                 <FileText className="w-6 h-6 text-muted" />
               </div>
               <div className="space-y-1">
@@ -1031,7 +1031,7 @@ export default function SpacesPage() {
               </div>
               <button
                 onClick={() => openManageDocumentsModal(space)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C8F432] text-black font-semibold text-xs hover:bg-[#b5e025] transition-all cursor-pointer shadow-[0_0_15px_rgba(200,244,50,0.15)]"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-all cursor-pointer shadow-[0_0_15px_rgb(var(--primary)/0.15)]"
               >
                 <Plus className="w-4 h-4" />
                 Select Documents to Attach
@@ -1043,7 +1043,7 @@ export default function SpacesPage() {
             </div>
           ) : (
             <div className="rounded-2xl border border-graphite bg-carbon overflow-hidden divide-y divide-graphite shadow-sm">
-              <div className="grid grid-cols-12 px-4 py-2.5 bg-[#0E0E10] text-[11px] font-mono uppercase tracking-wider text-muted">
+              <div className="grid grid-cols-12 px-4 py-2.5 bg-carbon text-[11px] font-mono uppercase tracking-wider text-muted">
                 <div className="col-span-6 sm:col-span-5">Document Name</div>
                 <div className="col-span-3 sm:col-span-2">Format</div>
                 <div className="col-span-3 sm:col-span-3">Index Status</div>
@@ -1053,10 +1053,10 @@ export default function SpacesPage() {
               {filteredSpaceSources.map((src) => (
                 <div
                   key={src.id}
-                  className="grid grid-cols-12 px-4 py-3 items-center hover:bg-[#131316]/60 transition-colors text-xs"
+                  className="grid grid-cols-12 px-4 py-3 items-center hover:bg-slate/60 transition-colors text-xs"
                 >
                   <div className="col-span-6 sm:col-span-5 flex items-center gap-2.5 min-w-0 pr-2">
-                    <div className="p-1.5 rounded-lg bg-[#18181B] border border-graphite shrink-0">
+                    <div className="p-1.5 rounded-lg bg-elevated border border-graphite shrink-0">
                       {getSourceIcon(src.name, src.source_type)}
                     </div>
                     <span className="font-medium text-fg truncate" title={src.name}>
@@ -1124,8 +1124,8 @@ export default function SpacesPage() {
         <div
           className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl border shadow-xl flex items-center gap-3 text-xs ${
             toast.type === "success"
-              ? "bg-[#131316] border-emerald/40 text-emerald"
-              : "bg-[#131316] border-crimson/40 text-crimson"
+              ? "bg-slate border-emerald/40 text-emerald"
+              : "bg-slate border-crimson/40 text-crimson"
           }`}
         >
           {toast.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
@@ -1146,7 +1146,7 @@ export default function SpacesPage() {
 
         <button
           onClick={handleOpenCreatePage}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-all shadow-[0_0_20px_rgba(200,244,50,0.15)] self-start sm:self-auto cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover transition-all shadow-[0_0_20px_rgb(var(--primary)/0.15)] self-start sm:self-auto cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           Create Space
@@ -1162,7 +1162,7 @@ export default function SpacesPage() {
             placeholder="Search spaces by name or slug..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-carbon border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]/50"
+            className="w-full pl-9 pr-3 py-2 bg-carbon border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-primary/50"
           />
         </div>
 
@@ -1173,13 +1173,13 @@ export default function SpacesPage() {
 
       {/* Main Content Area */}
       {loading ? (
-        <div className="p-16 text-center text-[#C8F432] flex flex-col items-center justify-center space-y-3">
+        <div className="p-16 text-center text-primary flex flex-col items-center justify-center space-y-3">
           <Loader2 className="w-7 h-7 animate-spin" />
           <span className="text-xs font-mono text-muted">Loading spaces...</span>
         </div>
       ) : spaces.length === 0 ? (
         <div className="p-16 text-center rounded-2xl bg-carbon border border-dashed border-graphite space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#131316] border border-graphite mx-auto flex items-center justify-center text-muted">
+          <div className="w-14 h-14 rounded-2xl bg-slate border border-graphite mx-auto flex items-center justify-center text-muted">
             <Layers className="w-7 h-7" />
           </div>
           <div className="space-y-1">
@@ -1192,7 +1192,7 @@ export default function SpacesPage() {
           </div>
           <button
             onClick={handleOpenCreatePage}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] transition-all cursor-pointer shadow-[0_0_15px_rgba(200,244,50,0.15)]"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover transition-all cursor-pointer shadow-[0_0_15px_rgb(var(--primary)/0.15)]"
           >
             <Plus className="w-4 h-4" />
             Create Your First Space
@@ -1204,16 +1204,16 @@ export default function SpacesPage() {
             <div
               key={sp.id}
               onClick={() => setSelectedSpaceId(sp.id)}
-              className="p-5 rounded-2xl bg-carbon border border-graphite hover:border-[#C8F432]/40 hover:shadow-[0_4px_25px_rgba(200,244,50,0.06)] transition-all cursor-pointer flex flex-col justify-between group relative overflow-hidden"
+              className="p-5 rounded-2xl bg-carbon border border-graphite hover:border-primary/40 hover:shadow-[0_4px_25px_rgb(var(--primary)/0.06)] transition-all cursor-pointer flex flex-col justify-between group relative overflow-hidden"
             >
               <div>
                 <div className="flex items-start justify-between gap-3 mb-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#131316] border border-graphite group-hover:border-[#C8F432]/40 flex items-center justify-center text-[#C8F432] transition-colors">
+                    <div className="w-8 h-8 rounded-lg bg-slate border border-graphite group-hover:border-primary/40 flex items-center justify-center text-primary transition-colors">
                       <Folder className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-heading font-semibold text-fg group-hover:text-white transition-colors">
+                      <h3 className="text-sm font-heading font-semibold text-fg group-hover:text-fg transition-colors">
                         {sp.name}
                       </h3>
                       <span className="text-[10px] font-mono text-muted">
@@ -1222,7 +1222,7 @@ export default function SpacesPage() {
                     </div>
                   </div>
 
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#131316] border border-graphite text-muted">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate border border-graphite text-muted">
                     {sp.sources_count || 0} file{(sp.sources_count || 0) !== 1 ? "s" : ""}
                   </span>
                 </div>
@@ -1238,7 +1238,7 @@ export default function SpacesPage() {
                   {sp.assistants_count || 0} Assistant{(sp.assistants_count || 0) !== 1 ? "s" : ""}
                 </span>
 
-                <span className="text-xs font-semibold text-[#C8F432] group-hover:translate-x-0.5 transition-transform flex items-center gap-1">
+                <span className="text-xs font-semibold text-primary group-hover:translate-x-0.5 transition-transform flex items-center gap-1">
                   Open Space &rarr;
                 </span>
               </div>
@@ -1265,7 +1265,7 @@ export default function SpacesPage() {
         <motion.div
           initial={{ opacity: 0, scale: 0.97 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="bg-[#0E0E10] border border-graphite rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
+          className="bg-carbon border border-graphite rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
         >
           {/* Modal Header */}
           <div className="p-5 border-b border-graphite flex items-center justify-between">
@@ -1274,7 +1274,7 @@ export default function SpacesPage() {
                 <h3 className="text-sm font-heading font-semibold text-fg">
                   Manage Documents &bull; {targetSpace?.name || "Space"}
                 </h3>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#C8F432]/10 border border-[#C8F432]/30 text-[#C8F432]">
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-primary/10 border border-primary/30 text-primary">
                   {selectedSourceIds.length} Selected
                 </span>
               </div>
@@ -1292,7 +1292,7 @@ export default function SpacesPage() {
           </div>
 
           {/* Search & Filter Bar */}
-          <div className="p-4 border-b border-graphite/60 bg-[#131316]/50 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="p-4 border-b border-graphite/60 bg-slate/50 flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="relative w-full sm:w-64">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
               <input
@@ -1300,18 +1300,18 @@ export default function SpacesPage() {
                 placeholder="Search workspace files..."
                 value={modalSearchQuery}
                 onChange={(e) => setModalSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 bg-[#131316] border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-[#C8F432]/50"
+                className="w-full pl-9 pr-3 py-1.5 bg-input border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:outline-none focus:border-primary/50"
               />
             </div>
 
             {/* Quick Filter & Bulk Actions */}
             <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-2">
-              <div className="flex items-center bg-[#131316] border border-graphite rounded-xl p-0.5 text-[11px]">
+              <div className="flex items-center bg-slate border border-graphite rounded-xl p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setModalCategoryFilter("all")}
                   className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
-                    modalCategoryFilter === "all" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                    modalCategoryFilter === "all" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                   }`}
                 >
                   All
@@ -1320,7 +1320,7 @@ export default function SpacesPage() {
                   type="button"
                   onClick={() => setModalCategoryFilter("doc")}
                   className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
-                    modalCategoryFilter === "doc" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                    modalCategoryFilter === "doc" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                   }`}
                 >
                   Docs
@@ -1329,7 +1329,7 @@ export default function SpacesPage() {
                   type="button"
                   onClick={() => setModalCategoryFilter("data")}
                   className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
-                    modalCategoryFilter === "data" ? "bg-[#1E1E22] text-white font-medium" : "text-muted hover:text-fg"
+                    modalCategoryFilter === "data" ? "bg-graphite text-fg font-medium" : "text-muted hover:text-fg"
                   }`}
                 >
                   Data
@@ -1365,14 +1365,14 @@ export default function SpacesPage() {
           {/* Document Checklist Area */}
           <div className="flex-1 overflow-y-auto p-4 space-y-2">
             {loadingSources ? (
-              <div className="py-16 text-center text-[#C8F432] flex flex-col items-center justify-center space-y-2">
+              <div className="py-16 text-center text-primary flex flex-col items-center justify-center space-y-2">
                 <Loader2 className="w-6 h-6 animate-spin" />
                 <span className="text-xs font-mono text-muted">Loading workspace sources...</span>
               </div>
             ) : allWorkspaceSources.length === 0 ? (
               <div className="py-12 text-center text-xs text-muted space-y-2">
                 <p>No documents found in workspace.</p>
-                <Link href="/sources" className="text-[#C8F432] hover:underline font-medium">
+                <Link href="/sources" className="text-primary hover:underline font-medium">
                   Go to Files & Documents to upload files &rarr;
                 </Link>
               </div>
@@ -1388,8 +1388,8 @@ export default function SpacesPage() {
                     key={src.id}
                     className={`flex items-center justify-between p-3 rounded-xl border text-xs cursor-pointer transition-all ${
                       checked
-                        ? "bg-[#C8F432]/10 border-[#C8F432]/40 text-fg shadow-[0_0_15px_rgba(200,244,50,0.04)]"
-                        : "bg-[#131316] border-graphite text-muted hover:border-muted/50 hover:bg-[#18181B]"
+                        ? "bg-primary/10 border-primary/40 text-fg shadow-[0_0_15px_rgb(var(--primary)/0.04)]"
+                        : "bg-slate border-graphite text-muted hover:border-muted/50 hover:bg-elevated"
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0 pr-2">
@@ -1403,9 +1403,9 @@ export default function SpacesPage() {
                             setSelectedSourceIds(selectedSourceIds.filter((id) => id !== src.id));
                           }
                         }}
-                        className="rounded border-graphite text-[#C8F432] focus:ring-0 focus:ring-offset-0 bg-[#0E0E10] cursor-pointer"
+                        className="rounded border-graphite text-primary focus:ring-0 focus:ring-offset-0 bg-carbon cursor-pointer"
                       />
-                      <div className="shrink-0 p-1 rounded bg-[#0E0E10] border border-graphite">
+                      <div className="shrink-0 p-1 rounded bg-carbon border border-graphite">
                         {getSourceIcon(src.name, src.source_type)}
                       </div>
                       <div className="min-w-0">
@@ -1420,7 +1420,7 @@ export default function SpacesPage() {
 
                     <div className="flex items-center gap-2 shrink-0">
                       {checked && (
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#C8F432]/20 text-[#C8F432] border border-[#C8F432]/30">
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">
                           In Space
                         </span>
                       )}
@@ -1432,7 +1432,7 @@ export default function SpacesPage() {
           </div>
 
           {/* Modal Footer */}
-          <div className="p-4 border-t border-graphite bg-[#0A0A0C] flex items-center justify-between">
+          <div className="p-4 border-t border-graphite bg-obsidian flex items-center justify-between">
             <span className="text-xs font-mono text-muted">
               {selectedSourceIds.length} of {allWorkspaceSources.length} files selected
             </span>
@@ -1441,7 +1441,7 @@ export default function SpacesPage() {
               <button
                 type="button"
                 onClick={() => setManageDocsOpen(false)}
-                className="px-4 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-muted hover:text-fg transition-colors cursor-pointer"
+                className="px-4 py-2 bg-slate border border-graphite rounded-xl text-xs text-muted hover:text-fg transition-colors cursor-pointer"
               >
                 Cancel
               </button>
@@ -1449,7 +1449,7 @@ export default function SpacesPage() {
                 type="button"
                 onClick={handleSaveDocumentSelection}
                 disabled={savingSources}
-                className="px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_15px_rgba(200,244,50,0.15)] disabled:opacity-50"
+                className="px-4 py-2 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_15px_rgb(var(--primary)/0.15)] disabled:opacity-50"
               >
                 {savingSources && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Save Selection ({selectedSourceIds.length})
@@ -1472,7 +1472,7 @@ export default function SpacesPage() {
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="bg-[#0E0E10] border border-graphite rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl text-center"
+          className="bg-carbon border border-graphite rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-2xl text-center"
         >
           <div className="w-12 h-12 rounded-2xl bg-crimson/10 border border-crimson/30 flex items-center justify-center text-crimson mx-auto">
             <Trash2 className="w-6 h-6" />
@@ -1490,7 +1490,7 @@ export default function SpacesPage() {
           <div className="flex items-center justify-center gap-2.5 pt-2">
             <button
               onClick={() => setDeleteModalTarget(null)}
-              className="px-4 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-muted hover:text-fg transition-colors cursor-pointer"
+              className="px-4 py-2 bg-slate border border-graphite rounded-xl text-xs text-muted hover:text-fg transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -1539,11 +1539,11 @@ export default function SpacesPage() {
         <motion.div
           initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="bg-[#0E0E10] border border-graphite rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl"
+          className="bg-carbon border border-graphite rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-heading font-semibold text-fg flex items-center gap-2">
-              <Edit3 className="w-4 h-4 text-[#C8F432]" /> Edit Knowledge Space
+              <Edit3 className="w-4 h-4 text-primary" /> Edit Knowledge Space
             </h3>
             <button
               onClick={() => setEditModalOpen(false)}
@@ -1561,7 +1561,7 @@ export default function SpacesPage() {
                 required
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-fg focus:outline-none focus:border-[#C8F432]"
+                className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-xs text-fg focus:outline-none focus:border-primary"
               />
             </div>
 
@@ -1571,7 +1571,7 @@ export default function SpacesPage() {
                 rows={3}
                 value={editDescription}
                 onChange={(e) => setEditDescription(e.target.value)}
-                className="w-full px-3 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-fg focus:outline-none focus:border-[#C8F432]"
+                className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-xs text-fg focus:outline-none focus:border-primary"
               />
             </div>
 
@@ -1579,14 +1579,14 @@ export default function SpacesPage() {
               <button
                 type="button"
                 onClick={() => setEditModalOpen(false)}
-                className="px-4 py-2 bg-[#131316] border border-graphite rounded-xl text-xs text-muted hover:text-fg cursor-pointer"
+                className="px-4 py-2 bg-slate border border-graphite rounded-xl text-xs text-muted hover:text-fg cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || !editName.trim()}
-                className="px-4 py-2 bg-[#C8F432] text-black font-semibold rounded-xl text-xs hover:bg-[#b5e025] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Save Changes

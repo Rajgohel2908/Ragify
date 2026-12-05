@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { useTheme } from "@/components/ThemeProvider";
 
 declare global {
   interface Window {
@@ -47,6 +48,7 @@ function loadMermaidBundle(): Promise<any> {
 
 export default function MermaidRenderer({ chart }: { chart: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const { resolvedTheme } = useTheme();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -57,20 +59,32 @@ export default function MermaidRenderer({ chart }: { chart: string }) {
         if (!chart || !containerRef.current) return;
         const mermaid = await loadMermaidBundle();
 
+        const isDark = resolvedTheme === "dark";
         mermaid.initialize({
           startOnLoad: false,
-          theme: "dark",
+          theme: isDark ? "dark" : "base",
           securityLevel: "strict",
-          themeVariables: {
-            darkMode: true,
-            background: "#09090B",
-            primaryColor: "#111113",
-            primaryTextColor: "#FAFAFA",
-            primaryBorderColor: "#3B82F6",
-            lineColor: "#A1A1AA",
-            secondaryColor: "#18181B",
-            tertiaryColor: "#2A2A2E",
-          },
+          themeVariables: isDark
+            ? {
+                darkMode: true,
+                background: "#090909",
+                primaryColor: "#141414",
+                primaryTextColor: "#F5F5F5",
+                primaryBorderColor: "#A83E5D",
+                lineColor: "#A3A3A3",
+                secondaryColor: "#1B1719",
+                tertiaryColor: "#292326",
+              }
+            : {
+                darkMode: false,
+                background: "#FFFFFF",
+                primaryColor: "#F5E8ED",
+                primaryTextColor: "#21191C",
+                primaryBorderColor: "#8F2948",
+                lineColor: "#71666B",
+                secondaryColor: "#F3ECEF",
+                tertiaryColor: "#F8F6F6",
+              },
         });
 
         const id = `mermaid-${Math.random().toString(36).substring(2, 9)}`;
@@ -94,7 +108,7 @@ export default function MermaidRenderer({ chart }: { chart: string }) {
     return () => {
       isMounted = false;
     };
-  }, [chart]);
+  }, [chart, resolvedTheme]);
 
   if (error) {
     return (

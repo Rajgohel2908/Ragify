@@ -368,7 +368,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
     return (
       <div className="p-8 text-center space-y-3">
         <div className="text-crimson font-medium">Failed to load source: {error}</div>
-        <Link href="/sources" className="text-electric text-sm hover:underline">
+        <Link href="/sources" className="text-primary text-sm hover:underline">
           &larr; Back to Sources
         </Link>
       </div>
@@ -522,7 +522,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                 onClick={() => setTab(t.id)}
                 className={`flex items-center gap-2 pb-3 border-b-2 transition-colors ${
                   isActive
-                    ? "border-electric text-electric font-semibold"
+                    ? "border-primary text-primary font-semibold"
                     : "border-transparent text-muted hover:text-fg"
                 }`}
               >
@@ -643,7 +643,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                 disabled={cleaningLoading}
                 className="px-3.5 py-1.5 rounded-lg bg-slate hover:bg-slate/80 text-fg text-xs font-medium border border-graphite transition-colors flex items-center gap-1.5"
               >
-                <Sliders className="w-3.5 h-3.5 text-electric" />
+                <Sliders className="w-3.5 h-3.5 text-primary" />
                 Infer Roles
               </button>
               <button
@@ -667,7 +667,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
               <button
                 onClick={() => setShowApplyModal(true)}
                 disabled={approvedCount === 0 || cleaningLoading}
-                className="px-4 py-1.5 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_12px_rgba(200,244,50,0.15)] cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground text-xs font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_12px_rgb(var(--primary)/0.15)] cursor-pointer"
               >
                 Apply Approved ({approvedCount})
               </button>
@@ -692,7 +692,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                     <select
                       value={role}
                       onChange={(e) => handleUpdateRole(col, e.target.value)}
-                      className="px-2 py-1 rounded bg-obsidian border border-graphite text-xs text-fg focus:border-electric focus:outline-none"
+                      className="px-2 py-1 rounded bg-obsidian border border-graphite text-xs text-fg focus:border-primary focus:outline-none"
                     >
                       <option value="identifier">identifier</option>
                       <option value="numeric">numeric</option>
@@ -799,7 +799,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                   </button>
                   <button
                     onClick={handleApplyCleaning}
-                    className="px-5 py-2 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black text-sm font-bold cursor-pointer shadow-[0_0_12px_rgba(200,244,50,0.15)]"
+                    className="px-5 py-2 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground text-sm font-bold cursor-pointer shadow-[0_0_12px_rgb(var(--primary)/0.15)]"
                   >
                     Confirm &amp; Apply
                   </button>
@@ -923,7 +923,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                       setOverrideTitle(d.title || "");
                       setOverrideDate(d.published_at ? d.published_at.slice(0, 10) : "");
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-slate hover:bg-slate/80 text-xs font-mono text-electric border border-graphite"
+                    className="px-3 py-1.5 rounded-lg bg-slate hover:bg-slate/80 text-xs font-mono text-primary border border-graphite"
                   >
                     Edit Override
                   </button>
@@ -954,7 +954,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                     type="text"
                     value={overrideTitle}
                     onChange={(e) => setOverrideTitle(e.target.value)}
-                    className="w-full px-3 py-2 rounded bg-obsidian border border-graphite text-xs text-fg focus:border-electric focus:outline-none"
+                    className="w-full px-3 py-2 rounded bg-obsidian border border-graphite text-xs text-fg focus:border-primary focus:outline-none"
                   />
                 </div>
 
@@ -966,7 +966,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                     type="date"
                     value={overrideDate}
                     onChange={(e) => setOverrideDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded bg-obsidian border border-graphite text-xs text-fg focus:border-electric focus:outline-none font-mono"
+                    className="w-full px-3 py-2 rounded bg-obsidian border border-graphite text-xs text-fg focus:border-primary focus:outline-none font-mono"
                   />
                 </div>
 
@@ -980,7 +980,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 rounded bg-electric hover:brightness-110 active:brightness-95 text-black text-xs font-bold cursor-pointer"
+                    className="px-4 py-1.5 rounded bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground text-xs font-bold cursor-pointer"
                   >
                     Save Override
                   </button>
@@ -1012,7 +1012,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                   onClick={() => setChunkStrategy("paragraph")}
                   className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer font-medium ${
                     chunkStrategy === "paragraph"
-                      ? "bg-[#C8F432] text-black font-semibold shadow-sm"
+                      ? "bg-primary text-primary-foreground font-semibold shadow-sm"
                       : "text-muted hover:text-fg"
                   }`}
                 >
@@ -1023,7 +1023,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                   onClick={() => setChunkStrategy("fixed")}
                   className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer font-medium ${
                     chunkStrategy === "fixed"
-                      ? "bg-[#1E1E22] text-white font-semibold"
+                      ? "bg-graphite text-fg font-semibold"
                       : "text-muted hover:text-fg"
                   }`}
                 >
@@ -1036,7 +1036,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-obsidian/70 border border-graphite/80">
                 <div className="space-y-1">
                   <div className="text-xs font-semibold text-fg flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-[#C8F432]" />
+                    <span className="w-2 h-2 rounded-full bg-primary" />
                     Adaptive Paragraph Segmentation + Context Window
                   </div>
                   <p className="text-xs text-muted leading-relaxed">
@@ -1047,7 +1047,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                 <button
                   onClick={handleStartIndex}
                   disabled={isIndexing}
-                  className="px-4 py-2 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black text-xs font-bold cursor-pointer shadow-[0_0_12px_rgba(200,244,50,0.15)] flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait shrink-0 self-start sm:self-center"
+                  className="px-4 py-2 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground text-xs font-bold cursor-pointer shadow-[0_0_12px_rgb(var(--primary)/0.15)] flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait shrink-0 self-start sm:self-center"
                 >
                   {isIndexing ? (
                     <>
@@ -1072,7 +1072,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                     type="number"
                     value={chunkSizeInput}
                     onChange={(e) => setChunkSizeInput(parseInt(e.target.value) || 800)}
-                    className="px-3 py-1.5 rounded bg-obsidian border border-graphite text-xs font-mono text-fg w-32 focus:border-electric focus:outline-none"
+                    className="px-3 py-1.5 rounded bg-obsidian border border-graphite text-xs font-mono text-fg w-32 focus:border-primary focus:outline-none"
                   />
                 </div>
 
@@ -1084,7 +1084,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                     type="number"
                     value={chunkOverlapInput}
                     onChange={(e) => setChunkOverlapInput(parseInt(e.target.value) || 120)}
-                    className="px-3 py-1.5 rounded bg-obsidian border border-graphite text-xs font-mono text-fg w-32 focus:border-electric focus:outline-none"
+                    className="px-3 py-1.5 rounded bg-obsidian border border-graphite text-xs font-mono text-fg w-32 focus:border-primary focus:outline-none"
                   />
                 </div>
 
@@ -1092,7 +1092,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                   <button
                     onClick={handleStartIndex}
                     disabled={isIndexing}
-                    className="px-4 py-2 rounded-lg bg-electric hover:brightness-110 active:brightness-95 text-black text-xs font-bold cursor-pointer shadow-[0_0_12px_rgba(200,244,50,0.15)] flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait"
+                    className="px-4 py-2 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground text-xs font-bold cursor-pointer shadow-[0_0_12px_rgb(var(--primary)/0.15)] flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait"
                   >
                     {isIndexing ? (
                       <>
@@ -1114,8 +1114,8 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
             {isIndexing && (
               <div className="mt-4 pt-4 border-t border-graphite/60 space-y-3">
                 <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="flex items-center gap-2 text-electric">
-                    <span className="w-2 h-2 rounded-full bg-electric animate-pulse" />
+                  <span className="flex items-center gap-2 text-primary">
+                    <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
                     {indexingStep === 0 && (
                       chunkStrategy === "paragraph"
                         ? "1. Segmenting text by natural paragraphs..."
@@ -1131,7 +1131,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
 
                 <div className="h-1.5 w-full bg-slate rounded-full overflow-hidden relative">
                   <motion.div
-                    className="h-full rounded-full bg-gradient-to-r from-electric/60 via-electric to-emerald"
+                    className="h-full rounded-full bg-gradient-to-r from-primary/60 via-primary to-emerald"
                     initial={{ width: "20%" }}
                     animate={{ width: indexingStep === 0 ? "35%" : indexingStep === 1 ? "75%" : "100%" }}
                     transition={{ duration: 0.4 }}
@@ -1155,7 +1155,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                   key={ir.id}
                   onClick={() => loadChunks(ir.id)}
                   className={`p-4 flex items-center justify-between cursor-pointer transition-colors ${
-                    selectedRunId === ir.id ? "bg-slate border-l-4 border-electric" : "hover:bg-slate/50"
+                    selectedRunId === ir.id ? "bg-slate border-l-4 border-primary" : "hover:bg-slate/50"
                   }`}
                 >
                   <div className="space-y-1">
@@ -1173,7 +1173,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                     </div>
                   </div>
 
-                  <span className="text-xs font-mono text-electric">
+                  <span className="text-xs font-mono text-primary">
                     {selectedRunId === ir.id ? "Viewing Chunks" : "Inspect Chunks"} &rarr;
                   </span>
                 </div>

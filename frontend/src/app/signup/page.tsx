@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
 import LocusLogo from "@/components/LocusLogo";
-import { setCsrfToken } from "@/lib/auth";
+import { setCsrfToken, formatApiError } from "@/lib/auth";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -29,7 +29,7 @@ export default function SignupPage() {
   };
 
   const pwdScore = getPasswordScore(password, email);
-  const scoreColors = ["bg-[#1E1E22]", "bg-red-500", "bg-amber-500", "bg-lime-500", "bg-[#C8F432]"];
+  const scoreColors = ["bg-graphite", "bg-red-500", "bg-amber-500", "bg-emerald/70", "bg-emerald"];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,7 +67,7 @@ export default function SignupPage() {
           if (res.status === 403) {
             msg = "New registrations are currently restricted. Contact support.";
           } else {
-            msg = data.detail || msg;
+            msg = formatApiError(data.detail, msg);
           }
         } catch {
           msg = `Server returned ${res.status}: ${res.statusText || "Internal Error"}`;
@@ -93,21 +93,21 @@ export default function SignupPage() {
 
   
   return (
-    <div className="min-h-screen bg-[#080808] text-white flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-obsidian text-fg flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
         <Link href="/" className="inline-flex items-center group mb-4">
           <LocusLogo size="lg" iconSize={38} />
         </Link>
-        <h2 className="text-xl font-heading font-semibold text-white tracking-tight">
+        <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
           Create your workspace
         </h2>
-        <p className="mt-1 text-xs text-[#A1A1AA]">
+        <p className="mt-1 text-xs text-muted">
           Deploy scoped knowledge spaces and grounded assistants
         </p>
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
-        <div className="bg-[#0E0E10] py-8 px-6 border border-[#1E1E22] rounded-2xl shadow-card sm:px-10">
+        <div className="bg-carbon py-8 px-6 border border-graphite rounded-2xl shadow-card sm:px-10">
           {error && (
             <div className="mb-6 p-3 rounded-lg bg-red-950/40 border border-red-800/50 flex items-start gap-2.5 text-xs text-red-300">
               <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
@@ -117,7 +117,7 @@ export default function SignupPage() {
 
           <form className="space-y-4" onSubmit={handleSubmit}>
             <div>
-              <label className="block text-xs font-medium text-[#A1A1AA] mb-1">
+              <label className="block text-xs font-medium text-muted mb-1">
                 Your Full Name
               </label>
               <input
@@ -126,12 +126,12 @@ export default function SignupPage() {
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Alex Rivera"
-                className="w-full px-3.5 py-2.5 bg-[#131316] border border-[#1E1E22] rounded-xl text-sm text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432] transition-colors"
+                className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#A1A1AA] mb-1">
+              <label className="block text-xs font-medium text-muted mb-1">
                 Workspace Name
               </label>
               <input
@@ -140,12 +140,12 @@ export default function SignupPage() {
                 value={workspaceName}
                 onChange={(e) => setWorkspaceName(e.target.value)}
                 placeholder="Acme Analytics"
-                className="w-full px-3.5 py-2.5 bg-[#131316] border border-[#1E1E22] rounded-xl text-sm text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432] transition-colors"
+                className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#A1A1AA] mb-1">
+              <label className="block text-xs font-medium text-muted mb-1">
                 Email
               </label>
               <input
@@ -154,12 +154,12 @@ export default function SignupPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full px-3.5 py-2.5 bg-[#131316] border border-[#1E1E22] rounded-xl text-sm text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432] transition-colors"
+                className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#A1A1AA] mb-1">
+              <label className="block text-xs font-medium text-muted mb-1">
                 Password (min 10 characters)
               </label>
               <div className="relative">
@@ -169,12 +169,12 @@ export default function SignupPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
-                  className="w-full px-3.5 py-2.5 bg-[#131316] border border-[#1E1E22] rounded-xl text-sm text-white placeholder-[#52525B] focus:outline-none focus:border-[#C8F432] transition-colors pr-10"
+                  className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors pr-10"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-white transition-colors"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-subtle hover:text-fg transition-colors"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -188,12 +188,12 @@ export default function SignupPage() {
                       <div
                         key={step}
                         className={`flex-1 rounded-full transition-colors ${
-                          step <= pwdScore ? scoreColors[pwdScore] : "bg-[#1E1E22]"
+                          step <= pwdScore ? scoreColors[pwdScore] : "bg-graphite"
                         }`}
                       />
                     ))}
                   </div>
-                  <p className="text-[10px] text-[#71717A]">
+                  <p className="text-[10px] text-subtle">
                     {pwdScore < 2
                       ? "Weak password: use at least 10 chars with uppercase and numbers"
                       : pwdScore < 4
@@ -207,17 +207,17 @@ export default function SignupPage() {
             <button
               type="submit"
               disabled={loading || pwdScore < 2}
-              className="w-full mt-2 py-2.5 px-4 bg-[#C8F432] text-black font-semibold rounded-xl text-sm hover:bg-[#b5e025] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full mt-2 py-2.5 px-4 bg-primary text-primary-foreground font-semibold rounded-xl text-sm hover:bg-primary-hover transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
               Create Workspace
             </button>
           </form>
 
-          <div className="mt-6 pt-6 border-t border-[#1E1E22] text-center">
-            <p className="text-xs text-[#A1A1AA]">
+          <div className="mt-6 pt-6 border-t border-graphite text-center">
+            <p className="text-xs text-muted">
               Already registered?{" "}
-              <Link href="/login" className="text-[#C8F432] font-medium hover:underline">
+              <Link href="/login" className="text-primary font-medium hover:underline">
                 Sign in
               </Link>
             </p>
