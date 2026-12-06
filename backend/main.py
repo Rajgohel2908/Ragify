@@ -293,9 +293,19 @@ def startup():
                         )
 
     UPLOAD_DIR.mkdir(exist_ok=True)
-    init_db()
-    # Phase 3: ensure version 1 exists for any source without one
-    _backfill_source_versions()
+    skip_init = os.getenv("SKIP_INIT_DB", "0").strip().lower() in ("1", "true", "yes")
+    if not skip_init and config.IS_PRODUCTION:
+        try:
+            from db import engine
+            from sqlalchemy import inspect as _sqla_inspect
+            if _sqla_inspect(engine).has_table("tenants"):
+                skip_init = True
+        except Exception:
+            pass
+    if not skip_init:
+        init_db()
+        # Phase 3: ensure version 1 exists for any source without one
+        _backfill_source_versions()
 
     # Phase 6A / 6A.3: Model Warm-up (disabled by default in production / Render 512MB tier)
     warmup = config.WARMUP_MODELS
