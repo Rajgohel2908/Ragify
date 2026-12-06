@@ -22,7 +22,7 @@ import email_validator
 email_validator.CHECK_DELIVERABILITY = False
 
 import config
-from db import get_db, AuthEvent, EmailToken, Membership, MfaTotp, SessionRecord, Tenant, User, Space
+from db import get_db, set_tenant_context, AuthEvent, EmailToken, Membership, MfaTotp, SessionRecord, Tenant, User, Space
 from auth.audit import log_auth_event
 from auth.dependencies import AuthContext, get_current_auth, require_role
 from auth.limiter import check_account_lockout, is_ip_rate_limited, record_failed_login, record_ip_attempt, reset_failed_login
@@ -153,6 +153,9 @@ def signup(
     )
     db.add(tenant)
     db.flush()
+
+    # Bind RLS tenant context before inserting tenant-scoped rows (e.g. Space)
+    set_tenant_context(db, tenant.id)
 
     # Create default Space for initial Tenant
     space = Space(
