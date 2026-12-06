@@ -91,12 +91,12 @@ class KBSchemaContext:
                         in_params = {f"t_{i}": tok for i, tok in enumerate(clean_tokens)}
                         placeholders = ", ".join(f":t_{i}" for i in range(len(clean_tokens)))
                         stmt_str = (
-                            f"SELECT DISTINCT json_extract(data, '$.' || :col) AS val "
+                            f"SELECT DISTINCT json_extract(data, '$.\"' || replace(:col, '\"', '\"\"') || '\"') AS val "
                             f"FROM records "
                             f"WHERE source_id = :sid "
                             f"  AND version_no = :v "
                             f"  AND status = 'active' "
-                            f"  AND lower(trim(json_extract(data, '$.' || :col))) IN ({placeholders})"
+                            f"  AND lower(trim(json_extract(data, '$.\"' || replace(:col, '\"', '\"\"') || '\"'))) IN ({placeholders})"
                         )
                         stmt = text(stmt_str)
                         params = {"sid": sid, "v": table.version, "col": id_col, **in_params}
@@ -120,7 +120,9 @@ def build_schema_context(
     Build KBSchemaContext from DB for the specified source_ids and optional version.
     """
     q_src = db.query(Source)
-    if source_ids:
+    if source_ids is not None:
+        if len(source_ids) == 0:
+            return KBSchemaContext(tables={})
         q_src = q_src.filter(Source.id.in_(source_ids))
     sources = q_src.all()
 

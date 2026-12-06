@@ -31,10 +31,11 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from db import get_db, Source, Document, SourceVersion, safe_json
+from db import get_db, set_tenant_context, Source, Document, SourceVersion, safe_json
+from auth.dependencies import AuthContext, require_role
 from crawler.ssrf_guard import validate_url
 from crawler.robots_cache import RobotsCache
 from crawler.sitemap_parser import collect_urls
@@ -52,11 +53,15 @@ MAX_PAGES_HARD_CAP = 50
 
 class IngestUrlRequest(BaseModel):
     url: str
-    max_pages: int = 20
+    max_pages: int = Field(20, ge=1, le=50)
 
 
 @router.post("/ingest/url", summary="Ingest a website via sitemap or single URL")
-def ingest_url(body: IngestUrlRequest, db: Session = Depends(get_db)):
+def ingest_url(
+    body: IngestUrlRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
     """
     Crawl a website and store extracted text as documents.
 
@@ -157,40 +162,50 @@ def ingest_url(body: IngestUrlRequest, db: Session = Depends(get_db)):
             })
 
     # ── 5. Persist to DB ──────────────────────────────────────────────────────
-    # Create the source row
-    source = Source(
-        source_type="web",
-        name=seed_url,
-        origin=origin,
-    )
-    db.add(source)
-    db.flush()   # get source.id before inserting documents
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
 
-    # Phase 3: create version 1 for this web source
-    from db import SourceVersion
-    db.add(SourceVersion(
-        source_id=source.id, version_no=1,
-        parent_version=None, note="initial version",
-    ))
-
-    # Insert documents
-    for doc_data in stored_docs:
-        doc = Document(
-            source_id=source.id,
-            modality="web",
-            title=doc_data["title"],
-            url=doc_data["url"],
-            content=doc_data["content"],
-            content_hash=doc_data["content_hash"],
-            word_count=doc_data["word_count"],
-            published_at=doc_data["published_at"],
-            metadata_=doc_data["metadata"],
-            quality=safe_json(doc_data["quality"]),
+    try:
+        # Create the source row
+        source = Source(
+            tenant_id=tenant_id,
+            source_type="web",
+            name=seed_url,
+            origin=origin,
         )
-        db.add(doc)
+        db.add(source)
+        db.flush()   # get source.id before inserting documents
 
-    db.commit()
-    db.refresh(source)
+        # Phase 3: create version 1 for this web source
+        from db import SourceVersion
+        db.add(SourceVersion(
+            tenant_id=tenant_id,
+            source_id=source.id, version_no=1,
+            parent_version=None, note="initial version",
+        ))
+
+        # Insert documents
+        for doc_data in stored_docs:
+            doc = Document(
+                tenant_id=tenant_id,
+                source_id=source.id,
+                modality="web",
+                title=doc_data["title"],
+                url=doc_data["url"],
+                content=doc_data["content"],
+                content_hash=doc_data["content_hash"],
+                word_count=doc_data["word_count"],
+                published_at=doc_data["published_at"],
+                metadata_=doc_data["metadata"],
+                quality=safe_json(doc_data["quality"]),
+            )
+            db.add(doc)
+
+        db.commit()
+        db.refresh(source)
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to persist crawled documents.")
 
     # ── 6. Run cross-document quality checks for the summary ─────────────────
     doc_list_for_checks = [

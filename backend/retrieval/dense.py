@@ -51,6 +51,7 @@ def retrieve_dense(
     top_k: int = 5,
     embedder: Optional[Embedder] = None,
     allowed_chunk_ids: Optional[Set[int]] = None,
+    index_run_ids: Optional[List[int]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[int], List[float]]:
     """
     Execute dense vector cosine similarity search against chunks.
@@ -68,7 +69,7 @@ def retrieve_dense(
           - record_id: int | None
           - index_run_id: int
     """
-    if not source_ids and index_run_id is None:
+    if not source_ids and index_run_id is None and not index_run_ids:
         return [], [], []
 
     # If allowed_chunk_ids was explicitly filtered to empty, no chunks can match
@@ -76,7 +77,10 @@ def retrieve_dense(
         return [], [], []
 
     # 1. Resolve index runs to search within
-    run_ids = resolve_index_run_ids(db, source_ids=source_ids, index_run_id=index_run_id)
+    if index_run_ids:
+        run_ids = list(index_run_ids)
+    else:
+        run_ids = resolve_index_run_ids(db, source_ids=source_ids, index_run_id=index_run_id)
     if not run_ids:
         return [], [], []
 

@@ -20,6 +20,22 @@ from main import app
 from db import get_db, Source, Document, Record, SourceVersion, Recommendation, PipelineConfig, IndexRun
 
 
+@pytest.fixture(autouse=True)
+def _override_auth_for_module():
+    from types import SimpleNamespace
+    from auth.dependencies import get_current_auth, AuthContext
+    fake_auth = AuthContext(
+        user=SimpleNamespace(id=1, email="test@local", display_name="Test", is_active=True, is_platform_admin=False),
+        tenant=SimpleNamespace(id=1, name="Default", slug="default", plan="pro", status="active"),
+        membership=SimpleNamespace(role="owner"),
+        role="owner",
+        session=None,
+    )
+    app.dependency_overrides[get_current_auth] = lambda: fake_auth
+    yield
+    app.dependency_overrides.pop(get_current_auth, None)
+
+
 @pytest.fixture
 def test_setup(db: Session):
     """Create test source and documents in test DB."""

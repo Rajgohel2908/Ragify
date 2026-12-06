@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { Send, Loader2, AlertCircle, Sparkles, BookOpen } from "lucide-react";
 import ChatMarkdownRenderer from "@/components/ChatMarkdownRenderer";
-import { LocusMark } from "@/components/LocusLogo";
+import { RagifyMark } from "@/components/RagifyLogo";
 import CitationDrawer, { CitationData } from "@/components/CitationDrawer";
 
 interface Message {
@@ -28,10 +28,20 @@ export default function HostedChatPage() {
   ]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [streamingIdx, setStreamingIdx] = useState<number | null>(null);
   const [rateLimitBanner, setRateLimitBanner] = useState<string | null>(null);
   const [activeCitation, setActiveCitation] = useState<CitationData | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, []);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -54,13 +64,17 @@ export default function HostedChatPage() {
     setLoading(true);
 
     try {
-      const res = await fetch(`/api/v1/hosted/${slug}/chat`, {
+      if (abortRef.current) abortRef.current.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const res = await fetch(`/api/v1/hosted/${encodeURIComponent(slug)}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: userMsg,
           history: newMessages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
         }),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -102,15 +116,39 @@ export default function HostedChatPage() {
         setDescription(data.assistant.description);
       }
 
+      const fullAnswer =
+        data.answer || "No grounded answer could be generated from available evidence.";
+      const targetIdx = newMessages.length;
+
+      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
       setMessages((prev) => [
         ...prev,
         {
           role: "assistant",
-          content: data.answer || "No grounded answer could be generated from available evidence.",
+          content: "",
           citations: data.citations || [],
           model_used: data.model_used,
         },
       ]);
+      setLoading(false);
+      setStreamingIdx(targetIdx);
+
+      let cursor = 0;
+      const step = Math.max(8, Math.ceil(fullAnswer.length / 18));
+      streamTimerRef.current = setInterval(() => {
+        cursor = Math.min(fullAnswer.length, cursor + step);
+        const slice = fullAnswer.slice(0, cursor);
+        setMessages((prev) =>
+          prev.map((m, i) => (i === targetIdx ? { ...m, content: slice } : m))
+        );
+        if (cursor >= fullAnswer.length) {
+          if (streamTimerRef.current) {
+            clearInterval(streamTimerRef.current);
+            streamTimerRef.current = null;
+          }
+          setStreamingIdx(null);
+        }
+      }, 8);
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -130,7 +168,7 @@ export default function HostedChatPage() {
       <header className="h-14 border-b border-graphite bg-carbon px-4 flex items-center justify-between sticky top-0 z-20">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-slate border border-graphite flex items-center justify-center">
-            <LocusMark size={20} className="shrink-0" />
+            <RagifyMark size={20} className="shrink-0" />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -180,13 +218,18 @@ export default function HostedChatPage() {
               }`}
             >
               {msg.role === "assistant" ? (
-                <ChatMarkdownRenderer content={msg.content} />
+                <div>
+                  <ChatMarkdownRenderer content={msg.content} />
+                  {streamingIdx === idx && (
+                    <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-primary animate-pulse rounded-sm" />
+                  )}
+                </div>
               ) : (
                 <div className="whitespace-pre-wrap">{msg.content}</div>
               )}
 
               {/* Citations block for assistant responses */}
-              {msg.citations && msg.citations.length > 0 && (
+              {msg.citations && msg.citations.length > 0 && streamingIdx !== idx && (
                 <div className="mt-3 pt-3 border-t border-graphite flex flex-wrap gap-1.5">
                   <span className="text-[10px] text-muted flex items-center gap-1 font-mono uppercase tracking-wider">
                     <BookOpen className="w-3 h-3 text-primary" /> Citations:
@@ -241,7 +284,7 @@ export default function HostedChatPage() {
           </button>
         </form>
         <div className="max-w-3xl mx-auto flex items-center justify-center gap-1.5 mt-2">
-          <LocusMark size={14} className="opacity-70" />
+          <RagifyMark size={14} className="opacity-70" />
           <p className="text-[11px] text-subtle">
             Powered by <span className="text-fg/90 font-medium">Ragify</span> &bull; Verified AI Assistant
           </p>

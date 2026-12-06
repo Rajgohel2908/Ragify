@@ -49,7 +49,22 @@ if not DATABASE_URL:
         "See backend/.env.example for reference."
     )
 
-engine = create_engine(DATABASE_URL, echo=False)
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+
+_engine_kwargs = {"echo": False}
+if not DATABASE_URL.startswith("sqlite"):
+    _engine_kwargs.update({
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+        "pool_size": int(os.getenv("DB_POOL_SIZE", "5")),
+        "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "10")),
+    })
+    _is_prod = os.getenv("ENV", "development").strip().lower() in ("prod", "production")
+    if "sslmode=" not in DATABASE_URL and (_is_prod or "supabase" in DATABASE_URL):
+        _engine_kwargs["connect_args"] = {"sslmode": "require"}
+
+engine = create_engine(DATABASE_URL, **_engine_kwargs)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
 
@@ -175,6 +190,7 @@ class ColumnRole(Base):
     __table_args__ = (UniqueConstraint("source_id", "column_name", name="uq_column_role"),)
 
     id          = Column(Integer, primary_key=True, index=True)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
     source_id   = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     column_name = Column(Text, nullable=False)
     role        = Column(Text, nullable=False)   # see CHECK constraint in SQL
@@ -900,7 +916,13 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
     # Apply each SQL migration in order (all use IF NOT EXISTS / ON CONFLICT)
-    for fname in ("002_phase2.sql", "003_phase3.sql", "004_phase4.sql", "005_phase5.sql", "006_phase6.sql", "007_phase6b.sql", "008_phase7_eval.sql", "009_phase7_doctor.sql", "010_phase7_1.sql", "011_phase8_1.sql", "012_auth.sql", "013_tenants_rls.sql", "014_spaces_assistants_keys.sql", "015_connectors_vault.sql"):
+    for fname in (
+        "002_phase2.sql", "003_phase3.sql", "004_phase4.sql", "005_phase5.sql",
+        "006_phase6.sql", "007_phase6b.sql", "008_phase7_eval.sql", "009_phase7_doctor.sql",
+        "010_phase7_1.sql", "011_phase8_1.sql", "012_auth.sql", "013_tenants_rls.sql",
+        "014_spaces_assistants_keys.sql", "015_connectors_vault.sql",
+        "016_semantic_layer.sql", "017_chat_threads_rls.sql",
+    ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():
             sql = migration_path.read_text(encoding="utf-8-sig")
@@ -909,8 +931,11 @@ def init_db():
                     if statement.strip():
                         try:
                             conn.execute(text(statement))
-                        except Exception as e:
-                            if "vector" in statement.lower() and engine.dialect.name != "postgresql":
+                        except Exception:
+                            if engine.dialect.name != "postgresql" and any(
+                                kw in statement.lower()
+                                for kw in ("vector", "row level security", "create policy", "drop policy", "do $$", "grant ")
+                            ):
                                 pass
                             else:
                                 raise
@@ -948,11 +973,14 @@ def set_tenant_context(session: Session, tenant_id: Optional[int] = None) -> Non
     Set PostgreSQL configuration locus.tenant_id for the current session.
     If tenant_id is None, sets sentinel value -1 to fail closed (zero rows returned).
     """
+    if session.bind is not None and session.bind.dialect.name != "postgresql":
+        return
     tid_val = str(int(tenant_id)) if (tenant_id is not None and int(tenant_id) > 0) else "-1"
     try:
         session.execute(text("SELECT set_config('locus.tenant_id', :tid, false)"), {"tid": tid_val})
-    except Exception:
-        pass
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Failed to set tenant RLS context (tid=%s): %s", tid_val, exc)
 
 
 def get_db():

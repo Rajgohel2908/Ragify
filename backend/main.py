@@ -41,6 +41,7 @@ from typing import List
 
 import pandas as pd
 from fastapi import FastAPI, File, UploadFile, HTTPException, Depends, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -49,12 +50,13 @@ logger = logging.getLogger(__name__)
 
 # ── Local imports ─────────────────────────────────────────────────────────────
 from db import (
-    init_db, get_db,
+    init_db, get_db, set_tenant_context,
     FileRecord, QualityReport,
     Source, Document, Record,
     SourceVersion,
     safe_json,
 )
+from auth.dependencies import AuthContext, get_current_auth, require_role
 
 from parsers.csv_parser   import parse_csv, parse_xlsx
 from parsers.pdf_parser   import parse_pdf
@@ -86,6 +88,7 @@ from routers.doctor import router as doctor_router
 
 # Stage 1: Auth router
 from routers.auth import router as auth_router, canonical_router as canonical_auth_router
+from routers.tenants import router as tenants_router
 
 # Stage 3: Spaces, Assistants, API Keys & Public Chat routers
 from routers.public_chat import router as public_chat_router
@@ -119,6 +122,15 @@ UPLOAD_DIR: Path = (Path(os.environ["UPLOAD_DIR"]).resolve() if os.environ.get("
 # Support hiding /docs, /redoc, /openapi.json in production (default: disabled)
 ENABLE_DOCS = os.getenv("ENABLE_DOCS", "0").strip().lower() in ("1", "true", "yes")
 
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    startup()
+    yield
+
+
 # ── App init ──────────────────────────────────────────────────────────────────
 app = FastAPI(
     title="Ragify — Train, Embed, Retrieve",
@@ -127,11 +139,23 @@ app = FastAPI(
     docs_url="/docs" if ENABLE_DOCS else None,
     redoc_url="/redoc" if ENABLE_DOCS else None,
     openapi_url="/openapi.json" if ENABLE_DOCS else None,
+    lifespan=_lifespan,
 )
+
+# CORS: never pair allow_credentials=True with allow_origins=["*"]
+if config.CORS_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.CORS_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 # Register routers
 app.include_router(auth_router)                # Stage 1 Auth (/api/v1/auth)
 app.include_router(canonical_auth_router)       # Stage 1 Auth canonical (/auth)
+app.include_router(tenants_router)              # Tenant members, invites, lifecycle (/tenants)
 app.include_router(public_chat_router) # Stage 3 Public Chat & Hosted
 app.include_router(workspace_chat_router) # Persistent Workspace Chat & History
 app.include_router(insights_router)    # Workspace Query Insights & Knowledge Gaps
@@ -166,7 +190,7 @@ async def security_headers_middleware(request: Request, call_next):
     """
     response = await call_next(request)
 
-    if request.url.scheme == "https" or config.LOCUS_COOKIE_SECURE:
+    if request.url.scheme == "https" or config.RAGIFY_COOKIE_SECURE:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
     response.headers["X-Frame-Options"] = "DENY"
@@ -184,6 +208,44 @@ async def security_headers_middleware(request: Request, call_next):
     return response
 
 
+@app.get("/health", include_in_schema=False)
+def health():
+    """Lightweight health check for Render / load balancers (no DB or ML queries)."""
+    return {"status": "ok", "app": "Ragify", "version": "4.0.0"}
+
+
+@app.get("/readyz", include_in_schema=False)
+def readyz():
+    """Readiness probe: checks DB connectivity and production secret configuration."""
+    from fastapi.responses import JSONResponse
+    from sqlalchemy import text as _sqla_text
+    from db import engine
+
+    checks = {"db": False, "secrets": True}
+    try:
+        with engine.connect() as conn:
+            conn.execute(_sqla_text("SELECT 1"))
+        checks["db"] = True
+    except Exception:
+        checks["db"] = False
+
+    if config.IS_PRODUCTION:
+        try:
+            if config.RAGIFY_MFA_ENCRYPTION_KEY in ("ragify_mfa_key_change_in_prod_32b!", "locus_mfa_key_change_in_prod_32b!", ""):
+                checks["secrets"] = False
+            else:
+                from vault.keys import get_master_keyring
+                get_master_keyring()
+        except Exception:
+            checks["secrets"] = False
+
+    ready = all(checks.values())
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"status": "ready" if ready else "not_ready", "checks": checks},
+    )
+
+
 @app.get("/", include_in_schema=False)
 def root():
     """Root health and heartbeat endpoint."""
@@ -193,7 +255,6 @@ def root():
 
 
 
-@app.on_event("startup")
 def startup():
     """Verify environment, create uploads folder and initialise DB tables on first run."""
     db_url = os.getenv("DATABASE_URL")
@@ -212,16 +273,38 @@ def startup():
             "[WARN] LLM_PROVIDER=gemini but GEMINI_API_KEY is not configured or empty. "
             "Queries requiring LLM generation will return status 'llm_error'."
         )
+    if config.IS_PRODUCTION:
+        if config.RAGIFY_MFA_ENCRYPTION_KEY in ("ragify_mfa_key_change_in_prod_32b!", "locus_mfa_key_change_in_prod_32b!", ""):
+            raise RuntimeError("RAGIFY_MFA_ENCRYPTION_KEY must be set to a strong secret in production.")
+        from vault.keys import get_master_keyring
+        get_master_keyring()
+        if os.getenv("ALLOW_SUPERUSER_DB", "0").strip().lower() not in ("1", "true", "yes"):
+            from db import engine
+            if engine.dialect.name == "postgresql":
+                from sqlalchemy import text as _sqla_text
+                with engine.connect() as _conn:
+                    role_row = _conn.execute(_sqla_text(
+                        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
+                    )).fetchone()
+                    if role_row and (role_row[0] or role_row[1]):
+                        raise RuntimeError(
+                            "Production DB role has SUPERUSER or BYPASSRLS, which voids PostgreSQL RLS. "
+                            "Use a non-privileged role (e.g. locus_app) or set ALLOW_SUPERUSER_DB=1 explicitly."
+                        )
+
     UPLOAD_DIR.mkdir(exist_ok=True)
     init_db()
     # Phase 3: ensure version 1 exists for any source without one
     _backfill_source_versions()
 
-    # Phase 6A / 6A.3: Model Warm-up (default WARMUP_MODELS=1)
-    warmup = os.getenv("WARMUP_MODELS", "1").strip().lower() in ("1", "true", "yes")
+    # Phase 6A / 6A.3: Model Warm-up (disabled by default in production / Render 512MB tier)
+    warmup = config.WARMUP_MODELS
     if warmup:
         import time
-        from huggingface_hub import try_to_load_from_cache
+        try:
+            from huggingface_hub import try_to_load_from_cache
+        except ImportError:
+            try_to_load_from_cache = lambda *a, **kw: True
 
         logger.info("[WARMUP] Starting model warm-up...")
 
@@ -270,7 +353,8 @@ def startup():
 
         t0 = time.perf_counter()
         reranker = get_reranker()
-        reranker._get_model()
+        if hasattr(reranker, "_get_model"):
+            reranker._get_model()
         t_load_rerank = time.perf_counter() - t0
 
         t0 = time.perf_counter()
@@ -506,6 +590,7 @@ def _persist_image(db: Session, file_id: int, filename: str, parsed: dict, tenan
 async def upload_file(
     request: Request,
     file: UploadFile = File(...),
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
     db:   Session    = Depends(get_db),
 ):
     """
@@ -517,16 +602,8 @@ async def upload_file(
     5. Persist content to sources/documents/records (Phase 2 backfill).
     6. Return the report as JSON (now includes source_id).
     """
-    # ── Resolve tenant from session cookie if present ─────────────────────────
-    tenant_id = 1
-    session_cookie = request.cookies.get("locus_session")
-    if session_cookie:
-        from auth.session import hash_token
-        from db import SessionRecord
-        token_h = hash_token(session_cookie)
-        sess = db.query(SessionRecord).filter(SessionRecord.token_hash == token_h).first()
-        if sess and sess.tenant_id:
-            tenant_id = sess.tenant_id
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
 
     # ── 1. Sanitize filename and validate extension ───────────────────────────
     cleaned_filename = sanitize_filename(file.filename)
@@ -622,12 +699,12 @@ async def upload_file(
         )
 
     # ── 5. Save to DB (Phase 1) ───────────────────────────────────────────────
-    file_record = FileRecord(filename=cleaned_filename, format=fmt)
+    file_record = FileRecord(tenant_id=tenant_id, filename=cleaned_filename, format=fmt)
     db.add(file_record)
     db.flush()
 
     safe_report = safe_json(quality_report)
-    report_record = QualityReport(file_id=file_record.id, report=safe_report)
+    report_record = QualityReport(tenant_id=tenant_id, file_id=file_record.id, report=safe_report)
     db.add(report_record)
     db.flush()
 
@@ -672,17 +749,23 @@ async def upload_file(
 
 
 @app.get("/reports/{file_id}", summary="Get quality report by file ID")
-def get_report(file_id: int, db: Session = Depends(get_db)):
+def get_report(
+    file_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
     """Return the saved quality report for the given file_id."""
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
     report = (
         db.query(QualityReport)
-        .filter(QualityReport.file_id == file_id)
+        .filter(QualityReport.file_id == file_id, QualityReport.tenant_id == tenant_id)
         .first()
     )
     if not report:
         raise HTTPException(status_code=404, detail=f"No report found for file_id={file_id}")
 
-    file_rec = db.query(FileRecord).filter(FileRecord.id == file_id).first()
+    file_rec = db.query(FileRecord).filter(FileRecord.id == file_id, FileRecord.tenant_id == tenant_id).first()
 
     return {
         "file_id":        file_id,
@@ -694,11 +777,16 @@ def get_report(file_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/reports", summary="List all uploaded files with a short summary")
-def list_reports(db: Session = Depends(get_db)):
+def list_reports(
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
     """
-    Return all uploaded files, each with a one-line summary of the quality report.
+    Return all uploaded files for the active tenant, each with a one-line summary of the quality report.
     """
-    files = db.query(FileRecord).order_by(FileRecord.id.desc()).all()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    files = db.query(FileRecord).filter(FileRecord.tenant_id == tenant_id).order_by(FileRecord.id.desc()).all()
 
     result = []
     for f in files:

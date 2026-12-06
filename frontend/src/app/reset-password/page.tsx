@@ -4,7 +4,8 @@ import React, { useState, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
-import LocusLogo from "@/components/LocusLogo";
+import RagifyLogo from "@/components/RagifyLogo";
+import { formatApiError } from "@/lib/auth";
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -51,7 +52,7 @@ function ResetPasswordForm() {
 
       if (!res.ok) {
         const data = await res.json();
-        setError(data.detail || "Password reset failed. Token may be expired.");
+        setError(formatApiError(data.detail, "Password reset failed. Token may be expired."));
       } else {
         setSuccess(true);
       }
@@ -149,7 +150,7 @@ export default function ResetPasswordPage() {
     <div className="min-h-screen bg-obsidian text-fg flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center mb-8">
         <Link href="/" className="inline-flex items-center group mb-4">
-          <LocusLogo size="lg" iconSize={38} />
+          <RagifyLogo size="lg" iconSize={38} />
         </Link>
         <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
           Create new password

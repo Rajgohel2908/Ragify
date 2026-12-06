@@ -123,11 +123,11 @@ export default function CitationDrawer({
             </div>
           )}
 
-          {citation.url && (
+          {citation.url && /^https?:\/\//i.test(citation.url) && (
             <a
               href={citation.url}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline font-medium"
             >
               Open original web page &rarr;

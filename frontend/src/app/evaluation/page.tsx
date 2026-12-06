@@ -448,7 +448,7 @@ export default function EvaluationPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `locus_eval_scorecard_run_${runId}.md`;
+      a.download = `ragify_eval_scorecard_run_${runId}.md`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err: any) {
@@ -790,7 +790,7 @@ export default function EvaluationPage() {
                 </div>
 
                 <div className="space-y-3">
-                  {lintReport.items.map((it) => (
+                  {lintReport.items.map((it: any) => (
                     <div
                       key={it.item_id}
                       className={`p-3 rounded border text-xs ${
@@ -814,7 +814,7 @@ export default function EvaluationPage() {
 
                       {it.lint_failed && (
                         <div className="mt-2 space-y-1">
-                          {it.failures.map((f, idx) => (
+                          {it.failures.map((f: any, idx: number) => (
                             <div key={idx} className="flex items-center gap-2 text-crimson text-[11px]">
                               <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
                               <span>{f}</span>
@@ -825,7 +825,7 @@ export default function EvaluationPage() {
 
                       {it.span_checks && it.span_checks.length > 0 && (
                         <div className="mt-2 pt-2 border-t border-graphite/40 text-[10px] text-muted space-y-1">
-                          {it.span_checks.map((sc, sidx) => (
+                          {it.span_checks.map((sc: any, sidx: number) => (
                             <div key={sidx} className="flex items-center justify-between">
                               <span className="truncate max-w-md">Span: &ldquo;{sc.span}&rdquo;</span>
                               <span className="font-mono">
@@ -1261,7 +1261,7 @@ export default function EvaluationPage() {
                         {Object.entries(runReport.composition.item_types || {}).map(([type, cnt]) => (
                           <div key={type} className="flex justify-between">
                             <span className="capitalize text-muted">{type}:</span>
-                            <span className="font-mono font-bold text-fg">{cnt}</span>
+                            <span className="font-mono font-bold text-fg">{String(cnt)}</span>
                           </div>
                         ))}
                       </div>
@@ -1270,7 +1270,7 @@ export default function EvaluationPage() {
                         {Object.entries(runReport.composition.expected_routes || {}).map(([rt, cnt]) => (
                           <div key={rt} className="flex justify-between">
                             <span className="capitalize text-muted">{rt}:</span>
-                            <span className="font-mono font-bold text-fg">{cnt}</span>
+                            <span className="font-mono font-bold text-fg">{String(cnt)}</span>
                           </div>
                         ))}
                       </div>
@@ -1279,7 +1279,7 @@ export default function EvaluationPage() {
                         {Object.entries(runReport.composition.source_types || {}).map(([st, cnt]) => (
                           <div key={st} className="flex justify-between">
                             <span className="capitalize text-muted">{st}:</span>
-                            <span className="font-mono font-bold text-fg">{cnt}</span>
+                            <span className="font-mono font-bold text-fg">{String(cnt)}</span>
                           </div>
                         ))}
                       </div>
@@ -1288,7 +1288,7 @@ export default function EvaluationPage() {
                         {Object.entries(runReport.composition.answerable_by_route || {}).map(([rt, cnt]) => (
                           <div key={rt} className="flex justify-between">
                             <span className="capitalize text-muted">{rt}:</span>
-                            <span className="font-mono font-bold text-fg">{cnt}</span>
+                            <span className="font-mono font-bold text-fg">{String(cnt)}</span>
                           </div>
                         ))}
                       </div>
@@ -1328,7 +1328,7 @@ export default function EvaluationPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-graphite/30">
-                        {Object.entries(runReport.metrics || {}).map(([metricName, m]) => {
+                        {Object.entries(runReport.metrics || {}).map(([metricName, m]: [string, any]) => {
                           const isNa = m.na || m.mean === null || m.mean === undefined;
                           const ciLow = m.ci_lower ?? m.ci_low;
                           const ciHigh = m.ci_upper ?? m.ci_high;
@@ -1385,16 +1385,16 @@ export default function EvaluationPage() {
                           <thead className="bg-slate/50 text-muted border-b border-graphite">
                             <tr>
                               <th className="py-1.5 px-3 text-left">Expected \ Predicted</th>
-                              {cm.routes.map((r) => (
+                              {cm.routes.map((r: any) => (
                                 <th key={r} className="py-1.5 px-3 font-mono uppercase">{r}</th>
                               ))}
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-graphite/30">
-                            {cm.routes.map((exp) => (
+                            {cm.routes.map((exp: any) => (
                               <tr key={exp} className="hover:bg-slate/20">
                                 <td className="py-1.5 px-3 text-left font-bold text-fg capitalize">{exp}</td>
-                                {cm.routes.map((pred) => {
+                                {cm.routes.map((pred: any) => {
                                   const count = cm.matrix[exp]?.[pred] || 0;
                                   const isDiag = exp === pred;
                                   return (
@@ -1437,7 +1437,7 @@ export default function EvaluationPage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-graphite/30">
-                          {Object.entries(runReport.latencies).map(([stage, lat]) => (
+                          {Object.entries(runReport.latencies).map(([stage, lat]: [string, any]) => (
                             <tr key={stage} className="hover:bg-slate/20">
                               <td className="py-1.5 px-3 font-medium text-fg capitalize">{stage}</td>
                               <td className="py-1.5 px-3 text-right font-mono">{lat.p50.toFixed(2)} ms</td>
@@ -1498,7 +1498,7 @@ export default function EvaluationPage() {
                     </div>
 
                     <div className="space-y-2">
-                      {runReport.failures.map((f) => {
+                      {runReport.failures.map((f: any) => {
                         const isExpanded = !!expandedFailures[f.item_id];
                         const goldSpan = f.expected_evidence?.[0]?.span || "";
 
@@ -1519,7 +1519,7 @@ export default function EvaluationPage() {
                               </div>
 
                               <div className="flex items-center gap-2">
-                                {f.reasons.map((r, ri) => (
+                                {f.reasons.map((r: any, ri: number) => (
                                   <span key={ri} className="px-2 py-0.5 rounded text-[10px] bg-crimson/15 text-crimson border border-crimson/30">
                                     {r}
                                   </span>
@@ -1545,7 +1545,7 @@ export default function EvaluationPage() {
                                   <div className="font-bold text-fg mb-1">Retrieved Top Chunks:</div>
                                   <div className="space-y-2">
                                     {f.retrieved_chunks && f.retrieved_chunks.length > 0 ? (
-                                      f.retrieved_chunks.slice(0, 3).map((ch, cidx) => {
+                                      f.retrieved_chunks.slice(0, 3).map((ch: any, cidx: number) => {
                                         const text = ch.content || "";
                                         const hasGold = goldSpan && text.toLowerCase().includes(goldSpan.toLowerCase());
 
@@ -1558,7 +1558,7 @@ export default function EvaluationPage() {
                                             <div className="text-fg/90">
                                               {hasGold ? (
                                                 <span>
-                                                  {text.split(new RegExp(`(${goldSpan})`, "gi")).map((part: string, pi: number) =>
+                                                  {text.split(new RegExp(`(${goldSpan.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi")).map((part: string, pi: number) =>
                                                     part.toLowerCase() === goldSpan.toLowerCase() ? (
                                                       <mark key={pi} className="bg-emerald/30 text-emerald font-bold px-1 rounded">
                                                         {part}
@@ -1688,7 +1688,7 @@ export default function EvaluationPage() {
 
                 {/* Overall Metrics Comparisons */}
                 <div className="space-y-4">
-                  {Object.entries(compareResult.metrics || {}).map(([metricName, comp]) => {
+                  {Object.entries(compareResult.metrics || {}).map(([metricName, comp]: [string, any]) => {
                     const isGain = comp.delta_ci_lower > 0;
                     const isLoss = comp.delta_ci_upper < 0;
 
@@ -1767,14 +1767,14 @@ export default function EvaluationPage() {
                       Per-Route Slice Paired Comparisons
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {Object.entries(compareResult.route_slices).map(([rt, sliceData]) => (
+                      {Object.entries(compareResult.route_slices).map(([rt, sliceData]: [string, any]) => (
                         <div key={rt} className="bg-obsidian rounded-lg border border-graphite p-4 space-y-3">
                           <div className="flex items-center justify-between border-b border-graphite/40 pb-2">
                             <span className="font-bold text-primary text-xs uppercase">Route Slice: {rt}</span>
                             <span className="text-[10px] font-mono text-muted">n = {sliceData.n}</span>
                           </div>
                           <div className="space-y-2">
-                            {Object.entries(sliceData.metrics || {}).map(([mk, mComp]) => (
+                            {Object.entries(sliceData.metrics || {}).map(([mk, mComp]: [string, any]) => (
                               <div key={mk} className="flex items-center justify-between text-[11px] font-mono">
                                 <span className="text-muted">{mk}:</span>
                                 <div className="flex items-center gap-2">

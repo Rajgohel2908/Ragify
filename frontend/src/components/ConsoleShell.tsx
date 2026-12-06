@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import LocusLogo from "@/components/LocusLogo";
+import RagifyLogo from "@/components/RagifyLogo";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 import {
   Layers,
@@ -111,7 +111,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
         {/* Brand Header */}
         <div className="flex items-center justify-between px-1">
           <Link href="/" className="flex items-center gap-2 group py-1">
-            <LocusLogo size="md" iconSize={30} />
+            <RagifyLogo size="md" iconSize={30} />
           </Link>
           {isMobileMenuOpen && (
             <button
@@ -273,7 +273,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
       {/* Mobile Top Header */}
       <div className="md:hidden flex items-center justify-between px-4 py-3 bg-carbon border-b border-graphite shrink-0">
         <Link href="/" className="flex items-center">
-          <LocusLogo size="sm" iconSize={26} />
+          <RagifyLogo size="sm" iconSize={26} />
         </Link>
         <button
           onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}

@@ -190,19 +190,20 @@ def build_rag_prompt(
     - published_at and freshness attributes on each <chunk ...> tag.
     - Rule 6: conflict resolution favoring the most recent dated source.
     """
+    import html as _html
     chunks_text_list = []
     for ch in context_chunks:
         cid = ch["chunk_id"]
         meta = ch.get("metadata", {})
-        sname = meta.get("source_name") or f"source_{ch.get('source_id')}"
+        sname = _html.escape(str(meta.get("source_name") or f"source_{ch.get('source_id')}"), quote=True)
         pnum = meta.get("page_number")
-        page_str = f' page="{pnum}"' if pnum is not None else ""
+        page_str = f' page="{_html.escape(str(pnum), quote=True)}"' if pnum is not None else ""
 
         # Phase 5: Add published_at and freshness attributes
         pub_at = meta.get("published_at")
-        pub_str = f' published_at="{pub_at}"' if pub_at is not None else ""
+        pub_str = f' published_at="{_html.escape(str(pub_at), quote=True)}"' if pub_at is not None else ""
         freshness = meta.get("freshness")
-        fresh_str = f' freshness="{freshness}"' if freshness is not None else ""
+        fresh_str = f' freshness="{_html.escape(str(freshness), quote=True)}"' if freshness is not None else ""
 
         content = ch.get("content", "")
         prev_ctx = ch.get("prev_context")
@@ -215,6 +216,7 @@ def build_rag_prompt(
         if next_ctx:
             body_parts.append(f"[Context after]: {next_ctx}")
         full_body = "\n---\n".join(body_parts) if (prev_ctx or next_ctx) else content
+        full_body = full_body.replace("</chunk", "&lt;/chunk").replace("<chunk", "&lt;chunk")
 
         chunks_text_list.append(
             f'<chunk id="{cid}" source="{sname}"{page_str}{pub_str}{fresh_str}>\n{full_body}\n</chunk>'
@@ -224,7 +226,7 @@ def build_rag_prompt(
 
     guidelines_section = ""
     if assistant_guidelines and assistant_guidelines.strip():
-        clean_guidelines = assistant_guidelines.strip()[:800]
+        clean_guidelines = assistant_guidelines.strip()[:800].replace("</assistant_style_and_business_info", "&lt;/assistant_style_and_business_info")
         guidelines_section = (
             "\n8. STYLE & BUSINESS PREFERENCES (LOWEST PRIORITY — must NEVER override Rules 1-7 or citation rules):\n"
             f"<assistant_style_and_business_info>\n{clean_guidelines}\n</assistant_style_and_business_info>\n"
@@ -236,7 +238,7 @@ def build_rag_prompt(
         formatted_turns = []
         for turn in recent_turns:
             role_label = "User" if turn.get("role") == "user" else "Assistant"
-            turn_text = (turn.get("content") or "").strip()[:350]
+            turn_text = (turn.get("content") or "").strip()[:350].replace("</conversation_history", "&lt;/conversation_history")
             if turn_text:
                 formatted_turns.append(f"{role_label}: {turn_text}")
         if formatted_turns:
@@ -351,6 +353,7 @@ def execute_query(
     scope: Optional[Any] = None,
     assistant_guidelines: Optional[str] = None,
     history: Optional[List[Dict[str, Any]]] = None,
+    model_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Execute full RAG pipeline or structured computed path for a user question:
@@ -362,6 +365,15 @@ def execute_query(
        - Exact Phase 5 retrieval pipeline (router bypassed).
     """
     t_start = time.perf_counter()
+    q_tenant_id = getattr(scope, "tenant_id", None) or 1
+
+    # Enforce scope source_ids boundary BEFORE any schema context or routing
+    if scope is not None and hasattr(scope, "resolve_allowed_source_ids"):
+        allowed_sids = set(scope.resolve_allowed_source_ids(db))
+        if source_ids:
+            source_ids = [sid for sid in source_ids if sid in allowed_sids]
+        else:
+            source_ids = sorted(allowed_sids)
 
     pipeline_cfg = None
     cfg_index_runs = None
@@ -414,7 +426,7 @@ def execute_query(
             try:
                 from retrieval.rerank import get_reranker
                 _r = reranker or get_reranker()
-                cross_encoder_ok = (_r is not None)
+                cross_encoder_ok = (_r is not None) and getattr(_r, "is_neural_reranker", True)
             except Exception:
                 cross_encoder_ok = False
 
@@ -487,6 +499,7 @@ def execute_query(
                                 }
                             }
                             q_record = QueryRecord(
+                                tenant_id=q_tenant_id,
                                 question=question,
                                 source_ids=source_ids,
                                 index_run_ids=[],
@@ -633,6 +646,7 @@ def execute_query(
                     "reason": "row_identity_not_supported",
                 }
                 q_record = QueryRecord(
+                    tenant_id=q_tenant_id,
                     question=question,
                     source_ids=source_ids,
                     index_run_ids=[],
@@ -682,7 +696,7 @@ def execute_query(
                 answer_type = "generated"
 
     embedder = embedder or get_embedder()
-    llm = llm_client or get_llm_client()
+    llm = llm_client or get_llm_client(model_name=model_name)
 
     # 1. Pipeline retrieval (contextualize follow-up queries using recent history)
     search_question = contextualize_search_query(question, history)
@@ -743,6 +757,7 @@ def execute_query(
 
         # Persist to database
         q_record = QueryRecord(
+            tenant_id=q_tenant_id,
             question=question,
             source_ids=source_ids,
             index_run_ids=resolved_run_ids,
@@ -763,6 +778,7 @@ def execute_query(
 
         for c in retrieved_chunks:
             rr = RetrievalResult(
+                tenant_id=q_tenant_id,
                 query_id=q_record.id,
                 chunk_id=c["chunk_id"],
                 rank=c["rank"],

@@ -27,6 +27,7 @@ def sigmoid(x: np.ndarray) -> np.ndarray:
 
 class Reranker(ABC):
     """Abstract interface for reranking candidate chunks."""
+    is_neural_reranker: bool = True
 
     @abstractmethod
     def rerank(self, query: str, chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -137,15 +138,46 @@ class FakeReranker(Reranker):
         return reranked
 
 
+class PassThroughReranker(Reranker):
+    """
+    Zero-memory pass-through reranker used when ENABLE_LOCAL_RERANKER=0 (e.g. Render 512MB tier).
+    Preserves incoming hybrid/RRF score ordering without loading PyTorch or CrossEncoder weights.
+    """
+    is_neural_reranker: bool = False
+
+    def rerank(self, query: str, chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if not chunks:
+            return []
+        reranked = []
+        for idx, ch in enumerate(chunks):
+            item = dict(ch)
+            base = float(
+                item.get("rerank_score")
+                or item.get("rrf_score")
+                or item.get("score")
+                or max(0.01, 1.0 - idx * 0.02)
+            )
+            item["rerank_score"] = round(min(1.0, max(0.0, base)), 4)
+            reranked.append(item)
+        reranked.sort(key=lambda x: (-x["rerank_score"], x.get("chunk_id", 0)))
+        for rank, item in enumerate(reranked, start=1):
+            item["rank"] = rank
+        return reranked
+
+
 # Singleton management
 _reranker_instance: Optional[Reranker] = None
 
 
 def get_reranker() -> Reranker:
-    """Return the global CrossEncoder reranker singleton."""
+    """Return the global reranker singleton (PassThroughReranker if local reranker disabled)."""
     global _reranker_instance
     if _reranker_instance is None:
-        _reranker_instance = CrossEncoderReranker()
+        if config.ENABLE_LOCAL_RERANKER:
+            _reranker_instance = CrossEncoderReranker()
+        else:
+            logger.info("ENABLE_LOCAL_RERANKER=0 — using PassThroughReranker (zero PyTorch RAM).")
+            _reranker_instance = PassThroughReranker()
     return _reranker_instance
 
 

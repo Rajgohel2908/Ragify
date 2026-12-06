@@ -7,7 +7,7 @@ Production client contains NO demo-specific or keyword-based canned answers.
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional, List
+from typing import Optional, List, Iterator
 import time
 import logging
 import config
@@ -27,6 +27,12 @@ class LLMClient(ABC):
     def generate(self, prompt: str) -> str:
         """Generate response text for the provided prompt."""
         pass
+
+    def generate_stream(self, prompt: str) -> Iterator[str]:
+        """Stream response text chunks; defaults to single-chunk generate()."""
+        text = self.generate(prompt)
+        if text:
+            yield text
 
 
 class GeminiLLMClient(LLMClient):
@@ -104,6 +110,25 @@ class GeminiLLMClient(LLMClient):
 
         raise LLMError(f"LLM generation failed after {self.max_retries + 1} attempts: {last_exception}")
 
+    def generate_stream(self, prompt: str) -> Iterator[str]:
+        if not self.api_key or self.api_key.strip() in ("", "your_gemini_api_key_here"):
+            raise LLMError(
+                "GEMINI_API_KEY is not configured or empty. "
+                "Please configure a valid GEMINI_API_KEY or set LLM_PROVIDER=mock."
+            )
+        client = self._get_client()
+        try:
+            stream = client.models.generate_content_stream(
+                model=self.model_name,
+                contents=prompt,
+            )
+            for chunk in stream:
+                txt = getattr(chunk, "text", None)
+                if txt:
+                    yield txt
+        except Exception as e:
+            raise LLMError(f"LLM streaming failed: {e}")
+
 
 class FakeLLMClient(LLMClient):
     """
@@ -143,8 +168,8 @@ class FakeLLMClient(LLMClient):
 _llm_client_instance: Optional[LLMClient] = None
 
 
-def get_llm_client() -> LLMClient:
-    """Return the global LLM client singleton according to LLM_PROVIDER configuration."""
+def get_llm_client(model_name: Optional[str] = None) -> LLMClient:
+    """Return the global LLM client singleton, or a model-specific client when requested."""
     global _llm_client_instance
     if _llm_client_instance is None:
         if getattr(config, "LLM_PROVIDER", "gemini") == "mock":
@@ -152,6 +177,12 @@ def get_llm_client() -> LLMClient:
             _llm_client_instance = MockLLMClient()
         else:
             _llm_client_instance = GeminiLLMClient()
+
+    if model_name and not getattr(_llm_client_instance, "is_mock", False):
+        current_model = getattr(_llm_client_instance, "model_name", None)
+        if current_model != model_name and getattr(config, "LLM_PROVIDER", "gemini") != "mock":
+            return GeminiLLMClient(model_name=model_name)
+
     return _llm_client_instance
 
 

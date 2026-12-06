@@ -72,6 +72,9 @@ class Scope:
                 return ["public"]
             elif sim_type == "user":
                 return ["public", "user_scoped"]
+            elif sim_type == "staff":
+                return ["public", "user_scoped", "private"]
+            return ["public"]
 
         if self.scope_type == ScopeType.ANONYMOUS:
             return ["public"]

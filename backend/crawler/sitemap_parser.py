@@ -78,13 +78,16 @@ def _parse_sitemap(
     if len(collected) >= max_pages:
         return
 
+    if _domain(sitemap_url) != seed_domain:
+        logger.warning("Skipping off-domain sitemap URL: %s", sitemap_url)
+        return
+
     try:
-        response = client.get(sitemap_url, timeout=10.0, follow_redirects=True)
-        if response.status_code != 200:
+        from crawler.fetcher import DelayTracker, fetch_page
+        res = fetch_page(sitemap_url, client, DelayTracker())
+        if not res["ok"] or res["status_code"] != 200 or res["content"] is None:
             return
-        content_type = response.headers.get("content-type", "")
-        # Accept XML content types (some servers send text/html for sitemaps)
-        body = response.text
+        body = res["content"]
     except Exception:
         return
 

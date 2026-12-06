@@ -76,6 +76,9 @@ class MasterKeyRing:
     def _load_keys(self, raw_config: str) -> None:
         raw_config = raw_config.strip()
         if not raw_config:
+            import config as app_config
+            if app_config.IS_PRODUCTION:
+                raise VaultError("LOCUS_MASTER_KEYS must be configured in production (dev fallback seed is forbidden).")
             # Fallback for dev / test environments
             default_key = hashlib.sha256(_DEV_FALLBACK_SEED).digest()
             self._keys["mk_dev_default"] = default_key
@@ -194,16 +197,28 @@ def get_or_create_tenant_data_key(db: Session, tenant_id: int) -> bytes:
     aesgcm = AESGCM(master_key)
     ciphertext = aesgcm.encrypt(nonce, data_key, _tenant_aad(tenant_id))
 
+    from sqlalchemy.exc import IntegrityError
     new_row = TenantKey(
         tenant_id=tenant_id,
         encrypted_data_key=ciphertext,
         data_key_nonce=nonce,
         master_key_id=primary_kid,
     )
-    db.add(new_row)
-    db.commit()
-    db.refresh(new_row)
-    return data_key
+    try:
+        with db.begin_nested():
+            db.add(new_row)
+            db.flush()
+        return data_key
+    except IntegrityError:
+        existing = db.query(TenantKey).filter(TenantKey.tenant_id == tenant_id).first()
+        if existing:
+            master_key = ring.get_key(existing.master_key_id)
+            return AESGCM(master_key).decrypt(
+                bytes(existing.data_key_nonce),
+                bytes(existing.encrypted_data_key),
+                _tenant_aad(tenant_id),
+            )
+        raise
 
 
 # ── Secret Encryption & Decryption ─────────────────────────────────────────────
@@ -218,9 +233,9 @@ def compute_fingerprint(secret: str) -> str:
 
 
 def compute_last4(secret: str) -> str:
-    """Mask secret, exposing only the last 4 characters."""
+    """Mask secret, exposing only the last 4 characters when length > 4."""
     if len(secret) <= 4:
-        return "..." + secret
+        return "****"
     return "..." + secret[-4:]
 
 

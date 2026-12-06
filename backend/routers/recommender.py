@@ -24,6 +24,7 @@ from sqlalchemy import func
 
 from db import (
     get_db,
+    set_tenant_context,
     Recommendation,
     PipelineConfig,
     Source,
@@ -31,6 +32,7 @@ from db import (
     IndexRun,
     safe_json,
 )
+from auth.dependencies import AuthContext, get_current_auth
 from recommender.profile import build_kb_profile
 from recommender.rules import (
     evaluate_rules,
@@ -42,7 +44,16 @@ from recommender.rules import (
 from recommender.graph import build_pipeline_graph, render_mermaid_graph
 from routers.indexing import perform_indexing
 
-router = APIRouter()
+
+def _require_recommender_auth(
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> AuthContext:
+    set_tenant_context(db, auth.tenant_id or 1)
+    return auth
+
+
+router = APIRouter(dependencies=[Depends(_require_recommender_auth)])
 
 
 class KBProfileRequest(BaseModel):

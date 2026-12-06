@@ -92,7 +92,7 @@ def apply_proposals(source_id: int, db: Session) -> Dict:
         raise ValueError(f"Source {source_id} not found.")
 
     # Get all approved proposals
-    proposals = (
+    all_approved = (
         db.query(CleaningProposal)
         .filter(
             CleaningProposal.source_id == source_id,
@@ -100,13 +100,14 @@ def apply_proposals(source_id: int, db: Session) -> Dict:
         )
         .all()
     )
-    if not proposals:
+    if not all_approved:
         raise ValueError(
             "No approved proposals found. Approve at least one proposal before applying."
         )
 
-    # Determine the base version (the highest version_no with actual data)
-    base_version = proposals[0].base_version
+    # Determine the base version (the highest version_no among approved proposals)
+    base_version = max(p.base_version for p in all_approved)
+    proposals = [p for p in all_approved if p.base_version == base_version]
     new_version = base_version + 1
 
     # Check new version doesn't already exist
@@ -125,13 +126,13 @@ def apply_proposals(source_id: int, db: Session) -> Dict:
 
     # ── Run everything in one transaction ────────────────────────────────────
     try:
-        if source.source_type in ("file",) and _has_records(source_id, base_version, db):
+        if _has_records(source_id, base_version, db):
             result = _apply_structured(
-                source_id, base_version, new_version, proposals, db
+                source_id, base_version, new_version, proposals, db, tenant_id=source.tenant_id or 1
             )
         else:
             result = _apply_unstructured(
-                source_id, base_version, new_version, proposals, db
+                source_id, base_version, new_version, proposals, db, tenant_id=source.tenant_id or 1
             )
         db.commit()
     except Exception:
@@ -160,6 +161,7 @@ def _apply_structured(
     new_version: int,
     proposals: List,
     db: Session,
+    tenant_id: int = 1,
 ) -> Dict:
     """Copy base rows to new_version, apply transforms, log, re-profile."""
 
@@ -235,6 +237,7 @@ def _apply_structured(
         prop.decided_at = now
 
         log = TransformLog(
+            tenant_id     = tenant_id,
             proposal_id   = prop.id,
             version_from  = base_version,
             version_to    = new_version,
@@ -260,6 +263,7 @@ def _apply_structured(
         .first()
     )
     sv = SourceVersion(
+        tenant_id      = tenant_id,
         source_id      = source_id,
         version_no     = new_version,
         parent_version = base_version,
@@ -413,6 +417,7 @@ def _apply_unstructured(
     new_version: int,
     proposals: List,
     db: Session,
+    tenant_id: int = 1,
 ) -> Dict:
     """Copy base documents to new_version, apply transforms, log, re-profile."""
 
@@ -500,6 +505,7 @@ def _apply_unstructured(
         prop.status     = "applied"
         prop.decided_at = now
         log = TransformLog(
+            tenant_id     = tenant_id,
             proposal_id   = prop.id,
             version_from  = base_version,
             version_to    = new_version,
@@ -528,6 +534,7 @@ def _apply_unstructured(
         .first()
     )
     sv = SourceVersion(
+        tenant_id      = tenant_id,
         source_id      = source_id,
         version_no     = new_version,
         parent_version = base_version,

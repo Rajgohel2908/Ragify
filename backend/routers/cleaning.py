@@ -30,10 +30,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from db import (
-    get_db, Source, Record, Document,
+    get_db, set_tenant_context, Source, Record, Document,
     ColumnRole, CleaningProposal, SourceVersion, TransformLog,
     safe_json,
 )
+from auth.dependencies import AuthContext, get_current_auth
 from profiler.roles import infer_roles
 from cleaning.proposals import (
     generate_structured_proposals,
@@ -41,7 +42,16 @@ from cleaning.proposals import (
 )
 from cleaning.engine import apply_proposals
 
-router = APIRouter()
+
+def _require_cleaning_auth(
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> AuthContext:
+    set_tenant_context(db, auth.tenant_id or 1)
+    return auth
+
+
+router = APIRouter(dependencies=[Depends(_require_cleaning_auth)])
 
 SEVERITY_ORDER = {"critical": 0, "warning": 1, "info": 2}
 

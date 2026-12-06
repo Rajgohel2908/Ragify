@@ -702,13 +702,13 @@ def lint_eval_suite(db: Session, suite_id: int) -> Dict[str, Any]:
                         page_matched = False
                         for ch in chunks:
                             if ch.document_id in matching_docs:
-                                ch_meta = ch.metadata or {}
+                                ch_meta = ch.metadata_ or {}
                                 if ch_meta.get("page_number") == page_num or ch_meta.get("page") == page_num:
                                     page_matched = True
                                     break
                         if matching_docs and not page_matched and len(chunks) > 0:
                             doc_obj = doc_by_id.get(list(matching_docs)[0])
-                            if doc_obj and (doc_obj.metadata or {}).get("page_count", 1) < page_num:
+                            if doc_obj and (doc_obj.metadata_ or {}).get("page_count", 1) < page_num:
                                 failures.append(f"page_number_{page_num}_out_of_bounds")
 
                     span_checks.append({
@@ -822,13 +822,14 @@ def resolve_variant_index_runs(
 
     index_runs_map = {}
     for sid in source_ids:
-        # Check if identical completed index run exists
+        # Check if identical completed index run exists for current embed model
         existing = (
             db.query(IndexRun)
             .filter(
                 IndexRun.source_id == sid,
                 IndexRun.chunk_size == c_size,
                 IndexRun.chunk_overlap == c_overlap,
+                IndexRun.embed_model == config.EMBED_MODEL,
                 IndexRun.status == "completed",
             )
             .order_by(IndexRun.id.desc())
@@ -926,6 +927,13 @@ def execute_eval_run(
     active_llm = llm_client
     if run.generate and active_llm is None:
         active_llm = get_llm_client()
+    if run.generate and active_llm is not None:
+        run.llm = {
+            "provider": getattr(active_llm, "provider", None) or (run.llm or {}).get("provider"),
+            "model": getattr(active_llm, "model_name", None) or (run.llm or {}).get("model"),
+            "mock": bool(getattr(active_llm, "is_mock", False)),
+        }
+        db.commit()
 
     active_judge = judge_client
     if run.judge and active_judge is None:
@@ -977,6 +985,7 @@ def execute_eval_run(
             actual_status = "retrieved"
             retrieved_data = []
             citations = []
+            all_cited_ids = []
             latency_ms = {}
 
             # 1. Structured Route Execution
@@ -1046,17 +1055,22 @@ def execute_eval_run(
             # 2. Retrieval Pipeline Execution (Depth 20)
             if actual_answer is None and item.item_type != "structured":
                 if strategy == "auto":
-                    actual_strategy = "hybrid" if var.get("use_rerank") else "dense"
+                    actual_strategy = "hybrid_rerank" if var.get("use_rerank") else "dense"
                 else:
                     actual_strategy = strategy
 
                 min_score = var.get("min_score")
-                if min_score is None and pipeline_config_id:
+                raw_filters = var.get("filters")
+                if pipeline_config_id:
                     p_cfg = db.query(PipelineConfig).filter(PipelineConfig.id == pipeline_config_id).first()
-                    if p_cfg and p_cfg.spec and "min_score" in p_cfg.spec:
-                        min_score = float(p_cfg.spec["min_score"])
+                    if p_cfg and p_cfg.spec:
+                        if min_score is None and "min_score" in p_cfg.spec:
+                            min_score = float(p_cfg.spec["min_score"])
+                        if raw_filters is None and p_cfg.spec.get("filters_default"):
+                            raw_filters = p_cfg.spec["filters_default"]
                 if min_score is None:
                     min_score = config.MIN_SCORE
+                eval_filters = RetrievalFilters(**raw_filters) if isinstance(raw_filters, dict) else None
 
                 chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
                     db=db,
@@ -1065,7 +1079,7 @@ def execute_eval_run(
                     index_run_id=None,
                     index_run_ids=resolved_index_runs_list,
                     strategy=actual_strategy,
-                    filters=None,
+                    filters=eval_filters,
                     top_k=20,  # Always fetch depth 20
                     candidates_n=max(20, config.CANDIDATES_N),
                     min_score=min_score,
@@ -1116,6 +1130,7 @@ def execute_eval_run(
                             # Citation validation
                             cit_res = parse_and_validate_citations(actual_answer, top_chunks)
                             citations = list(cit_res["valid_ids"])
+                            all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
                             if cit_res["invalid_citations"]:
                                 actual_status = "unverified"
                         except Exception as e:
@@ -1135,7 +1150,7 @@ def execute_eval_run(
                 retrieved=retrieved_data,
                 answer=actual_answer,
                 status=actual_status,
-                citations=citations,
+                citations=all_cited_ids or citations,
                 route=route_name,
                 generate=run.generate,
                 llm_calls=item_llm_calls,

@@ -15,7 +15,8 @@ from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from db import get_db, DoctorReport, DoctorFinding, PipelineConfig, EvalRun
+from db import get_db, set_tenant_context, DoctorReport, DoctorFinding, PipelineConfig, EvalRun
+from auth.dependencies import AuthContext, get_current_auth, require_role
 from evaluation.doctor.engine import (
     run_doctor_analysis,
     approve_finding,
@@ -53,10 +54,23 @@ def _finding_dict(f: DoctorFinding) -> Dict[str, Any]:
 
 
 @router.post("/reports", status_code=201)
-def create_doctor_report(req: DoctorReportRequest, db: Session = Depends(get_db)):
+def create_doctor_report(
+    req: DoctorReportRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
     """Analyze eval runs with RAG Doctor rules D1-D9 and generate diagnoses and proposed patches."""
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
     report = run_doctor_analysis(db=db, run_ids=req.run_ids)
+    if getattr(report, "tenant_id", None) != tenant_id:
+        report.tenant_id = tenant_id
+        db.commit()
     findings = db.query(DoctorFinding).filter(DoctorFinding.report_id == report.id).order_by(DoctorFinding.id).all()
+    for f in findings:
+        if getattr(f, "tenant_id", None) != tenant_id:
+            f.tenant_id = tenant_id
+    db.commit()
 
     return {
         "id": report.id,
@@ -71,9 +85,19 @@ def create_doctor_report(req: DoctorReportRequest, db: Session = Depends(get_db)
 def list_doctor_reports(
     limit: int = 20,
     offset: int = 0,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    reports = db.query(DoctorReport).order_by(DoctorReport.id.desc()).offset(offset).limit(limit).all()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    reports = (
+        db.query(DoctorReport)
+        .filter(DoctorReport.tenant_id == tenant_id)
+        .order_by(DoctorReport.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
     out = []
     for rep in reports:
         findings_count = db.query(DoctorFinding).filter(DoctorFinding.report_id == rep.id).count()
@@ -88,9 +112,15 @@ def list_doctor_reports(
 
 
 @router.get("/reports/{id}")
-def get_doctor_report(id: int, db: Session = Depends(get_db)):
+def get_doctor_report(
+    id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
     """Retrieve Doctor report and its associated findings."""
-    report = db.query(DoctorReport).filter(DoctorReport.id == id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    report = db.query(DoctorReport).filter(DoctorReport.id == id, DoctorReport.tenant_id == tenant_id).first()
     if not report:
         raise HTTPException(status_code=404, detail=f"DoctorReport {id} not found.")
 
@@ -106,22 +136,37 @@ def get_doctor_report(id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/findings/{id}/approve")
-def approve_doctor_finding(id: int, db: Session = Depends(get_db)):
+def approve_doctor_finding(
+    id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
     """Transition finding status to 'approved'."""
+    set_tenant_context(db, auth.tenant_id or 1)
     finding = approve_finding(db, id)
     return _finding_dict(finding)
 
 
 @router.post("/findings/{id}/reject")
-def reject_doctor_finding(id: int, db: Session = Depends(get_db)):
+def reject_doctor_finding(
+    id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
     """Transition finding status to 'rejected'."""
+    set_tenant_context(db, auth.tenant_id or 1)
     finding = reject_finding(db, id)
     return _finding_dict(finding)
 
 
 @router.post("/findings/{id}/apply")
-def apply_doctor_finding(id: int, db: Session = Depends(get_db)):
+def apply_doctor_finding(
+    id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
     """Apply approved finding: creates a new PipelineConfig (kind='doctor') and marks finding 'applied'."""
+    set_tenant_context(db, auth.tenant_id or 1)
     finding, config = apply_finding(db, id)
     return {
         "finding": _finding_dict(finding),
@@ -138,8 +183,13 @@ def apply_doctor_finding(id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/findings/{id}/verify")
-def verify_doctor_finding(id: int, db: Session = Depends(get_db)):
+def verify_doctor_finding(
+    id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
     """Execute evaluation on patched config, paired comparison against baseline, and update finding status."""
+    set_tenant_context(db, auth.tenant_id or 1)
     finding, ver_run = verify_finding(db, id)
     return {
         "finding": _finding_dict(finding),

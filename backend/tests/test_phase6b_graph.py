@@ -19,6 +19,22 @@ from recommender.rules import get_baseline_spec, compute_spec_hash
 from recommender.graph import build_pipeline_graph, render_mermaid_graph
 
 
+@pytest.fixture(autouse=True)
+def _override_auth_for_module():
+    from types import SimpleNamespace
+    from auth.dependencies import get_current_auth, AuthContext
+    fake_auth = AuthContext(
+        user=SimpleNamespace(id=1, email="test@local", display_name="Test", is_active=True, is_platform_admin=False),
+        tenant=SimpleNamespace(id=1, name="Default", slug="default", plan="pro", status="active"),
+        membership=SimpleNamespace(role="owner"),
+        role="owner",
+        session=None,
+    )
+    app.dependency_overrides[get_current_auth] = lambda: fake_auth
+    yield
+    app.dependency_overrides.pop(get_current_auth, None)
+
+
 @pytest.fixture
 def mock_configs(db: Session):
     b_spec = get_baseline_spec()

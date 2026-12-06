@@ -7,6 +7,8 @@ Generates one-time recovery codes stored as SHA-256 hashes.
 """
 
 import base64
+import binascii
+from functools import lru_cache
 import hashlib
 import secrets
 from typing import List, Tuple
@@ -18,9 +20,9 @@ import pyotp
 import config
 
 
-def _get_fernet_cipher() -> Fernet:
-    """Derive a stable 32-byte Fernet key from LOCUS_MFA_ENCRYPTION_KEY."""
-    raw_key = config.LOCUS_MFA_ENCRYPTION_KEY.encode("utf-8")
+@lru_cache(maxsize=4)
+def _derive_fernet_cipher(raw_key_str: str) -> Fernet:
+    raw_key = raw_key_str.encode("utf-8")
     salt = b"locus_mfa_fixed_salt_v1"
     kdf = PBKDF2HMAC(
         algorithm=hashes.SHA256(),
@@ -30,6 +32,11 @@ def _get_fernet_cipher() -> Fernet:
     )
     derived = base64.urlsafe_b64encode(kdf.derive(raw_key))
     return Fernet(derived)
+
+
+def _get_fernet_cipher() -> Fernet:
+    """Return cached 32-byte Fernet cipher derived from RAGIFY_MFA_ENCRYPTION_KEY."""
+    return _derive_fernet_cipher(config.RAGIFY_MFA_ENCRYPTION_KEY)
 
 
 def encrypt_mfa_secret(secret_plaintext: str) -> str:
@@ -74,5 +81,8 @@ def verify_totp(secret: str, code: str) -> bool:
     """Verify a 6-digit TOTP code with a ±1 window (allow 30s clock drift)."""
     if not code or not secret:
         return False
-    totp = pyotp.TOTP(secret)
-    return bool(totp.verify(code.strip(), valid_window=1))
+    try:
+        totp = pyotp.TOTP(secret.strip())
+        return bool(totp.verify(code.strip(), valid_window=1))
+    except (binascii.Error, ValueError):
+        return False

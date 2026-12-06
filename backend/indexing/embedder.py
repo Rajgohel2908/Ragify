@@ -100,7 +100,7 @@ class FakeEmbedder(Embedder):
 
     def _hash_to_vec(self, text: str) -> List[float]:
         # Generate reproducible pseudo-random vector from MD5 hash of text
-        h = hashlib.md5(text.encode("utf-8")).digest()
+        h = hashlib.md5(text.encode("utf-8"), usedforsecurity=False).digest()
         # Seed a local random generator with hash bytes
         seed = int.from_bytes(h[:4], "little")
         rng = np.random.RandomState(seed)
@@ -117,15 +117,76 @@ class FakeEmbedder(Embedder):
         return self._hash_to_vec(text)
 
 
+class FastEmbedder(Embedder):
+    """
+    Lightweight ONNX Runtime embedder using fastembed (no PyTorch, zero API quota).
+    Runs sentence-transformers/all-MiniLM-L6-v2 (384-dim) in ~120-180MB RAM,
+    making it safe for Render's 512MB free tier.
+    """
+
+    def __init__(self, model_name: Optional[str] = None):
+        import threading
+        self.model_name = model_name or config.EMBED_MODEL
+        self._model = None
+        self._dim = config.EMBED_DIM_COLUMN
+        self._load_lock = threading.Lock()
+
+    def _ensure_loaded(self):
+        if self._model is None:
+            with self._load_lock:
+                if self._model is None:
+                    from fastembed import TextEmbedding
+                    self._model = TextEmbedding(model_name=self.model_name)
+                    sample = next(iter(self._model.embed(["dimension check"])))
+                    config.validate_embed_dim(len(sample))
+
+    @property
+    def dimension(self) -> int:
+        return self._dim
+
+    def _normalize(self, vec) -> List[float]:
+        arr = np.asarray(vec, dtype=np.float32)
+        norm = np.linalg.norm(arr)
+        if norm > 0:
+            arr = arr / norm
+        return arr.tolist()
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        if not texts:
+            return []
+        self._ensure_loaded()
+        return [self._normalize(v) for v in self._model.embed(texts, batch_size=32)]
+
+    def embed_query(self, text: str) -> List[float]:
+        self._ensure_loaded()
+        vec = next(iter(self._model.embed([text])))
+        return self._normalize(vec)
+
+
 # Lazy singleton instance
+import threading as _threading
 _embedder_instance: Optional[Embedder] = None
+_embedder_lock = _threading.Lock()
 
 
 def get_embedder(model_name: Optional[str] = None) -> Embedder:
-    """Return the global Embedder singleton (loads SentenceTransformers on first call)."""
+    """Return the global Embedder singleton (ONNX fastembed or local SentenceTransformer)."""
     global _embedder_instance
     if _embedder_instance is None:
-        _embedder_instance = SentenceTransformerEmbedder(model_name=model_name)
+        with _embedder_lock:
+            if _embedder_instance is None:
+                if config.EMBED_PROVIDER == "fastembed":
+                    try:
+                        import fastembed  # noqa: F401
+                        _embedder_instance = FastEmbedder(model_name=model_name)
+                    except ImportError:
+                        _embedder_instance = SentenceTransformerEmbedder(model_name=model_name)
+                else:
+                    try:
+                        import sentence_transformers  # noqa: F401
+                        _embedder_instance = SentenceTransformerEmbedder(model_name=model_name)
+                    except ImportError:
+                        _embedder_instance = FastEmbedder(model_name=model_name)
     return _embedder_instance
 
 

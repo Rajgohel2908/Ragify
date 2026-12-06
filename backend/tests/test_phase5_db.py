@@ -23,6 +23,23 @@ from db import Base, Source, Document, Record, IndexRun, Chunk, DocumentOverride
 from indexing.chunker import chunk_active_source_content, compute_content_hash
 from indexing.embedder import FakeEmbedder
 from retrieval.filters import RetrievalFilters, resolve_allowed_chunk_ids
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _override_auth_for_module():
+    from types import SimpleNamespace
+    from main import app
+    from auth.dependencies import get_current_auth, AuthContext
+    fake_auth = AuthContext(
+        user=SimpleNamespace(id=1, email="test@local", display_name="Test", is_active=True, is_platform_admin=False),
+        tenant=SimpleNamespace(id=1, name="Default", slug="default", plan="pro", status="active"),
+        membership=SimpleNamespace(role="owner"),
+        role="owner",
+        session=None,
+    )
+    app.dependency_overrides[get_current_auth] = lambda: fake_auth
+    yield
+    app.dependency_overrides.pop(get_current_auth, None)
 from retrieval.lexical import BM25Retriever
 from retrieval.rerank import FakeReranker
 from generation.llm import FakeLLMClient

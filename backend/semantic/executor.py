@@ -66,12 +66,25 @@ class SemanticExecutor:
         """
         q_lower = question.lower().strip()
 
-        # 1. Resolve target table
+        # 1. Resolve target metric first if metric_name provided so table ownership is exact
+        target_metric: Optional[Metric] = None
+        if metric_name:
+            target_metric = db.query(Metric).filter(
+                Metric.tenant_id == tenant_id,
+                Metric.name == metric_name,
+            ).first()
+
+        # Resolve target table
         target_table: Optional[SemanticTable] = None
         if table_name:
             target_table = db.query(SemanticTable).filter(
                 SemanticTable.tenant_id == tenant_id,
                 SemanticTable.table_name == table_name
+            ).first()
+        elif target_metric and target_metric.table_id:
+            target_table = db.query(SemanticTable).filter(
+                SemanticTable.tenant_id == tenant_id,
+                SemanticTable.id == target_metric.table_id,
             ).first()
         else:
             # Match table name or synonyms from question
@@ -136,8 +149,7 @@ class SemanticExecutor:
             injected_filter_str = f"{owner_col} = '{user_sub}'"
 
         # 4. Resolve operation and target column / metric
-        target_metric: Optional[Metric] = None
-        if metric_name:
+        if target_metric is None and metric_name:
             target_metric = db.query(Metric).filter(
                 Metric.tenant_id == tenant_id,
                 Metric.name == metric_name
@@ -191,17 +203,35 @@ class SemanticExecutor:
                 else:
                     op = "count"
 
-        # 5. Execute Scoped Query over Records
-        # Safe parameterized execution against Record.data JSONB
-        dialect = db.bind.dialect.name if db.bind else "postgresql"
+        # 5. Execute Scoped Query over Records (latest active version only, fail closed if no source_id)
+        if target_table.source_id is None:
+            return SemanticQueryResult(
+                status="empty",
+                answer="No linked source found for this table.",
+                evidence_count=0,
+            )
 
-        # Base filter: source_id, status='active'
+        from db import SourceVersion
+        from sqlalchemy import func as _sql_func
+        latest_ver = (
+            db.query(_sql_func.max(SourceVersion.version_no))
+            .filter(SourceVersion.source_id == target_table.source_id)
+            .scalar()
+        )
+        if latest_ver is None:
+            latest_ver = (
+                db.query(_sql_func.max(Record.version_no))
+                .filter(Record.source_id == target_table.source_id)
+                .scalar()
+            ) or 1
+
+        # Base filter: source_id, latest version_no, status='active'
         records_query = db.query(Record).filter(
             Record.tenant_id == tenant_id,
+            Record.source_id == target_table.source_id,
+            Record.version_no == latest_ver,
             Record.status == "active",
         )
-        if target_table.source_id is not None:
-            records_query = records_query.filter(Record.source_id == target_table.source_id)
 
         all_records = records_query.all()
 

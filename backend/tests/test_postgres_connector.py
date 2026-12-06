@@ -89,7 +89,7 @@ def test_privilege_refusal_for_superuser():
     assert "administrative privileges" in result.message
     assert "SUPERUSER" in result.message
     assert result.remediation_snippet is not None
-    assert "CREATE ROLE locus_reader" in result.remediation_snippet
+    assert "CREATE ROLE ragify_reader" in result.remediation_snippet
     assert "GRANT SELECT ON ALL TABLES" in result.remediation_snippet
 
 

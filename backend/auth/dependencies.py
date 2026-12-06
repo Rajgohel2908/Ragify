@@ -51,12 +51,14 @@ class AuthContext:
 
 def get_token_from_request(
     request: Request,
+    ragify_session: Optional[str] = Cookie(default=None),
     locus_session: Optional[str] = Cookie(default=None),
     authorization: Optional[str] = Header(default=None),
 ) -> Optional[str]:
     """Extract raw session token from cookie or Authorization Bearer header."""
-    if locus_session:
-        return locus_session
+    cookie_val = request.cookies.get(config.RAGIFY_SESSION_COOKIE_NAME) or ragify_session or locus_session
+    if cookie_val:
+        return cookie_val
     if authorization and authorization.lower().startswith("bearer "):
         return authorization[7:].strip()
     return None
@@ -66,6 +68,7 @@ def get_current_auth(
     request: Request,
     db: Session = Depends(get_db),
     x_tenant_id: Optional[str] = Header(default=None),
+    ragify_session: Optional[str] = Cookie(default=None),
     locus_session: Optional[str] = Cookie(default=None),
     authorization: Optional[str] = Header(default=None),
 ) -> AuthContext:
@@ -74,7 +77,8 @@ def get_current_auth(
     Loads User, Tenant, and Membership context.
     Raises 401 if unauthenticated or session expired; 403 if account disabled.
     """
-    raw_token = get_token_from_request(request, locus_session, authorization)
+    session_cookie = request.cookies.get(config.RAGIFY_SESSION_COOKIE_NAME) or ragify_session or locus_session
+    raw_token = get_token_from_request(request, ragify_session, locus_session, authorization)
     if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -98,7 +102,7 @@ def get_current_auth(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account has been disabled.")
 
     # CSRF check for state-changing requests authenticated via cookie
-    if locus_session and request.method in ("POST", "PUT", "PATCH", "DELETE"):
+    if session_cookie and request.method in ("POST", "PUT", "PATCH", "DELETE"):
         # Exempt public auth routes from CSRF
         path = request.url.path
         is_exempt = any(
@@ -113,11 +117,16 @@ def get_current_auth(
             )
         )
         if not is_exempt:
-            csrf_header = request.headers.get("X-Locus-CSRF") or request.headers.get("x-locus-csrf")
+            csrf_header = (
+                request.headers.get("X-Ragify-CSRF")
+                or request.headers.get("x-ragify-csrf")
+                or request.headers.get("X-Locus-CSRF")
+                or request.headers.get("x-locus-csrf")
+            )
             if not csrf_header or hash_token(csrf_header) != session_rec.csrf_token_hash:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Invalid or missing CSRF token (X-Locus-CSRF header).",
+                    detail="Invalid or missing CSRF token (X-Ragify-CSRF header).",
                 )
 
     # Determine tenant context
@@ -140,6 +149,11 @@ def get_current_auth(
             )
             .first()
         )
+        if not tenant or (not membership and not user.is_platform_admin):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have membership access to the requested workspace.",
+            )
     else:
         # Fall back to user's first available membership
         membership = (
@@ -153,8 +167,8 @@ def get_current_auth(
 
     role = membership.role if membership else None
 
-    # Attach tenant_id to session record if previously None and now resolved
-    if tenant and not session_rec.tenant_id:
+    # Attach tenant_id to session record only after verified membership
+    if tenant and membership and not session_rec.tenant_id:
         session_rec.tenant_id = tenant.id
         db.commit()
 

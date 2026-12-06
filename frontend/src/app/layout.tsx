@@ -5,6 +5,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { themeInitScript } from "@/lib/theme";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://ragify.ai"),
   title: "Ragify — AI Assistant Built From Your Files",
   description:
     "Ragify — Turn your PDFs, spreadsheets, Word files, and website links into an AI assistant you can share.",
@@ -20,7 +21,7 @@ export const metadata: Metadata = {
       { url: "/favicon.ico" },
       { url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" },
       { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
-      { url: "/locus-icon.svg", type: "image/svg+xml" },
+      { url: "/ragify-icon.svg", type: "image/svg+xml" },
     ],
     apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
   },
@@ -29,7 +30,7 @@ export const metadata: Metadata = {
     title: "Ragify — AI Assistant Built From Your Files",
     description:
       "Turn your PDFs, spreadsheets, Word files, and website links into an AI assistant you can share.",
-    url: "https://locus.ai",
+    url: process.env.NEXT_PUBLIC_SITE_URL || "https://ragify.ai",
     siteName: "Ragify",
     images: [
       {

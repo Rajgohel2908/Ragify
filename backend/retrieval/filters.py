@@ -89,7 +89,7 @@ def build_filter_sql(run_ids: List[int], filters: RetrievalFilters) -> Tuple[str
 
     if filters.published_after is not None:
         clauses.append(
-            "(CASE WHEN metadata->>'published_at' IS NOT NULL "
+            "(CASE WHEN (metadata->>'published_at') ~ '^\\d{4}-\\d{2}-\\d{2}' "
             "THEN (metadata->>'published_at')::timestamp >= :published_after "
             "ELSE FALSE END)"
         )
@@ -98,7 +98,7 @@ def build_filter_sql(run_ids: List[int], filters: RetrievalFilters) -> Tuple[str
 
     if filters.published_before is not None:
         clauses.append(
-            "(CASE WHEN metadata->>'published_at' IS NOT NULL "
+            "(CASE WHEN (metadata->>'published_at') ~ '^\\d{4}-\\d{2}-\\d{2}' "
             "THEN (metadata->>'published_at')::timestamp <= :published_before "
             "ELSE FALSE END)"
         )
@@ -107,15 +107,21 @@ def build_filter_sql(run_ids: List[int], filters: RetrievalFilters) -> Tuple[str
 
     if filters.min_extraction_confidence is not None:
         clauses.append(
-            "(CASE WHEN metadata->>'extraction_confidence' IS NOT NULL "
+            "(CASE WHEN (metadata->>'extraction_confidence') ~ '^-?[0-9]+(\\.[0-9]+)?$' "
             "THEN (metadata->>'extraction_confidence')::float >= :min_extraction_confidence "
             "ELSE FALSE END)"
         )
         params["min_extraction_confidence"] = float(filters.min_extraction_confidence)
 
     if filters.title_contains is not None:
-        clauses.append("metadata->>'title' ILIKE :title_contains")
-        params["title_contains"] = f"%{filters.title_contains}%"
+        escaped_title = (
+            filters.title_contains
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        clauses.append("metadata->>'title' ILIKE :title_contains ESCAPE '\\'")
+        params["title_contains"] = f"%{escaped_title}%"
 
     query_str = "SELECT id FROM chunks WHERE " + " AND ".join(clauses)
     return query_str, params

@@ -6,12 +6,13 @@ GET /sources/{source_id}/documents — list documents (no content field)
 GET /sources/{source_id}/quality   — aggregate quality report
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from db import (
     get_db,
+    set_tenant_context,
     Source,
     Document,
     Record,
@@ -22,9 +23,10 @@ from db import (
     TransformLog,
     QualityReport,
     FileRecord,
+    SourceVersion,
     safe_json,
 )
-from auth.dependencies import get_current_auth, AuthContext
+from auth.dependencies import get_current_auth, require_role, AuthContext
 from profiler.text_quality import (
     check_exact_duplicate,
     check_near_duplicate,
@@ -40,19 +42,15 @@ router = APIRouter()
 # ─────────────────────────────────────────────────────────────────────────────
 
 @router.get("/sources", summary="List all sources with document and record counts")
-def list_sources(request: Request, db: Session = Depends(get_db)):
+def list_sources(
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
     """
     Return all sources for the active tenant/workspace, each with a count of associated documents and records.
     """
-    tenant_id = 1
-    session_cookie = request.cookies.get("locus_session")
-    if session_cookie:
-        from auth.session import hash_token
-        from db import SessionRecord
-        token_h = hash_token(session_cookie)
-        sess = db.query(SessionRecord).filter(SessionRecord.token_hash == token_h).first()
-        if sess and sess.tenant_id:
-            tenant_id = sess.tenant_id
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
 
     from db import SpaceSource
     space_source_ids = {r[0] for r in db.query(SpaceSource.source_id).filter(SpaceSource.tenant_id == tenant_id).all()}
@@ -100,21 +98,61 @@ def list_sources(request: Request, db: Session = Depends(get_db)):
     return result
 
 
+@router.get("/sources/{source_id}", summary="Get a single source with document, record, and chunk counts")
+def get_source(
+    source_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    """Return a single source belonging to the active tenant."""
+    query = db.query(Source).filter(Source.id == source_id)
+    if auth.tenant_id == 1:
+        query = query.filter((Source.tenant_id == 1) | (Source.tenant_id.is_(None)))
+    else:
+        query = query.filter(Source.tenant_id == auth.tenant_id)
+
+    s = query.first()
+    if not s:
+        raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
+
+    doc_count = db.query(func.count(Document.id)).filter(Document.source_id == s.id).scalar()
+    rec_count = db.query(func.count(Record.id)).filter(Record.source_id == s.id).scalar()
+    latest_run = (
+        db.query(IndexRun)
+        .filter(IndexRun.source_id == s.id, IndexRun.status == "completed")
+        .order_by(IndexRun.id.desc())
+        .first()
+    )
+    is_indexed = latest_run is not None and (latest_run.chunk_count or 0) > 0
+    chunks_count = latest_run.chunk_count if latest_run else 0
+
+    return {
+        "id": s.id,
+        "tenant_id": s.tenant_id,
+        "source_type": s.source_type,
+        "name": s.name,
+        "origin": s.origin,
+        "file_id": s.file_id,
+        "created_at": str(s.created_at),
+        "document_count": doc_count,
+        "record_count": rec_count,
+        "is_indexed": is_indexed,
+        "chunks_count": chunks_count,
+        "index_run_id": latest_run.id if latest_run else None,
+    }
+
+
 @router.post("/sources/index-unindexed", summary="Index all sources that have not been indexed yet")
-def index_unindexed_sources(request: Request, db: Session = Depends(get_db)):
+def index_unindexed_sources(
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
     """
     Finds all sources for the current tenant that do not have a completed IndexRun,
     and runs perform_indexing on them.
     """
-    tenant_id = 1
-    session_cookie = request.cookies.get("locus_session")
-    if session_cookie:
-        from auth.session import hash_token
-        from db import SessionRecord
-        token_h = hash_token(session_cookie)
-        sess = db.query(SessionRecord).filter(SessionRecord.token_hash == token_h).first()
-        if sess and sess.tenant_id:
-            tenant_id = sess.tenant_id
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
 
     from db import SpaceSource
     space_source_ids = {r[0] for r in db.query(SpaceSource.source_id).filter(SpaceSource.tenant_id == tenant_id).all()}
@@ -129,7 +167,9 @@ def index_unindexed_sources(request: Request, db: Session = Depends(get_db)):
     indexed_sources = []
     errors = []
 
+    from db import set_tenant_context
     from routers.indexing import perform_indexing
+    set_tenant_context(db, tenant_id)
 
     for s in sources:
         completed_run = db.query(IndexRun).filter(
@@ -139,7 +179,7 @@ def index_unindexed_sources(request: Request, db: Session = Depends(get_db)):
 
         if not completed_run or (completed_run.chunk_count or 0) == 0:
             try:
-                run = perform_indexing(db, source_id=s.id, version=1)
+                run = perform_indexing(db, source_id=s.id, version=None)
                 indexed_sources.append({
                     "source_id": s.id,
                     "name": s.name,
@@ -168,12 +208,18 @@ def index_unindexed_sources(request: Request, db: Session = Depends(get_db)):
     "/sources/{source_id}/documents",
     summary="List documents for a source (no content body)",
 )
-def list_documents(source_id: int, db: Session = Depends(get_db)):
+def list_documents(
+    source_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
     """
     Return document metadata for a source.
     The full content field is omitted — use GET /documents/{id} for that.
     """
-    source = db.query(Source).filter(Source.id == source_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
 
@@ -210,7 +256,11 @@ def list_documents(source_id: int, db: Session = Depends(get_db)):
     "/sources/{source_id}/quality",
     summary="Aggregate quality report for a source",
 )
-def source_quality(source_id: int, db: Session = Depends(get_db)):
+def source_quality(
+    source_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
     """
     Compute and return an aggregate quality report for all documents in a source.
 
@@ -224,7 +274,9 @@ def source_quality(source_id: int, db: Session = Depends(get_db)):
 
     All quality signals are heuristics — labeled as such in the output.
     """
-    source = db.query(Source).filter(Source.id == source_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
 
@@ -395,7 +447,13 @@ def delete_source(
     if not source:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
 
-    # 1. Purge all chunks and vector embeddings
+    # 1. Purge BM25 lexical cache + all chunks and vector embeddings
+    run_ids = [r[0] for r in db.query(IndexRun.id).filter(IndexRun.source_id == source_id).all()]
+    if run_ids:
+        from retrieval.lexical import get_lexical_retriever
+        lex = get_lexical_retriever()
+        if hasattr(lex, "invalidate_runs"):
+            lex.invalidate_runs(run_ids)
     db.query(Chunk).filter(Chunk.source_id == source_id).delete(synchronize_session=False)
 
     # 2. Purge all index runs
@@ -433,3 +491,182 @@ def delete_source(
 
     db.commit()
     return {"deleted": True, "source_id": source_id}
+
+
+@router.post(
+    "/sources/{source_id}/versions/{version_no}/activate",
+    summary="Activate / rollback a source to an earlier version by creating a new snapshot",
+)
+def activate_source_version(
+    source_id: int,
+    version_no: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
+    """Clone records/documents from `version_no` into a new immutable latest version."""
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
+
+    target_ver = (
+        db.query(SourceVersion)
+        .filter(SourceVersion.source_id == source_id, SourceVersion.version_no == version_no)
+        .first()
+    )
+    if not target_ver:
+        raise HTTPException(status_code=404, detail=f"Version {version_no} not found for source {source_id}.")
+
+    max_ver = (
+        db.query(func.max(SourceVersion.version_no))
+        .filter(SourceVersion.source_id == source_id)
+        .scalar()
+        or version_no
+    )
+    new_version = int(max_ver) + 1
+
+    recs = (
+        db.query(Record)
+        .filter(Record.source_id == source_id, Record.version_no == version_no)
+        .order_by(Record.id.asc())
+        .all()
+    )
+    for r in recs:
+        db.add(
+            Record(
+                tenant_id=r.tenant_id or tenant_id,
+                source_id=source_id,
+                row_index=r.row_index,
+                data=safe_json(r.data),
+                version_no=new_version,
+                status=r.status,
+                metadata_=safe_json(r.metadata_),
+            )
+        )
+
+    docs = (
+        db.query(Document)
+        .filter(Document.source_id == source_id, Document.version_no == version_no)
+        .order_by(Document.id.asc())
+        .all()
+    )
+    for d in docs:
+        db.add(
+            Document(
+                tenant_id=d.tenant_id or tenant_id,
+                source_id=source_id,
+                modality=d.modality,
+                title=d.title,
+                content=d.content,
+                page_number=d.page_number,
+                word_count=d.word_count,
+                content_hash=d.content_hash,
+                published_at=d.published_at,
+                freshness=d.freshness,
+                version_no=new_version,
+                status=d.status,
+                metadata_=safe_json(d.metadata_),
+            )
+        )
+
+    db.add(
+        SourceVersion(
+            tenant_id=tenant_id,
+            source_id=source_id,
+            version_no=new_version,
+            parent_version=version_no,
+            note=f"Rollback/activated from v{version_no}",
+            profile=safe_json(target_ver.profile),
+        )
+    )
+    db.commit()
+    return {
+        "source_id": source_id,
+        "activated_from_version": version_no,
+        "new_version": new_version,
+        "records_restored": len(recs),
+        "documents_restored": len(docs),
+    }
+
+
+@router.post(
+    "/sources/{source_id}/refresh",
+    summary="Incremental web re-crawl for URL sources using ETag / Last-Modified / content_hash",
+)
+def refresh_url_source(
+    source_id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
+    """Re-fetch a web URL source conditionally and create a new version only if content changed."""
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
+    if not source.origin or not (source.origin.startswith("http://") or source.origin.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Only http(s) URL sources can be refreshed.")
+
+    from crawler.fetcher import DelayTracker, fetch_page
+    from crawler.ssrf_guard import validate_url
+    from indexing.chunker import compute_content_hash
+    import httpx
+
+    try:
+        validate_url(source.origin)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    latest_doc = (
+        db.query(Document)
+        .filter(Document.source_id == source_id, Document.status == "active")
+        .order_by(Document.version_no.desc(), Document.id.desc())
+        .first()
+    )
+    prev_hash = latest_doc.content_hash if latest_doc else None
+
+    with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+        res = fetch_page(source.origin, client, DelayTracker())
+
+    if not res.get("ok"):
+        raise HTTPException(status_code=502, detail=res.get("error") or "Failed to fetch target URL.")
+
+    body = res.get("content") or ""
+    new_hash = compute_content_hash(body)
+    if prev_hash and new_hash == prev_hash:
+        return {"source_id": source_id, "changed": False, "content_hash": new_hash}
+
+    max_ver = (
+        db.query(func.max(SourceVersion.version_no))
+        .filter(SourceVersion.source_id == source_id)
+        .scalar()
+        or 1
+    )
+    new_ver = int(max_ver) + 1
+    db.add(
+        Document(
+            tenant_id=tenant_id,
+            source_id=source_id,
+            modality="web",
+            title=source.name,
+            content=body,
+            word_count=len(body.split()),
+            content_hash=new_hash,
+            version_no=new_ver,
+            status="active",
+            metadata_={"url": source.origin},
+        )
+    )
+    db.add(
+        SourceVersion(
+            tenant_id=tenant_id,
+            source_id=source_id,
+            version_no=new_ver,
+            parent_version=int(max_ver),
+            note="Incremental web refresh",
+            profile={"url": source.origin, "content_hash": new_hash},
+        )
+    )
+    db.commit()
+    return {"source_id": source_id, "changed": True, "new_version": new_ver, "content_hash": new_hash}

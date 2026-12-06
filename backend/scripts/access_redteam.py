@@ -37,7 +37,7 @@ from scripts.make_test_user_token import generate_rsa_keypair, create_token
 def get_test_db():
     test_url = os.getenv("TEST_DATABASE_URL")
     if not test_url:
-        dev_url = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:raj1818@localhost:8887/ragstudio")
+        dev_url = os.getenv("DATABASE_URL", "")
         import urllib.parse
         parsed = urllib.parse.urlparse(dev_url)
         test_url = urllib.parse.urlunparse(parsed._replace(path="/ragstudio_test"))

@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 import config
-from db import get_db, Source, Document, Record, SourceVersion, IndexRun, Chunk, DocumentOverride, safe_json
+from db import get_db, set_tenant_context, Source, Document, Record, SourceVersion, IndexRun, Chunk, DocumentOverride, safe_json
+from auth.dependencies import AuthContext, get_current_auth, require_role
 from indexing.chunker import chunk_active_source_content
 from indexing.embedder import get_embedder
 
@@ -167,6 +168,7 @@ def perform_indexing(
 def create_index_run(
     source_id: int,
     req: IndexRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -175,6 +177,11 @@ def create_index_run(
     - Re-indexing creates a new index run (older runs are preserved for comparison).
     - Fails fast if the embedding model dimension does not match the database column.
     """
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
     run = perform_indexing(
         db=db,
         source_id=source_id,
@@ -200,9 +207,15 @@ def create_index_run(
 
 
 @router.get("/sources/{source_id}/index-runs", summary="List all index runs for a source")
-def list_index_runs(source_id: int, db: Session = Depends(get_db)):
+def list_index_runs(
+    source_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
     """Return all index runs for a source ordered by most recent first."""
-    source = db.query(Source).filter(Source.id == source_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
 
@@ -237,13 +250,16 @@ def get_index_run_chunks(
     index_run_id: int,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """
     Return content preview and metadata for chunks of an index run.
     Embedding vectors are intentionally excluded from responses.
     """
-    run = db.query(IndexRun).filter(IndexRun.id == index_run_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    run = db.query(IndexRun).filter(IndexRun.id == index_run_id, IndexRun.tenant_id == tenant_id).first()
     if not run:
         raise HTTPException(status_code=404, detail=f"Index run {index_run_id} not found.")
 

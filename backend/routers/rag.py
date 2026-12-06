@@ -9,13 +9,13 @@ GET  /queries          — List recent queries
 """
 
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from db import get_db, QueryRecord, RetrievalResult, Chunk, SessionRecord
+from db import get_db, set_tenant_context, QueryRecord, RetrievalResult, Chunk
+from auth.dependencies import AuthContext, get_current_auth
 from auth.scope import Scope
-from auth.session import hash_token
 from retrieval.filters import RetrievalFilters
 from retrieval.pipeline import execute_pipeline
 from generation.answer import execute_query
@@ -54,6 +54,7 @@ class QueryRequest(BaseModel):
 @router.post("/route", summary="Analyze query and return deterministic routing decision")
 def route_query_endpoint(
     req: RouteRequest,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """
@@ -64,7 +65,12 @@ def route_query_endpoint(
     if not req.question or not req.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
-    context = build_schema_context(db=db, source_ids=req.source_ids, version=req.version)
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    scope = Scope(tenant_id=tenant_id)
+    allowed_sids = scope.resolve_allowed_source_ids(db)
+    scoped_sids = [s for s in req.source_ids if s in allowed_sids] if req.source_ids else list(allowed_sids)
+    context = build_schema_context(db=db, source_ids=scoped_sids, version=req.version)
     features = extract_features(req.question.strip(), context)
     decision = decide_route(features)
     return {
@@ -94,7 +100,7 @@ class CompareRequest(BaseModel):
 @router.post("/query", summary="Execute RAG search and grounded generation or structured computation")
 def query_endpoint(
     req: QueryRequest,
-    request: Request,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """
@@ -123,15 +129,8 @@ def query_endpoint(
             detail=f"Invalid strategy '{strategy}'. Must be one of {valid_strategies}.",
         )
 
-    # Resolve tenant from active session cookie if present
-    tenant_id = 1
-    session_cookie = request.cookies.get("locus_session")
-    if session_cookie:
-        token_h = hash_token(session_cookie)
-        sess = db.query(SessionRecord).filter(SessionRecord.token_hash == token_h).first()
-        if sess and sess.tenant_id:
-            tenant_id = sess.tenant_id
-
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
     scope = Scope(tenant_id=tenant_id)
 
     result = execute_query(
@@ -156,6 +155,7 @@ def query_endpoint(
 @router.post("/retrieve/compare", summary="Compare multiple retrieval strategies side-by-side")
 def compare_retrieval_strategies(
     req: CompareRequest,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """
@@ -168,6 +168,9 @@ def compare_retrieval_strategies(
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
     if not req.source_ids and req.index_run_id is None:
         raise HTTPException(status_code=400, detail="Must provide at least one source_id or index_run_id.")
+
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
 
     strategies_to_run = req.strategies or ["dense", "lexical", "hybrid", "hybrid_rerank"]
     valid_strategies = {"dense", "lexical", "hybrid", "hybrid_rerank"}
@@ -268,6 +271,7 @@ def compare_retrieval_strategies(
 @router.get("/queries/{query_id}/trace", summary="Get assembled trace explanation for a query")
 def get_query_trace(
     query_id: int,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """
@@ -278,7 +282,9 @@ def get_query_trace(
     - For computed answers: template, SQL-level description (bound placeholders, no raw values), rows_used, and data_quality_notes
     - For retrieval answers: candidates with explainability signals, evidence gate outcome, valid/dropped citations
     """
-    q = db.query(QueryRecord).filter(QueryRecord.id == query_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    q = db.query(QueryRecord).filter(QueryRecord.id == query_id, QueryRecord.tenant_id == tenant_id).first()
     if not q:
         raise HTTPException(status_code=404, detail=f"Query {query_id} not found.")
 
@@ -368,10 +374,13 @@ def get_query_trace(
 @router.get("/queries/{query_id}", summary="Get query details and retrieval results")
 def get_query_details(
     query_id: int,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """Retrieve details of a past query including retrieved chunks, scores, signals, route, and citation status."""
-    q = db.query(QueryRecord).filter(QueryRecord.id == query_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    q = db.query(QueryRecord).filter(QueryRecord.id == query_id, QueryRecord.tenant_id == tenant_id).first()
     if not q:
         raise HTTPException(status_code=404, detail=f"Query {query_id} not found.")
 
@@ -420,11 +429,15 @@ def get_query_details(
 @router.get("/queries", summary="List recent queries")
 def list_queries(
     limit: int = Query(20, ge=1, le=100),
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """List recent search queries."""
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
     queries = (
         db.query(QueryRecord)
+        .filter(QueryRecord.tenant_id == tenant_id)
         .order_by(QueryRecord.id.desc())
         .limit(limit)
         .all()

@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import LocusLogo from "@/components/LocusLogo";
+import RagifyLogo from "@/components/RagifyLogo";
 
 export default function NotFound() {
   return (
     <div className="min-h-screen bg-obsidian flex flex-col items-center justify-center text-center px-4 space-y-5">
       <Link href="/" className="mb-2">
-        <LocusLogo size="lg" iconSize={38} />
+        <RagifyLogo size="lg" iconSize={38} />
       </Link>
       <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 font-mono font-bold text-xl">
         404

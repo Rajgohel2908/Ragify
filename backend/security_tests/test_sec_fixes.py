@@ -79,77 +79,99 @@ def test_sec_stat_01_no_tracked_secrets():
 
 from fastapi.testclient import TestClient
 
+def _make_auth_client(app):
+    from types import SimpleNamespace
+    from auth.dependencies import get_current_auth, AuthContext
+    fake_auth = AuthContext(
+        user=SimpleNamespace(id=1, email="sec@test.local", is_platform_admin=False, status="active"),
+        tenant=SimpleNamespace(id=1, name="Default", slug="default"),
+        membership=SimpleNamespace(role="owner"),
+        role="owner",
+        session=SimpleNamespace(id=1, tenant_id=1),
+    )
+    app.dependency_overrides[get_current_auth] = lambda: fake_auth
+    return TestClient(app)
+
+
 def test_sec_p1_05_path_traversal_and_absolute_paths():
     """Verify ../../x.csv and absolute paths are sanitized to basename only."""
     from main import app
-    client = TestClient(app)
-    csv_bytes = b"col1,col2\nval1,val2\n"
+    client = _make_auth_client(app)
+    try:
+        csv_bytes = b"col1,col2\nval1,val2\n"
 
-    # Relative path traversal
-    resp1 = client.post("/upload", files={"file": ("../../traversal.csv", csv_bytes, "text/csv")})
-    assert resp1.status_code == 200
-    assert resp1.json()["filename"] == "traversal.csv", f"Failed traversal sanitization: {resp1.json()['filename']}"
+        # Relative path traversal
+        resp1 = client.post("/upload", files={"file": ("../../traversal.csv", csv_bytes, "text/csv")})
+        assert resp1.status_code == 200
+        assert resp1.json()["filename"] == "traversal.csv", f"Failed traversal sanitization: {resp1.json()['filename']}"
 
-    # Absolute Unix path
-    resp2 = client.post("/upload", files={"file": ("/etc/passwd.csv", csv_bytes, "text/csv")})
-    assert resp2.status_code == 200
-    assert resp2.json()["filename"] == "passwd.csv", f"Failed absolute path sanitization: {resp2.json()['filename']}"
+        # Absolute Unix path
+        resp2 = client.post("/upload", files={"file": ("/etc/passwd.csv", csv_bytes, "text/csv")})
+        assert resp2.status_code == 200
+        assert resp2.json()["filename"] == "passwd.csv", f"Failed absolute path sanitization: {resp2.json()['filename']}"
 
-    # Windows style path
-    resp3 = client.post("/upload", files={"file": ("C:\\Windows\\System32\\calc.csv", csv_bytes, "text/csv")})
-    assert resp3.status_code == 200
-    assert resp3.json()["filename"] == "calc.csv", f"Failed Windows path sanitization: {resp3.json()['filename']}"
+        # Windows style path
+        resp3 = client.post("/upload", files={"file": ("C:\\Windows\\System32\\calc.csv", csv_bytes, "text/csv")})
+        assert resp3.status_code == 200
+        assert resp3.json()["filename"] == "calc.csv", f"Failed Windows path sanitization: {resp3.json()['filename']}"
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_sec_p1_05_null_bytes_and_unicode_and_long_names():
     """Verify null bytes stripped, unicode preserved, and length capped at 255."""
     from main import app
-    client = TestClient(app)
-    csv_bytes = b"a,b\n1,2\n"
+    client = _make_auth_client(app)
+    try:
+        csv_bytes = b"a,b\n1,2\n"
 
-    # Null bytes and control characters
-    resp_null = client.post("/upload", files={"file": ("test\x00\x07evil.csv", csv_bytes, "text/csv")})
-    assert resp_null.status_code == 200
-    clean_name = resp_null.json()["filename"]
-    assert "\x00" not in clean_name and "\x07" not in clean_name
-    assert clean_name == "testevil.csv"
+        # Null bytes and control characters
+        resp_null = client.post("/upload", files={"file": ("test\x00\x07evil.csv", csv_bytes, "text/csv")})
+        assert resp_null.status_code == 200
+        clean_name = resp_null.json()["filename"]
+        assert "\x00" not in clean_name and "\x07" not in clean_name
+        assert clean_name == "testevil.csv"
 
-    # Clean Unicode
-    resp_uni = client.post("/upload", files={"file": ("データ_2026.csv", csv_bytes, "text/csv")})
-    assert resp_uni.status_code == 200
-    assert resp_uni.json()["filename"] == "データ_2026.csv"
+        # Clean Unicode
+        resp_uni = client.post("/upload", files={"file": ("データ_2026.csv", csv_bytes, "text/csv")})
+        assert resp_uni.status_code == 200
+        assert resp_uni.json()["filename"] == "データ_2026.csv"
 
-    # Very long filename (> 255 chars)
-    long_name = ("x" * 300) + ".csv"
-    resp_long = client.post("/upload", files={"file": (long_name, csv_bytes, "text/csv")})
-    assert resp_long.status_code == 200
-    assert len(resp_long.json()["filename"]) <= 255
-    assert resp_long.json()["filename"].endswith(".csv")
+        # Very long filename (> 255 chars)
+        long_name = ("x" * 300) + ".csv"
+        resp_long = client.post("/upload", files={"file": (long_name, csv_bytes, "text/csv")})
+        assert resp_long.status_code == 200
+        assert len(resp_long.json()["filename"]) <= 255
+        assert resp_long.json()["filename"].endswith(".csv")
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_sec_p1_05_disk_storage_uuid_no_overwrite():
     """Two uploads with the exact same name must use unique server UUID names and never overwrite."""
     from main import app, UPLOAD_DIR
-    client = TestClient(app)
-    
-    csv_a = b"id,val\n1,first_upload\n"
-    csv_b = b"id,val\n2,second_upload\n"
+    client = _make_auth_client(app)
+    try:
+        csv_a = b"id,val\n1,first_upload\n"
+        csv_b = b"id,val\n2,second_upload\n"
 
-    resp_a = client.post("/upload", files={"file": ("same_name.csv", csv_a, "text/csv")})
-    resp_b = client.post("/upload", files={"file": ("same_name.csv", csv_b, "text/csv")})
-    assert resp_a.status_code == 200 and resp_b.status_code == 200
+        resp_a = client.post("/upload", files={"file": ("same_name.csv", csv_a, "text/csv")})
+        resp_b = client.post("/upload", files={"file": ("same_name.csv", csv_b, "text/csv")})
+        assert resp_a.status_code == 200 and resp_b.status_code == 200
 
-    # Ensure files stored on disk under UPLOAD_DIR use uuid names, not same_name.csv
-    same_name_path = UPLOAD_DIR / "same_name.csv"
-    assert not same_name_path.exists(), "File was saved directly under user-supplied name!"
-    
-    # Check that disk files matching uuid4 pattern exist
-    stored_files = list(UPLOAD_DIR.glob("*.csv"))
-    assert len(stored_files) >= 2
-    # Verify contents of both are preserved
-    found_a = any(f.read_bytes() == csv_a for f in stored_files)
-    found_b = any(f.read_bytes() == csv_b for f in stored_files)
-    assert found_a and found_b
+        # Ensure files stored on disk under UPLOAD_DIR use uuid names, not same_name.csv
+        same_name_path = UPLOAD_DIR / "same_name.csv"
+        assert not same_name_path.exists(), "File was saved directly under user-supplied name!"
+
+        # Check that disk files matching uuid4 pattern exist
+        stored_files = list(UPLOAD_DIR.glob("*.csv"))
+        assert len(stored_files) >= 2
+        # Verify contents of both are preserved
+        found_a = any(f.read_bytes() == csv_a for f in stored_files)
+        found_b = any(f.read_bytes() == csv_b for f in stored_files)
+        assert found_a and found_b
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_sec_p2_07_defusedxml_entity_rejection(caplog):
@@ -181,9 +203,11 @@ def test_sec_p2_07_defusedxml_entity_rejection(caplog):
   <url><loc>http://example.com/&lol1;</loc></url>
 </urlset>"""
 
-    client.get.return_value = MagicMock(status_code=200, headers={"content-type": "application/xml"}, text=expansion_payload)
-    with caplog.at_level(logging.WARNING):
-        urls = sm.collect_urls("http://example.com/", client, robots_cache, max_pages=10)
+    from unittest.mock import patch
+    with patch("crawler.fetcher.validate_url", return_value=None), \
+         patch("crawler.fetcher.fetch_page", return_value={"ok": True, "url": "http://example.com/sitemap.xml", "status_code": 200, "content_type": "application/xml", "content": expansion_payload, "last_modified": None, "etag": None, "error": None}):
+        with caplog.at_level(logging.WARNING):
+            urls = sm.collect_urls("http://example.com/", client, robots_cache, max_pages=10)
     # Must reject without hanging and continue gracefully by returning seed URL fallback
     assert urls == ["http://example.com/"]
     assert any("sitemap" in record.message.lower() for record in caplog.records)
@@ -199,9 +223,10 @@ def test_sec_p2_07_defusedxml_entity_rejection(caplog):
 </urlset>"""
 
     caplog.clear()
-    client.get.return_value = MagicMock(status_code=200, headers={"content-type": "application/xml"}, text=xxe_payload)
-    with caplog.at_level(logging.WARNING):
-        urls = sm.collect_urls("http://example.com/", client, robots_cache, max_pages=10)
+    with patch("crawler.fetcher.validate_url", return_value=None), \
+         patch("crawler.fetcher.fetch_page", return_value={"ok": True, "url": "http://example.com/sitemap.xml", "status_code": 200, "content_type": "application/xml", "content": xxe_payload, "last_modified": None, "etag": None, "error": None}):
+        with caplog.at_level(logging.WARNING):
+            urls = sm.collect_urls("http://example.com/", client, robots_cache, max_pages=10)
     assert urls == ["http://example.com/"]
     assert any("sitemap" in record.message.lower() for record in caplog.records)
 
@@ -269,52 +294,54 @@ def test_sec_dep_01_vulnerable_dependencies_upgraded():
         import python_multipart as multipart
     except ImportError:
         import multipart
-    import requests
+    import httpx
     from pathlib import Path
 
     # Verify runtime versions
     assert parse(starlette.__version__) >= parse("0.40.0"), f"starlette version {starlette.__version__} is vulnerable (< 0.40.0)"
     assert parse(getattr(multipart, "__version__", "0.0.0")) >= parse("0.0.18"), f"python-multipart version {multipart.__version__} is vulnerable (< 0.0.18)"
-    assert parse(requests.__version__) >= parse("2.33.0"), f"requests version {requests.__version__} is vulnerable (< 2.33.0)"
+    assert parse(httpx.__version__) >= parse("0.28.0"), f"httpx version {httpx.__version__} is outdated (< 0.28.0)"
 
     # Verify requirements.txt
     req_text = (Path(__file__).resolve().parent.parent / "requirements.txt").read_text()
     assert "starlette>=0.40.0" in req_text
     assert "python-multipart>=0.0.20" in req_text
-    assert "requests>=2.33.0" in req_text
+    assert "httpx==" in req_text
 
 
 def test_sec_p1_03_zero_byte_and_empty_files():
     """SEC-P1-03: Uploads of 0-byte files, zero-row files, and corrupt files must return HTTP 400 with generic JSON, never 500 or leaked paths/traces."""
     from main import app
-    client = TestClient(app)
+    client = _make_auth_client(app)
+    try:
+        # 1. 0-byte file upload
+        resp_zero = client.post("/upload", files={"file": ("empty.csv", b"", "text/csv")})
+        assert resp_zero.status_code == 400, f"Expected 400 for 0-byte upload, got {resp_zero.status_code}: {resp_zero.text}"
+        data_zero = resp_zero.json()
+        assert "detail" in data_zero
+        assert "Traceback" not in resp_zero.text
+        assert "\\" not in data_zero["detail"] and "/" not in data_zero["detail"]
 
-    # 1. 0-byte file upload
-    resp_zero = client.post("/upload", files={"file": ("empty.csv", b"", "text/csv")})
-    assert resp_zero.status_code == 400, f"Expected 400 for 0-byte upload, got {resp_zero.status_code}: {resp_zero.text}"
-    data_zero = resp_zero.json()
-    assert "detail" in data_zero
-    assert "Traceback" not in resp_zero.text
-    assert "\\" not in data_zero["detail"] and "/" not in data_zero["detail"]
+        # 2. File that parses to zero rows (headers only)
+        resp_empty_rows = client.post("/upload", files={"file": ("headers_only.csv", b"col_a,col_b\n", "text/csv")})
+        assert resp_empty_rows.status_code == 400, f"Expected 400 for 0-row file, got {resp_empty_rows.status_code}: {resp_empty_rows.text}"
+        assert "Traceback" not in resp_empty_rows.text
 
-    # 2. File that parses to zero rows (headers only)
-    resp_empty_rows = client.post("/upload", files={"file": ("headers_only.csv", b"col_a,col_b\n", "text/csv")})
-    assert resp_empty_rows.status_code == 400, f"Expected 400 for 0-row file, got {resp_empty_rows.status_code}: {resp_empty_rows.text}"
-    assert "Traceback" not in resp_empty_rows.text
+        # 3. Corrupt PDF
+        resp_corrupt_pdf = client.post("/upload", files={"file": ("corrupt.pdf", b"not-a-real-pdf-header", "application/pdf")})
+        assert resp_corrupt_pdf.status_code == 400, f"Expected 400 for corrupt PDF, got {resp_corrupt_pdf.status_code}: {resp_corrupt_pdf.text}"
+        assert "Traceback" not in resp_corrupt_pdf.text
+        assert "SELECT " not in resp_corrupt_pdf.text
 
-    # 3. Corrupt PDF
-    resp_corrupt_pdf = client.post("/upload", files={"file": ("corrupt.pdf", b"not-a-real-pdf-header", "application/pdf")})
-    assert resp_corrupt_pdf.status_code == 400, f"Expected 400 for corrupt PDF, got {resp_corrupt_pdf.status_code}: {resp_corrupt_pdf.text}"
-    assert "Traceback" not in resp_corrupt_pdf.text
-    assert "SELECT " not in resp_corrupt_pdf.text
+        # 4. Corrupt DOCX
+        resp_corrupt_docx = client.post("/upload", files={"file": ("corrupt.docx", b"PK\x03\x04not-valid-docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
+        assert resp_corrupt_docx.status_code == 400, f"Expected 400 for corrupt DOCX, got {resp_corrupt_docx.status_code}: {resp_corrupt_docx.text}"
+        assert "Traceback" not in resp_corrupt_docx.text
 
-    # 4. Corrupt DOCX
-    resp_corrupt_docx = client.post("/upload", files={"file": ("corrupt.docx", b"PK\x03\x04not-valid-docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
-    assert resp_corrupt_docx.status_code == 400, f"Expected 400 for corrupt DOCX, got {resp_corrupt_docx.status_code}: {resp_corrupt_docx.text}"
-    assert "Traceback" not in resp_corrupt_docx.text
-
-    # 5. Corrupt Image
-    resp_corrupt_img = client.post("/upload", files={"file": ("corrupt.png", b"not-a-png-image", "image/png")})
-    assert resp_corrupt_img.status_code in (400, 503), f"Expected 400 (or 503 if OCR unavailable) for corrupt image, got {resp_corrupt_img.status_code}: {resp_corrupt_img.text}"
-    assert resp_corrupt_img.status_code != 500
+        # 5. Corrupt Image
+        resp_corrupt_img = client.post("/upload", files={"file": ("corrupt.png", b"not-a-png-image", "image/png")})
+        assert resp_corrupt_img.status_code in (400, 503), f"Expected 400 (or 503 if OCR unavailable) for corrupt image, got {resp_corrupt_img.status_code}: {resp_corrupt_img.text}"
+        assert resp_corrupt_img.status_code != 500
+    finally:
+        app.dependency_overrides.clear()
 

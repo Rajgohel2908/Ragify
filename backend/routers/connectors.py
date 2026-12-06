@@ -13,10 +13,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from auth.dependencies import AuthContext, get_current_auth, require_role
-from db import Connector, ConnectorAudit, get_db, set_tenant_context, SyncRun
+from db import Connector, ConnectorAudit, get_db, set_tenant_context, SyncRun, Source, Chunk, SourceVersion
 from vault.keys import compute_fingerprint, compute_last4, encrypt_secret
 from connectors.base import ConnectionTestResult, CatalogDiscoveryResult
-from connectors.postgres.connector import PostgresConnector
+from connectors.postgres.connector import PostgresConnector, parse_postgres_connection_string
 from connectors.scheduler import trigger_sync
 
 logger = logging.getLogger("locus.routers.connectors")
@@ -28,8 +28,9 @@ class ConnectorCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=128)
     type: str = "postgres"
     space_id: Optional[int] = None
-    config: Dict[str, Any]
-    secret: str = Field(..., min_length=1)  # password / token (write-only)
+    config: Dict[str, Any] = Field(default_factory=dict)
+    secret: Optional[str] = None  # password / token (write-only)
+    connection_string: Optional[str] = None
     schedule: str = "manual"  # 'manual', 'hourly', 'daily'
 
 
@@ -37,8 +38,31 @@ class ConnectorTestRequest(BaseModel):
     name: Optional[str] = "test"
     type: str = "postgres"
     space_id: Optional[int] = None
-    config: Dict[str, Any]
-    secret: str = Field(..., min_length=1)
+    config: Dict[str, Any] = Field(default_factory=dict)
+    secret: Optional[str] = None
+    connection_string: Optional[str] = None
+
+
+def _resolve_config_and_secret(
+    config: Dict[str, Any],
+    secret: Optional[str],
+    connection_string: Optional[str],
+) -> tuple[Dict[str, Any], str]:
+    merged = dict(config or {})
+    resolved_secret = secret or ""
+
+    if connection_string and connection_string.strip():
+        parsed = parse_postgres_connection_string(connection_string)
+        for k in ("host", "port", "database", "user", "sslmode"):
+            if not merged.get(k) and parsed.get(k) is not None:
+                merged[k] = parsed[k]
+        if not resolved_secret and parsed.get("password"):
+            resolved_secret = parsed["password"]
+
+    if not merged.get("selected_tables") and merged.get("tables"):
+        merged["selected_tables"] = merged["tables"]
+
+    return merged, resolved_secret
 
 
 class ConnectorUpdateRequest(BaseModel):
@@ -113,10 +137,16 @@ def create_connector(
             detail=f"Unsupported connector type '{payload.type}'. Only 'postgres' is supported.",
         )
 
-    # Validate config schema
+    # Validate config schema & optional connection string
     connector_impl = PostgresConnector()
     try:
-        connector_impl.validate_config(payload.config)
+        resolved_cfg, resolved_secret = _resolve_config_and_secret(
+            payload.config, payload.secret, payload.connection_string
+        )
+        if not resolved_secret:
+            raise ValueError("Database password is required.")
+        validated_cfg = connector_impl.validate_config(resolved_cfg)
+        resolved_cfg = validated_cfg.model_dump()
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid config: {e}")
 
@@ -126,7 +156,7 @@ def create_connector(
         name=payload.name,
         type=payload.type,
         space_id=payload.space_id,
-        config=payload.config,
+        config=resolved_cfg,
         secret_ciphertext=b"",
         secret_nonce=b"",
         key_id="",
@@ -144,7 +174,7 @@ def create_connector(
         tenant_id=tenant_id,
         connector_id=conn_row.id,
         purpose="db_password",
-        plaintext=payload.secret,
+        plaintext=resolved_secret,
     )
 
     conn_row.secret_ciphertext = ciphertext
@@ -167,13 +197,13 @@ def create_connector(
     return ConnectorResponse.from_orm_model(conn_row)
 
 
-@router.get("/{connector_id}", response_model=ConnectorResponse)
+@router.get("/{connector_id}")
 def get_connector(
     connector_id: int,
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    """Retrieve details for a single connector."""
+    """Retrieve details and synced table sources for a single connector."""
     tenant_id = auth.tenant.id if auth.tenant else 1
     set_tenant_context(db, tenant_id)
     connector = db.query(Connector).filter(
@@ -182,6 +212,117 @@ def get_connector(
     ).first()
     if not connector:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+
+    base = ConnectorResponse.from_orm_model(connector).model_dump()
+    linked_sources = (
+        db.query(Source)
+        .filter(
+            Source.tenant_id == tenant_id,
+            Source.source_type == "connector",
+            Source.name.like(f"{connector.name}: %"),
+        )
+        .order_by(Source.id.desc())
+        .all()
+    )
+    source_items = []
+    for s in linked_sources:
+        chunks_count = db.query(Chunk).filter(Chunk.source_id == s.id).count()
+        latest_ver = (
+            db.query(SourceVersion)
+            .filter(SourceVersion.source_id == s.id)
+            .order_by(SourceVersion.version_no.desc())
+            .first()
+        )
+        source_items.append({
+            "id": s.id,
+            "name": s.name,
+            "chunks_count": chunks_count,
+            "latest_version": latest_ver.version_no if latest_ver else 1,
+            "total_rows": (latest_ver.profile or {}).get("total_rows") if latest_ver else None,
+        })
+    base["sources"] = source_items
+    return base
+
+
+class ConnectorUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    config: Optional[Dict[str, Any]] = None
+    secret: Optional[str] = None
+    connection_string: Optional[str] = None
+    schedule_cron: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+@router.patch("/{connector_id}", response_model=ConnectorResponse)
+def update_connector(
+    connector_id: int,
+    payload: ConnectorUpdateRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    """Update connector name, config, schedule, enabled state, or credentials."""
+    tenant_id = auth.tenant.id if auth.tenant else 1
+    user_id = auth.user.id if auth.user else None
+    set_tenant_context(db, tenant_id)
+    connector = db.query(Connector).filter(
+        Connector.id == connector_id,
+        Connector.tenant_id == tenant_id,
+    ).first()
+    if not connector:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+
+    if payload.name is not None:
+        connector.name = payload.name.strip() or connector.name
+    if payload.schedule_cron is not None:
+        connector.schedule_cron = payload.schedule_cron
+    if payload.enabled is not None:
+        connector.enabled = payload.enabled
+
+    if payload.config is not None or payload.connection_string is not None:
+        base_cfg = dict(connector.config or {})
+        if payload.config:
+            base_cfg.update(payload.config)
+        resolved_cfg, resolved_secret = _resolve_config_and_secret(
+            base_cfg, payload.secret, payload.connection_string
+        )
+        impl = PostgresConnector()
+        validated_cfg = impl.validate_config(resolved_cfg).model_dump()
+        connector.config = validated_cfg
+        if resolved_secret:
+            ciphertext, nonce, key_id, fingerprint = encrypt_secret(
+                db=db,
+                tenant_id=tenant_id,
+                connector_id=connector.id,
+                purpose="db_password",
+                plaintext=resolved_secret,
+            )
+            connector.secret_ciphertext = ciphertext
+            connector.secret_nonce = nonce
+            connector.key_id = key_id
+            connector.secret_fingerprint = fingerprint
+    elif payload.secret:
+        ciphertext, nonce, key_id, fingerprint = encrypt_secret(
+            db=db,
+            tenant_id=tenant_id,
+            connector_id=connector.id,
+            purpose="db_password",
+            plaintext=payload.secret,
+        )
+        connector.secret_ciphertext = ciphertext
+        connector.secret_nonce = nonce
+        connector.key_id = key_id
+        connector.secret_fingerprint = fingerprint
+
+    audit = ConnectorAudit(
+        tenant_id=tenant_id,
+        connector_id=connector.id,
+        event="connector_updated",
+        actor_user_id=user_id,
+        details={"name": connector.name, "enabled": connector.enabled},
+    )
+    db.add(audit)
+    db.commit()
+    db.refresh(connector)
     return ConnectorResponse.from_orm_model(connector)
 
 
@@ -251,15 +392,25 @@ def test_ephemeral_config(
     payload: ConnectorTestRequest,
     auth: AuthContext = Depends(require_role(["owner", "admin"])),
 ):
-    """Test reachability and privileges before saving a connector."""
+    """Test reachability, privileges, and discover tables before saving a connector."""
     impl = PostgresConnector()
-    return impl.test_connection(payload.config, {"password": payload.secret})
+    try:
+        resolved_cfg, resolved_secret = _resolve_config_and_secret(
+            payload.config, payload.secret, payload.connection_string
+        )
+    except Exception as e:
+        return ConnectionTestResult(
+            success=False,
+            message=str(e),
+            refusal_reason="INVALID_CONNECTION_STRING",
+        )
+    return impl.test_connection(resolved_cfg, {"password": resolved_secret})
 
 
 @router.post("/{connector_id}/discover", response_model=CatalogDiscoveryResult)
 def discover_catalog(
     connector_id: int,
-    auth: AuthContext = Depends(get_current_auth),
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
     db: Session = Depends(get_db),
 ):
     """Discover tables, columns, and exclusions for a saved connector."""
@@ -321,6 +472,12 @@ def list_sync_runs(
     """List recent synchronization runs for a connector."""
     tenant_id = auth.tenant.id if auth.tenant else 1
     set_tenant_context(db, tenant_id)
+    connector = db.query(Connector).filter(
+        Connector.id == connector_id,
+        Connector.tenant_id == tenant_id,
+    ).first()
+    if not connector:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
     runs = db.query(SyncRun).filter(
         SyncRun.connector_id == connector_id,
         SyncRun.tenant_id == tenant_id,

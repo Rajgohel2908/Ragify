@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { Loader2, CheckCircle2, AlertCircle } from "lucide-react";
-import LocusLogo from "@/components/LocusLogo";
+import RagifyLogo from "@/components/RagifyLogo";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -35,7 +35,7 @@ export default function ForgotPasswordPage() {
     <div className="min-h-screen bg-obsidian text-fg flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center mb-8">
         <Link href="/" className="inline-flex items-center group mb-4">
-          <LocusLogo size="lg" iconSize={38} />
+          <RagifyLogo size="lg" iconSize={38} />
         </Link>
         <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
           Reset your password

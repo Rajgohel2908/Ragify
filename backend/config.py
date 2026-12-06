@@ -1,11 +1,13 @@
 """
-config.py — Configuration for Phase 4 Baseline RAG.
+config.py — Configuration for Ragify Platform.
 
 Reads configuration values from environment variables or .env file with safe defaults.
+Supports split deployment (Vercel frontend + Render backend + Supabase PostgreSQL).
 """
 
 import os
 from pathlib import Path
+from typing import List, Optional
 from dotenv import load_dotenv
 
 # Load .env from backend directory if present
@@ -15,16 +17,70 @@ if env_path.exists():
 else:
     load_dotenv()
 
+
+def _env_bool(name: str, default: bool = False, legacy_name: Optional[str] = None) -> bool:
+    raw = os.getenv(name)
+    if raw is None and legacy_name:
+        raw = os.getenv(legacy_name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_str(name: str, default: str = "", legacy_name: Optional[str] = None) -> str:
+    raw = os.getenv(name)
+    if raw is None and legacy_name:
+        raw = os.getenv(legacy_name)
+    return default if raw is None else raw
+
+
+def _env_int(name: str, default: int, legacy_name: Optional[str] = None) -> int:
+    raw = os.getenv(name)
+    if raw is None and legacy_name:
+        raw = os.getenv(legacy_name)
+    return int(raw) if raw is not None else default
+
+
+# Environment mode
+ENV: str = os.getenv("ENV", "development").strip().lower()
+IS_PRODUCTION: bool = ENV in ("prod", "production")
+IS_RENDER: bool = bool(os.getenv("RENDER", "").strip())
+
+
+# CORS configuration (comma-separated origins, no trailing slashes, never '*' with credentials)
+def _parse_cors_origins() -> List[str]:
+    raw = os.getenv("CORS_ORIGINS", "").strip()
+    if not raw:
+        return [] if IS_PRODUCTION else ["http://localhost:3000", "http://127.0.0.1:3000"]
+    origins: List[str] = []
+    for item in raw.split(","):
+        cleaned = item.strip().rstrip("/")
+        if not cleaned or cleaned == "*":
+            continue
+        origins.append(cleaned)
+    return origins
+
+
+CORS_ORIGINS: List[str] = _parse_cors_origins()
+
 # Support offline mode through .env once models are cached
 if os.getenv("HF_HUB_OFFLINE", "0").strip().lower() in ("1", "true", "yes"):
     os.environ["HF_HUB_OFFLINE"] = "1"
 if os.getenv("TRANSFORMERS_OFFLINE", "0").strip().lower() in ("1", "true", "yes"):
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
-# Embedding configuration
+# Embedding & Reranking configuration
+# On Render 512MB free tier, use EMBED_PROVIDER=fastembed (ONNX Runtime, ~120-180MB RAM, zero Gemini quota)
+# and ENABLE_LOCAL_RERANKER=0 / WARMUP_MODELS=0 to prevent OOM.
+EMBED_PROVIDER: str = os.getenv(
+    "EMBED_PROVIDER",
+    "fastembed" if (IS_PRODUCTION or IS_RENDER) else "local",
+).strip().lower()  # fastembed | local
 EMBED_MODEL: str = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 # Column dimension fixed in chunks schema migration (384 for all-MiniLM-L6-v2)
 EMBED_DIM_COLUMN: int = 384
+ENABLE_LOCAL_RERANKER: bool = _env_bool("ENABLE_LOCAL_RERANKER", default=not (IS_PRODUCTION or IS_RENDER))
+WARMUP_MODELS: bool = _env_bool("WARMUP_MODELS", default=not (IS_PRODUCTION or IS_RENDER))
 
 # Chunking defaults
 CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "800"))
@@ -52,43 +108,79 @@ LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "30"))
 # Stage 3: LLM Tier Guard & Public Chat Priors
 LLM_TIER: str = os.getenv("LLM_TIER", "unpaid").lower()  # paid | unpaid
 FREE_TIER_MODEL: str = os.getenv("FREE_TIER_MODEL", "gemini-3.5-flash-lite")
-LOCUS_CHAT_SESSION_LIFETIME_SECS: int = int(os.getenv("LOCUS_CHAT_SESSION_LIFETIME_SECS", "3600"))  # 1 hour
-LOCUS_DEFAULT_RPM: int = int(os.getenv("LOCUS_DEFAULT_RPM", "60"))
-LOCUS_DEFAULT_RPD: int = int(os.getenv("LOCUS_DEFAULT_RPD", "1000"))
-LOCUS_HOSTED_RPM: int = int(os.getenv("LOCUS_HOSTED_RPM", "15"))
+RAGIFY_CHAT_SESSION_LIFETIME_SECS: int = _env_int("RAGIFY_CHAT_SESSION_LIFETIME_SECS", 3600, "LOCUS_CHAT_SESSION_LIFETIME_SECS")
+RAGIFY_DEFAULT_RPM: int = _env_int("RAGIFY_DEFAULT_RPM", 60, "LOCUS_DEFAULT_RPM")
+RAGIFY_DEFAULT_RPD: int = _env_int("RAGIFY_DEFAULT_RPD", 1000, "LOCUS_DEFAULT_RPD")
+RAGIFY_HOSTED_RPM: int = _env_int("RAGIFY_HOSTED_RPM", 15, "LOCUS_HOSTED_RPM")
 
 # Stage 1: Authentication & Security Priors
 # Argon2id password hashing parameters (RFC 9106 recommended)
-LOCUS_ARGON2_TIME_COST: int = int(os.getenv("LOCUS_ARGON2_TIME_COST", "3"))
-LOCUS_ARGON2_MEMORY_COST: int = int(os.getenv("LOCUS_ARGON2_MEMORY_COST", "65536"))  # 64 MiB
-LOCUS_ARGON2_PARALLELISM: int = int(os.getenv("LOCUS_ARGON2_PARALLELISM", "4"))
-LOCUS_PASSWORD_MIN_LENGTH: int = int(os.getenv("LOCUS_PASSWORD_MIN_LENGTH", "10"))
-LOCUS_PASSWORD_MAX_LENGTH: int = int(os.getenv("LOCUS_PASSWORD_MAX_LENGTH", "128"))
-LOCUS_ZXCVBN_MIN_SCORE: int = int(os.getenv("LOCUS_ZXCVBN_MIN_SCORE", "3"))
+RAGIFY_ARGON2_TIME_COST: int = _env_int("RAGIFY_ARGON2_TIME_COST", 3, "LOCUS_ARGON2_TIME_COST")
+RAGIFY_ARGON2_MEMORY_COST: int = _env_int("RAGIFY_ARGON2_MEMORY_COST", 65536, "LOCUS_ARGON2_MEMORY_COST")
+RAGIFY_ARGON2_PARALLELISM: int = _env_int("RAGIFY_ARGON2_PARALLELISM", 4, "LOCUS_ARGON2_PARALLELISM")
+RAGIFY_PASSWORD_MIN_LENGTH: int = _env_int("RAGIFY_PASSWORD_MIN_LENGTH", 10, "LOCUS_PASSWORD_MIN_LENGTH")
+RAGIFY_PASSWORD_MAX_LENGTH: int = _env_int("RAGIFY_PASSWORD_MAX_LENGTH", 128, "LOCUS_PASSWORD_MAX_LENGTH")
+RAGIFY_ZXCVBN_MIN_SCORE: int = _env_int("RAGIFY_ZXCVBN_MIN_SCORE", 3, "LOCUS_ZXCVBN_MIN_SCORE")
 
 # Session & Cookie configuration
-LOCUS_SESSION_COOKIE_NAME: str = os.getenv("LOCUS_SESSION_COOKIE_NAME", "locus_session")
-LOCUS_CSRF_COOKIE_NAME: str = os.getenv("LOCUS_CSRF_COOKIE_NAME", "locus_csrf")
-LOCUS_SESSION_IDLE_TIMEOUT_SECS: int = int(os.getenv("LOCUS_SESSION_IDLE_TIMEOUT_SECS", "3600"))        # 1 hour
-LOCUS_SESSION_ABSOLUTE_LIFETIME_SECS: int = int(os.getenv("LOCUS_SESSION_ABSOLUTE_LIFETIME_SECS", "86400"))  # 24 hours
-LOCUS_SESSION_TOUCH_INTERVAL_SECS: int = int(os.getenv("LOCUS_SESSION_TOUCH_INTERVAL_SECS", "60"))     # 60s throttle
-LOCUS_COOKIE_SECURE: bool = os.getenv("LOCUS_COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
+RAGIFY_SESSION_COOKIE_NAME: str = _env_str("RAGIFY_SESSION_COOKIE_NAME", "ragify_session", "LOCUS_SESSION_COOKIE_NAME")
+RAGIFY_CSRF_COOKIE_NAME: str = _env_str("RAGIFY_CSRF_COOKIE_NAME", "ragify_csrf", "LOCUS_CSRF_COOKIE_NAME")
+RAGIFY_SESSION_IDLE_TIMEOUT_SECS: int = _env_int("RAGIFY_SESSION_IDLE_TIMEOUT_SECS", 3600, "LOCUS_SESSION_IDLE_TIMEOUT_SECS")
+RAGIFY_SESSION_ABSOLUTE_LIFETIME_SECS: int = _env_int("RAGIFY_SESSION_ABSOLUTE_LIFETIME_SECS", 86400, "LOCUS_SESSION_ABSOLUTE_LIFETIME_SECS")
+RAGIFY_SESSION_TOUCH_INTERVAL_SECS: int = _env_int("RAGIFY_SESSION_TOUCH_INTERVAL_SECS", 60, "LOCUS_SESSION_TOUCH_INTERVAL_SECS")
+
+# Environment-driven cookie security flags for cross-origin (Vercel -> Render) or shared-domain deploys
+RAGIFY_COOKIE_SAMESITE: str = _env_str(
+    "RAGIFY_COOKIE_SAMESITE",
+    "none" if IS_PRODUCTION else "lax",
+).strip().lower()
+RAGIFY_COOKIE_SECURE: bool = (
+    _env_bool("RAGIFY_COOKIE_SECURE", default=IS_PRODUCTION, legacy_name="LOCUS_COOKIE_SECURE")
+    or RAGIFY_COOKIE_SAMESITE == "none"
+)
+RAGIFY_COOKIE_DOMAIN: Optional[str] = _env_str("RAGIFY_COOKIE_DOMAIN", "").strip() or None
 
 # Account lockout & Brute-force protection
-LOCUS_MAX_FAILED_LOGIN_ATTEMPTS: int = int(os.getenv("LOCUS_MAX_FAILED_LOGIN_ATTEMPTS", "5"))
-LOCUS_ACCOUNT_LOCKOUT_BASE_SECS: int = int(os.getenv("LOCUS_ACCOUNT_LOCKOUT_BASE_SECS", "300"))       # 5 minutes base
+RAGIFY_MAX_FAILED_LOGIN_ATTEMPTS: int = _env_int("RAGIFY_MAX_FAILED_LOGIN_ATTEMPTS", 5, "LOCUS_MAX_FAILED_LOGIN_ATTEMPTS")
+RAGIFY_ACCOUNT_LOCKOUT_BASE_SECS: int = _env_int("RAGIFY_ACCOUNT_LOCKOUT_BASE_SECS", 300, "LOCUS_ACCOUNT_LOCKOUT_BASE_SECS")
 
 # Mailer configuration
-LOCUS_MAILER_BACKEND: str = os.getenv("LOCUS_MAILER_BACKEND", "console")  # console | smtp
-LOCUS_SMTP_HOST: str = os.getenv("LOCUS_SMTP_HOST", "")
-LOCUS_SMTP_PORT: int = int(os.getenv("LOCUS_SMTP_PORT", "587"))
-LOCUS_SMTP_USER: str = os.getenv("LOCUS_SMTP_USER", "")
-LOCUS_SMTP_PASSWORD: str = os.getenv("LOCUS_SMTP_PASSWORD", "")
-LOCUS_SMTP_FROM: str = os.getenv("LOCUS_SMTP_FROM", "noreply@locus.local")
+RAGIFY_MAILER_BACKEND: str = _env_str("RAGIFY_MAILER_BACKEND", "console", "LOCUS_MAILER_BACKEND")
+RAGIFY_SMTP_HOST: str = _env_str("RAGIFY_SMTP_HOST", "", "LOCUS_SMTP_HOST")
+RAGIFY_SMTP_PORT: int = _env_int("RAGIFY_SMTP_PORT", 587, "LOCUS_SMTP_PORT")
+RAGIFY_SMTP_USER: str = _env_str("RAGIFY_SMTP_USER", "", "LOCUS_SMTP_USER")
+RAGIFY_SMTP_PASSWORD: str = _env_str("RAGIFY_SMTP_PASSWORD", "", "LOCUS_SMTP_PASSWORD")
+RAGIFY_SMTP_FROM: str = _env_str("RAGIFY_SMTP_FROM", "noreply@ragify.local", "LOCUS_SMTP_FROM")
 
 # MFA TOTP secret encryption key (AES-GCM / Fernet)
-LOCUS_MFA_ENCRYPTION_KEY: str = os.getenv("LOCUS_MFA_ENCRYPTION_KEY", "locus_mfa_key_change_in_prod_32b!")
+RAGIFY_MFA_ENCRYPTION_KEY: str = _env_str("RAGIFY_MFA_ENCRYPTION_KEY", "ragify_mfa_key_change_in_prod_32b!", "LOCUS_MFA_ENCRYPTION_KEY")
 
+# Backward-compatible aliases (deprecated; use RAGIFY_* names)
+LOCUS_CHAT_SESSION_LIFETIME_SECS = RAGIFY_CHAT_SESSION_LIFETIME_SECS
+LOCUS_DEFAULT_RPM = RAGIFY_DEFAULT_RPM
+LOCUS_DEFAULT_RPD = RAGIFY_DEFAULT_RPD
+LOCUS_HOSTED_RPM = RAGIFY_HOSTED_RPM
+LOCUS_ARGON2_TIME_COST = RAGIFY_ARGON2_TIME_COST
+LOCUS_ARGON2_MEMORY_COST = RAGIFY_ARGON2_MEMORY_COST
+LOCUS_ARGON2_PARALLELISM = RAGIFY_ARGON2_PARALLELISM
+LOCUS_PASSWORD_MIN_LENGTH = RAGIFY_PASSWORD_MIN_LENGTH
+LOCUS_PASSWORD_MAX_LENGTH = RAGIFY_PASSWORD_MAX_LENGTH
+LOCUS_ZXCVBN_MIN_SCORE = RAGIFY_ZXCVBN_MIN_SCORE
+LOCUS_SESSION_COOKIE_NAME = RAGIFY_SESSION_COOKIE_NAME
+LOCUS_CSRF_COOKIE_NAME = RAGIFY_CSRF_COOKIE_NAME
+LOCUS_SESSION_IDLE_TIMEOUT_SECS = RAGIFY_SESSION_IDLE_TIMEOUT_SECS
+LOCUS_SESSION_ABSOLUTE_LIFETIME_SECS = RAGIFY_SESSION_ABSOLUTE_LIFETIME_SECS
+LOCUS_SESSION_TOUCH_INTERVAL_SECS = RAGIFY_SESSION_TOUCH_INTERVAL_SECS
+LOCUS_COOKIE_SECURE = RAGIFY_COOKIE_SECURE
+LOCUS_MAX_FAILED_LOGIN_ATTEMPTS = RAGIFY_MAX_FAILED_LOGIN_ATTEMPTS
+LOCUS_ACCOUNT_LOCKOUT_BASE_SECS = RAGIFY_ACCOUNT_LOCKOUT_BASE_SECS
+LOCUS_MAILER_BACKEND = RAGIFY_MAILER_BACKEND
+LOCUS_SMTP_HOST = RAGIFY_SMTP_HOST
+LOCUS_SMTP_PORT = RAGIFY_SMTP_PORT
+LOCUS_SMTP_USER = RAGIFY_SMTP_USER
+LOCUS_SMTP_PASSWORD = RAGIFY_SMTP_PASSWORD
+LOCUS_SMTP_FROM = RAGIFY_SMTP_FROM
+LOCUS_MFA_ENCRYPTION_KEY = RAGIFY_MFA_ENCRYPTION_KEY
 
 
 def validate_embed_dim(actual_dim: int) -> None:

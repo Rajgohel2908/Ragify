@@ -73,7 +73,25 @@ export function setCsrfToken(token: string | null | undefined): void {
 }
 
 export function getCsrfToken(): string | null {
-  return inMemoryCsrfToken || readCookie("locus_csrf");
+  return inMemoryCsrfToken || readCookie("ragify_csrf") || readCookie("locus_csrf");
+}
+
+export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+
+export function resolveApiUrl(input: RequestInfo | URL): RequestInfo | URL {
+  if (typeof input !== "string" || !API_BASE_URL) {
+    return input;
+  }
+  if (input.startsWith("http://") || input.startsWith("https://")) {
+    return input;
+  }
+  if (input.startsWith("/api/v1/auth")) {
+    return `${API_BASE_URL}${input}`;
+  }
+  if (input.startsWith("/api/")) {
+    return `${API_BASE_URL}${input.slice(4)}`;
+  }
+  return input.startsWith("/") ? `${API_BASE_URL}${input}` : input;
 }
 
 export async function authFetch(
@@ -92,12 +110,12 @@ export async function authFetch(
 
   if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
     const csrf = getCsrfToken();
-    if (csrf && !headers.has("X-CSRF-Token")) {
-      headers.set("X-CSRF-Token", csrf);
+    if (csrf && !headers.has("X-Ragify-CSRF")) {
+      headers.set("X-Ragify-CSRF", csrf);
     }
   }
 
-  return fetch(input, {
+  return fetch(resolveApiUrl(input), {
     ...init,
     headers,
     credentials: "include",

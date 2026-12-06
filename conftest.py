@@ -15,7 +15,7 @@ env_file = backend_dir / ".env"
 if env_file.exists():
     load_dotenv(dotenv_path=env_file)
 
-dev_url = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:raj1818@localhost:8887/ragstudio")
+dev_url = os.getenv("DATABASE_URL", "")
 parsed = urllib.parse.urlparse(dev_url)
 test_db_url = os.getenv("TEST_DATABASE_URL", urllib.parse.urlunparse(parsed._replace(path="/ragstudio_test")))
 

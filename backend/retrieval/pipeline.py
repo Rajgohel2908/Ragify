@@ -259,6 +259,7 @@ def execute_pipeline(
             top_k=k,
             embedder=embedder,
             allowed_chunk_ids=allowed_chunk_ids,
+            index_run_ids=run_ids,
         )
         latency_ms["dense"] = round((time.perf_counter() - t0) * 1000, 2)
 
@@ -316,6 +317,7 @@ def execute_pipeline(
             top_k=n,
             embedder=embedder,
             allowed_chunk_ids=allowed_chunk_ids,
+            index_run_ids=run_ids,
         )
         latency_ms["dense"] = max(round((time.perf_counter() - t0) * 1000, 2), 0.01)
 
@@ -361,32 +363,55 @@ def execute_pipeline(
                 candidates.append(candidate)
 
         else:  # hybrid_rerank
-            top_candidates_for_rerank = fused[:config.RERANK_TOP_N]
-
-            t0 = time.perf_counter()
             rerank_engine = reranker or get_reranker()
-            reranked = rerank_engine.rerank(query=question, chunks=top_candidates_for_rerank)
-            latency_ms["rerank"] = max(round((time.perf_counter() - t0) * 1000, 2), 0.01)
+            if not getattr(rerank_engine, "is_neural_reranker", True):
+                # PassThroughReranker has no neural cross-encoder; fall back cleanly to RRF hybrid
+                strategy = "hybrid"
+                for rank, item in enumerate(fused[:k], start=1):
+                    cid = item["chunk_id"]
+                    dense_item = dense_map.get(cid)
+                    lex_item = lex_map.get(cid)
+                    signals = {
+                        "dense_rank": dense_item["rank"] if dense_item else None,
+                        "dense_score": dense_item["score"] if dense_item else None,
+                        "lexical_rank": lex_item["rank"] if lex_item else None,
+                        "lexical_score": lex_item["score"] if lex_item else None,
+                        "rrf_score": item["rrf_score"],
+                        "rerank_score": None,
+                        "final_rank": rank,
+                        "matched_terms": lex_item.get("matched_terms", []) if lex_item else [],
+                    }
+                    candidate = dict(item)
+                    candidate["score"] = item["rrf_score"]
+                    candidate["rank"] = rank
+                    candidate["signals"] = signals
+                    candidates.append(candidate)
+            else:
+                top_candidates_for_rerank = fused[:config.RERANK_TOP_N]
 
-            for rank, item in enumerate(reranked[:k], start=1):
-                cid = item["chunk_id"]
-                dense_item = dense_map.get(cid)
-                lex_item = lex_map.get(cid)
-                signals = {
-                    "dense_rank": dense_item["rank"] if dense_item else None,
-                    "dense_score": dense_item["score"] if dense_item else None,
-                    "lexical_rank": lex_item["rank"] if lex_item else None,
-                    "lexical_score": lex_item["score"] if lex_item else None,
-                    "rrf_score": item.get("rrf_score"),
-                    "rerank_score": item.get("rerank_score"),
-                    "final_rank": rank,
-                    "matched_terms": lex_item.get("matched_terms", []) if lex_item else [],
-                }
-                candidate = dict(item)
-                candidate["score"] = item.get("rerank_score", item.get("score", 0.0))
-                candidate["rank"] = rank
-                candidate["signals"] = signals
-                candidates.append(candidate)
+                t0 = time.perf_counter()
+                reranked = rerank_engine.rerank(query=question, chunks=top_candidates_for_rerank)
+                latency_ms["rerank"] = max(round((time.perf_counter() - t0) * 1000, 2), 0.01)
+
+                for rank, item in enumerate(reranked[:k], start=1):
+                    cid = item["chunk_id"]
+                    dense_item = dense_map.get(cid)
+                    lex_item = lex_map.get(cid)
+                    signals = {
+                        "dense_rank": dense_item["rank"] if dense_item else None,
+                        "dense_score": dense_item["score"] if dense_item else None,
+                        "lexical_rank": lex_item["rank"] if lex_item else None,
+                        "lexical_score": lex_item["score"] if lex_item else None,
+                        "rrf_score": item.get("rrf_score"),
+                        "rerank_score": item.get("rerank_score"),
+                        "final_rank": rank,
+                        "matched_terms": lex_item.get("matched_terms", []) if lex_item else [],
+                    }
+                    candidate = dict(item)
+                    candidate["score"] = item.get("rerank_score", item.get("score", 0.0))
+                    candidate["rank"] = rank
+                    candidate["signals"] = signals
+                    candidates.append(candidate)
 
     # 4. Evidence Gate Evaluation
     evidence = evaluate_evidence_gate(

@@ -11,9 +11,12 @@
   --font-sora: 'Sora', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --font-locus-l: 'Niconne', cursive;
-  --font-locus-serif: 'Instrument Serif', Georgia, serif;
-  --font-locus-sans: 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-ragify-l: 'Niconne', cursive;
+  --font-ragify-serif: 'Instrument Serif', Georgia, serif;
+  --font-ragify-sans: 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-locus-l: var(--font-ragify-l);
+  --font-locus-serif: var(--font-ragify-serif);
+  --font-locus-sans: var(--font-ragify-sans);
 }
 
 /*

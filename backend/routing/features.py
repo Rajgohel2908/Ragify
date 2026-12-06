@@ -327,10 +327,22 @@ def extract_features(question: str, context: KBSchemaContext) -> QueryFeatures:
     if len(struct_sids) == 0:
         mappable_reason = "no_structured_sources"
     elif len(struct_sids) > 1:
-        # Check if mapped columns or filters isolate exactly one source
+        # Check if mapped columns, filters, or explicit table name isolate exactly one source
+        q_word_stems = {_naive_stem(w) for w in re.findall(r"[a-zA-Z0-9]+", q_lower)}
+        name_matched_sids = set()
+        for sid in struct_sids:
+            t_name = context.tables[sid].source_name.split(":")[-1].strip().split(".")[-1]
+            t_parts = {_naive_stem(p) for p in re.findall(r"[a-zA-Z0-9]+", t_name.lower())} - {"public", "dbo", "csv", "xlsx", "json"}
+            if t_parts and t_parts.issubset(q_word_stems):
+                name_matched_sids.add(sid)
+
         active_sids = set([c.source_id for c in mapped_columns] + [f.source_id for f in filter_values])
-        if len(active_sids) == 1:
+        if len(name_matched_sids) == 1:
+            target_source_id = next(iter(name_matched_sids))
+        elif len(active_sids) == 1:
             target_source_id = next(iter(active_sids))
+        elif len(active_sids & name_matched_sids) == 1:
+            target_source_id = next(iter(active_sids & name_matched_sids))
         else:
             mappable_reason = "multiple_structured_sources_unresolved"
     else:
@@ -361,9 +373,11 @@ def extract_features(question: str, context: KBSchemaContext) -> QueryFeatures:
                 p_s = _naive_stem(p)
                 if p_s not in ("id", "code", "num", "number", "key", "uuid"):
                     table_entity_stems.add(p_s)
-        src_stem = _naive_stem(table_schema.source_name.split(".")[0].split("_")[0])
-        if src_stem:
-            table_entity_stems.add(src_stem)
+        raw_tbl_name = table_schema.source_name.split(":")[-1].strip().split(".")[-1]
+        for part in re.findall(r"[a-zA-Z0-9]+", raw_tbl_name.lower()):
+            p_s = _naive_stem(part)
+            if p_s and p_s not in ("public", "dbo", "csv", "xlsx", "json"):
+                table_entity_stems.add(p_s)
         if any("emp" in s for s in table_entity_stems):
             table_entity_stems.add("employee")
 

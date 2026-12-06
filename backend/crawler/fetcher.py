@@ -18,7 +18,7 @@ Usage:
 
 import time
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 import httpx
 
@@ -97,61 +97,51 @@ def fetch_page(url: str, client: httpx.Client, delay_tracker: DelayTracker) -> d
         host = urlparse(current_url).netloc
         delay_tracker.wait_if_needed(host)
 
-        # ── Fetch ─────────────────────────────────────────────────────────
+        # ── Fetch (streaming to enforce 5 MB cap without buffering full body) ─
         try:
-            response = client.get(current_url)
+            with client.stream("GET", current_url) as response:
+                if response.is_redirect:
+                    redirect_count += 1
+                    if redirect_count > MAX_REDIRECTS:
+                        return _error(current_url, f"Too many redirects (max {MAX_REDIRECTS}).")
+                    location = response.headers.get("location", "")
+                    if not location:
+                        return _error(current_url, "Redirect with no Location header.")
+                    current_url = urljoin(current_url, location)
+                    continue   # re-validate and fetch the redirect target
+
+                chunks = []
+                total_bytes = 0
+                try:
+                    for chunk in response.iter_bytes(chunk_size=8192):
+                        total_bytes += len(chunk)
+                        if total_bytes > MAX_RESPONSE_BYTES:
+                            return _error(current_url, "Response body exceeds 5 MB limit.")
+                        chunks.append(chunk)
+                except Exception as exc:
+                    return _error(current_url, f"Error reading response body: {exc}")
+
+                body_bytes = b"".join(chunks)
+                encoding = response.encoding or "utf-8"
+                try:
+                    body_text = body_bytes.decode(encoding, errors="replace")
+                except Exception:
+                    body_text = body_bytes.decode("utf-8", errors="replace")
+
+                return {
+                    "ok":            True,
+                    "url":           str(response.url) if hasattr(response, "url") else current_url,
+                    "status_code":   response.status_code,
+                    "content_type":  response.headers.get("content-type", ""),
+                    "content":       body_text,
+                    "last_modified": response.headers.get("last-modified"),
+                    "etag":          response.headers.get("etag"),
+                    "error":         None,
+                }
         except httpx.TimeoutException:
             return _error(current_url, "Request timed out after 10 seconds.")
         except Exception as exc:
             return _error(current_url, f"HTTP error: {exc}")
-
-        # ── Redirect handling ─────────────────────────────────────────────
-        if response.is_redirect:
-            redirect_count += 1
-            if redirect_count > MAX_REDIRECTS:
-                return _error(current_url, f"Too many redirects (max {MAX_REDIRECTS}).")
-            location = response.headers.get("location", "")
-            if not location:
-                return _error(current_url, "Redirect with no Location header.")
-            # Resolve relative redirects
-            if location.startswith("/"):
-                parsed = urlparse(current_url)
-                location = f"{parsed.scheme}://{parsed.netloc}{location}"
-            current_url = location
-            continue   # re-validate and fetch the redirect target
-
-        # ── Body size guard ───────────────────────────────────────────────
-        # Read in chunks and abort if we exceed the limit
-        chunks = []
-        total_bytes = 0
-        try:
-            for chunk in response.iter_bytes(chunk_size=8192):
-                total_bytes += len(chunk)
-                if total_bytes > MAX_RESPONSE_BYTES:
-                    return _error(current_url, "Response body exceeds 5 MB limit.")
-                chunks.append(chunk)
-        except Exception as exc:
-            return _error(current_url, f"Error reading response body: {exc}")
-
-        body_bytes = b"".join(chunks)
-
-        # ── Decode ────────────────────────────────────────────────────────
-        encoding = response.encoding or "utf-8"
-        try:
-            body_text = body_bytes.decode(encoding, errors="replace")
-        except Exception:
-            body_text = body_bytes.decode("utf-8", errors="replace")
-
-        return {
-            "ok":            True,
-            "url":           str(response.url) if hasattr(response, "url") else current_url,
-            "status_code":   response.status_code,
-            "content_type":  response.headers.get("content-type", ""),
-            "content":       body_text,
-            "last_modified": response.headers.get("last-modified"),
-            "etag":          response.headers.get("etag"),
-            "error":         None,
-        }
 
 
 def _error(url: str, message: str) -> dict:

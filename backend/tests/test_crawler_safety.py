@@ -91,8 +91,13 @@ class TestRobotsCache:
         response = MagicMock()
         response.status_code = status
         response.text = body
+        response.is_redirect = False
+        response.headers = {}
+        response.encoding = "utf-8"
+        response.iter_bytes.return_value = [body.encode("utf-8")]
         client = MagicMock()
         client.get.return_value = response
+        client.stream.return_value.__enter__.return_value = response
         return client
 
     def test_disallowed_path_blocked(self):
@@ -139,8 +144,8 @@ class TestRobotsCache:
         cache.fetch("http://example.com", client)
         cache.fetch("http://example.com", client)   # second call
 
-        # Client.get should only have been called once
-        assert client.get.call_count == 1
+        # Client.stream should only have been called once
+        assert client.stream.call_count == 1
 
     def test_sitemap_urls_extracted(self):
         robots_body = (

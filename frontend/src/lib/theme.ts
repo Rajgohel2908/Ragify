@@ -1,7 +1,7 @@
 export type ThemePreference = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
-export const THEME_STORAGE_KEY = "locus-theme";
+export const THEME_STORAGE_KEY = "ragify-theme";
 /** Ragify is dark-first: users who never chose a theme keep the dark UI. */
 export const DEFAULT_THEME_PREFERENCE: ThemePreference = "dark";
 

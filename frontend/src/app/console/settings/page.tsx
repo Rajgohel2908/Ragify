@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Users, UserPlus, Trash2, AlertTriangle, Loader2, CheckCircle2, ShieldAlert, Palette } from "lucide-react";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
-import { authFetch, getMe, AuthMeResponse } from "@/lib/auth";
+import { authFetch, getMe, AuthMeResponse, formatApiError } from "@/lib/auth";
 
 interface MemberItem {
   user_id: number;
@@ -78,7 +78,7 @@ export default function SettingsPage() {
         loadData();
       } else {
         const data = await res.json();
-        setInviteMsg(data.detail || "Failed to send invitation.");
+        setInviteMsg(formatApiError(data.detail, "Failed to send invitation."));
       }
     } catch {
       setInviteMsg("Network error sending invitation.");
@@ -104,7 +104,7 @@ export default function SettingsPage() {
         router.push("/login");
       } else {
         const data = await res.json();
-        setDeleteError(data.detail || "Unable to delete workspace.");
+        setDeleteError(formatApiError(data.detail, "Unable to delete workspace."));
         setDeleting(false);
       }
     } catch {

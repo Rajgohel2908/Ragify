@@ -15,9 +15,10 @@ import logging
 import os
 import re
 from typing import Any, Dict, Iterator, List, Optional, Type
+from urllib.parse import urlparse, parse_qs, unquote
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ..base import (
     BaseConnector,
@@ -37,6 +38,38 @@ SENSITIVE_COLUMN_PATTERN = re.compile(
 )
 
 
+def parse_postgres_connection_string(uri: str) -> Dict[str, Any]:
+    """
+    Parse a PostgreSQL URI (postgresql://user:pass@host:5432/dbname?sslmode=require)
+    into structured config fields + password.
+    """
+    raw = (uri or "").strip()
+    if not raw:
+        raise ValueError("Connection string cannot be empty.")
+    if not (raw.startswith("postgres://") or raw.startswith("postgresql://")):
+        raise ValueError("Connection string must start with postgres:// or postgresql://")
+
+    parsed = urlparse(raw)
+    if not parsed.hostname:
+        raise ValueError("Connection string is missing a hostname.")
+
+    db_name = (parsed.path or "").lstrip("/")
+    if not db_name:
+        raise ValueError("Connection string is missing a database name.")
+
+    qs = parse_qs(parsed.query or "")
+    sslmode = (qs.get("sslmode", ["require"])[0] or "require").strip().lower()
+
+    return {
+        "host": parsed.hostname,
+        "port": parsed.port or 5432,
+        "database": unquote(db_name),
+        "user": unquote(parsed.username or ""),
+        "password": unquote(parsed.password or ""),
+        "sslmode": sslmode,
+    }
+
+
 class PostgresConfig(BaseModel):
     host: str
     port: int = 5432
@@ -46,6 +79,16 @@ class PostgresConfig(BaseModel):
     ca_cert: Optional[str] = None
     selected_tables: List[str] = Field(default_factory=list)
     max_rows_per_table: int = 50000
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_tables_key(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            d = dict(data)
+            if not d.get("selected_tables") and d.get("tables"):
+                d["selected_tables"] = d["tables"]
+            return d
+        return data
 
 
 class PostgresConnector(BaseConnector):
@@ -101,6 +144,21 @@ class PostgresConnector(BaseConnector):
             conn_params["host"] = original_host
             conn_params["hostaddr"] = resolved_ip
 
+        if cfg.ca_cert and cfg.ca_cert.strip():
+            ca_val = cfg.ca_cert.strip()
+            if "-----BEGIN" in ca_val:
+                import tempfile
+                ca_dir = os.path.join(tempfile.gettempdir(), "locus_ca_certs")
+                os.makedirs(ca_dir, exist_ok=True)
+                cert_hash = hashlib.sha256(ca_val.encode("utf-8")).hexdigest()[:16]
+                cert_path = os.path.join(ca_dir, f"ca_{cert_hash}.crt")
+                if not os.path.exists(cert_path):
+                    with open(cert_path, "w", encoding="utf-8") as cf:
+                        cf.write(ca_val)
+                conn_params["sslrootcert"] = cert_path
+            else:
+                conn_params["sslrootcert"] = ca_val
+
         return psycopg2.connect(**conn_params)
 
     def test_connection(
@@ -151,10 +209,18 @@ class PostgresConnector(BaseConnector):
             cur.close()
             conn.close()
 
+            discovered = []
+            try:
+                cat = self.discover(config, credentials)
+                discovered = cat.tables
+            except Exception as disc_err:
+                logger.warning("Table discovery during connection test failed: %s", disc_err)
+
             return ConnectionTestResult(
                 success=True,
                 message="Connected successfully with least-privilege read-only permissions.",
                 server_version=server_version,
+                discovered_tables=discovered,
             )
         except PrivilegeRefusalError as e:
             conn.close()
@@ -163,6 +229,7 @@ class PostgresConnector(BaseConnector):
                 message=e.message,
                 refusal_reason="PRIVILEGE_VIOLATION",
                 remediation_snippet=e.remediation_snippet,
+                remediation_sql=e.remediation_snippet,
             )
         except Exception as e:
             conn.close()
@@ -183,11 +250,19 @@ class PostgresConnector(BaseConnector):
         conn = self._get_connection(config, credentials)
         cur = conn.cursor(cursor_factory=RealDictCursor)
 
-        # 1. Fetch tables and views
+        # 1. Fetch readable tables and views (exclude system/Supabase internal schemas)
         cur.execute("""
             SELECT table_schema, table_name, table_type
             FROM information_schema.tables
-            WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+            WHERE table_schema NOT IN (
+                'pg_catalog', 'information_schema', 'pg_toast',
+                'extensions', 'auth', 'storage', 'realtime', 'vault',
+                'pgsodium', 'pgsodium_masks', 'supabase_functions',
+                'supabase_migrations', 'graphql', 'graphql_public',
+                'pgbouncer', 'net', '_realtime', '_analytics', 'cron'
+            )
+              AND has_schema_privilege(table_schema, 'USAGE')
+              AND has_table_privilege(format('%I.%I', table_schema, table_name), 'SELECT')
             ORDER BY table_schema, table_name;
         """)
         raw_tables = cur.fetchall()
@@ -316,13 +391,16 @@ class PostgresConnector(BaseConnector):
 
         primary_keys = target_meta.primary_keys
 
-        # Prepare select statement with quoted identifiers
-        col_list_str = ", ".join([f'"{c}"' for c in included_columns])
-        query = f'SELECT {col_list_str} FROM "{schema}"."{table}"'
+        # Prepare select statement with escaped quoted identifiers
+        def _quote_ident(ident: str) -> str:
+            return '"' + ident.replace('"', '""') + '"'
+
+        col_list_str = ", ".join([_quote_ident(c) for c in included_columns])
+        query = f"SELECT {col_list_str} FROM {_quote_ident(schema)}.{_quote_ident(table)}"
         if limit:
             query += f" LIMIT {int(limit)}"
 
-        cursor_name = f"locus_sync_cursor_{hashlib.md5(f'{schema}.{table}'.encode()).hexdigest()[:8]}"
+        cursor_name = f"locus_sync_cursor_{hashlib.md5(f'{schema}.{table}'.encode(), usedforsecurity=False).hexdigest()[:8]}"
         cur = conn.cursor(name=cursor_name, cursor_factory=RealDictCursor)
         cur.itersize = chunk_size
         cur.execute(query)

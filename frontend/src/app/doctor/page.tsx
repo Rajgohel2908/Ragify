@@ -175,7 +175,7 @@ export default function DoctorPage() {
     if (!activeReport || !activeReport.findings) return;
     setActiveReport({
       ...activeReport,
-      findings: activeReport.findings.map((f) => (f.id === updated.id ? updated : f)),
+      findings: activeReport.findings.map((f: any) => (f.id === updated.id ? updated : f)),
     });
   }
 
@@ -303,7 +303,7 @@ export default function DoctorPage() {
                 No diagnostic failures detected on selected runs. All evaluated rules satisfied thresholds cleanly.
               </div>
             ) : (
-              activeReport.findings.map((f) => {
+              activeReport.findings.map((f: any) => {
                 const isLoading = actionLoadingId === f.id;
                 const hasCounterfactual = !!f.counterfactual?.sweep_table;
                 const sweep = f.counterfactual?.sweep_table || [];
@@ -438,7 +438,7 @@ export default function DoctorPage() {
                             {/* Polylines for unsafe rate (crimson) and false refusal rate (amber) */}
                             {(() => {
                               const pointsUnsafe = sweep
-                                .map((pt, i) => {
+                                .map((pt: any, i: number) => {
                                   const x = 40 + (i / Math.max(1, sweep.length - 1)) * 440;
                                   const y = 120 - pt.unsafe_rate * 100;
                                   return `${x.toFixed(1)},${y.toFixed(1)}`;
@@ -446,7 +446,7 @@ export default function DoctorPage() {
                                 .join(" ");
 
                               const pointsFR = sweep
-                                .map((pt, i) => {
+                                .map((pt: any, i: number) => {
                                   const x = 40 + (i / Math.max(1, sweep.length - 1)) * 440;
                                   const y = 120 - pt.false_refusal_rate * 100;
                                   return `${x.toFixed(1)},${y.toFixed(1)}`;
@@ -454,7 +454,7 @@ export default function DoctorPage() {
                                 .join(" ");
 
                               // Find optimal point index
-                              const optIdx = sweep.findIndex((pt) => Math.abs(pt.threshold - (optT || 0)) < 1e-4);
+                              const optIdx = sweep.findIndex((pt: any) => Math.abs(pt.threshold - (optT || 0)) < 1e-4);
                               const optX = optIdx >= 0 ? 40 + (optIdx / Math.max(1, sweep.length - 1)) * 440 : 40;
 
                               return (
@@ -625,7 +625,7 @@ export default function DoctorPage() {
                   {Object.entries(notFiredReasons).map(([ruleId, reason]) => (
                     <div key={ruleId} className="flex items-start gap-3 p-2 rounded bg-carbon border border-graphite/40">
                       <span className="font-mono text-primary font-bold w-12 flex-shrink-0">{ruleId}:</span>
-                      <span className="text-muted/90">{reason}</span>
+                      <span className="text-muted/90">{String(reason)}</span>
                     </div>
                   ))}
                 </div>

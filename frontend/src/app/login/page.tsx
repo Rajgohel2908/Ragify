@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
-import LocusLogo from "@/components/LocusLogo";
+import RagifyLogo from "@/components/RagifyLogo";
 import { setCsrfToken, formatApiError } from "@/lib/auth";
 
 export default function LoginPage() {
@@ -36,6 +36,11 @@ export default function LoginPage() {
       });
 
       if (!res.ok) {
+        if (res.status === 401 && res.headers.get("X-Locus-MFA-Required") === "true") {
+          setNeedsMfa(true);
+          setLoading(false);
+          return;
+        }
         let msg = "Invalid email or password";
         try {
           const data = await res.json();
@@ -64,7 +69,15 @@ export default function LoginPage() {
       if (data.csrf_token) {
         setCsrfToken(data.csrf_token);
       }
-      router.push("/console");
+      const rawRedirect =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("redirect")
+          : null;
+      const safeRedirect =
+        rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
+          ? rawRedirect
+          : "/console";
+      router.push(safeRedirect);
     } catch (err: any) {
       setError(err?.message || "Network error connecting to service. Please check your connection.");
       setLoading(false);
@@ -75,7 +88,7 @@ export default function LoginPage() {
     <div className="min-h-screen bg-obsidian text-fg flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
         <Link href="/" className="inline-flex items-center group mb-4">
-          <LocusLogo size="lg" iconSize={38} />
+          <RagifyLogo size="lg" iconSize={38} />
         </Link>
         <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
           Sign in to your account

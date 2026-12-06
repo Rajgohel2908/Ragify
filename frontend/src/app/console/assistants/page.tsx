@@ -329,9 +329,8 @@ export default function AssistantsPage() {
     setPlaygroundLoading(true);
 
     try {
-      const res = await fetch(`/api/v1/hosted/${selectedAssistantData.slug}/chat`, {
+      const res = await authFetch(`/api/v1/hosted/${selectedAssistantData.slug}/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: userText,
           history: playgroundMessages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
@@ -1432,7 +1431,7 @@ export default function AssistantsPage() {
               Delete Grounded Assistant?
             </h3>
             <p className="text-xs text-muted leading-relaxed">
-              Are you sure you want to delete <span className="text-fg font-medium">"{deleteModalTarget.name}"</span>? The hosted chat URL and embed scripts will stop working immediately.
+              Are you sure you want to delete <span className="text-fg font-medium">&ldquo;{deleteModalTarget.name}&rdquo;</span>? The hosted chat URL and embed scripts will stop working immediately.
             </p>
           </div>
 

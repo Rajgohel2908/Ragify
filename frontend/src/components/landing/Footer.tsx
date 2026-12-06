@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { LocusMark } from "@/components/LocusLogo";
+import { RagifyMark } from "@/components/RagifyLogo";
 import { Star } from "lucide-react";
 
 const footerLinks = [
@@ -37,17 +37,17 @@ export default function Footer() {
           {/* Left — logo + tagline */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2.5">
-              <LocusMark size={24} />
+              <RagifyMark size={24} />
               <span className="inline-flex items-baseline leading-none">
                 <span
-                  style={{ fontFamily: 'var(--font-locus-l, "Niconne", cursive)' }}
+                  style={{ fontFamily: 'var(--font-ragify-l, "Niconne", cursive)' }}
                   className="text-[26px] font-normal text-fg -translate-y-[1px]"
                 >
                   R
                 </span>
                 <span
                   style={{
-                    fontFamily: 'var(--font-locus-sans, "Satoshi", sans-serif)',
+                    fontFamily: 'var(--font-ragify-sans, "Satoshi", sans-serif)',
                     fontWeight: 300,
                     letterSpacing: "0.22em",
                   }}

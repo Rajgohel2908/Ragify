@@ -16,7 +16,7 @@ else:
     load_dotenv()
 
 def main():
-    dev_url = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:raj1818@localhost:8887/ragstudio")
+    dev_url = os.getenv("DATABASE_URL", "")
     parsed = urllib.parse.urlparse(dev_url)
     test_url = urllib.parse.urlunparse(parsed._replace(path="/ragstudio_test", scheme="postgresql"))
     test_url = os.environ.get("TEST_DATABASE_URL", test_url)

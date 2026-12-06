@@ -110,6 +110,14 @@ class LexicalRetriever(ABC):
     """Abstract interface for lexical retrieval."""
 
     @abstractmethod
+    def invalidate_runs(self, run_ids: List[int]) -> None:
+        """Evict cached BM25 indices for deleted or replaced index runs."""
+        if not run_ids:
+            return
+        with self._lock:
+            for rid in run_ids:
+                self._cache.pop(rid, None)
+
     def retrieve(
         self,
         db: Session,
@@ -183,6 +191,14 @@ class BM25Retriever(LexicalRetriever):
             result = (bm25, chunk_data, tokenized_corpus)
             self._cache[run_id] = result
             return result
+
+    def invalidate_runs(self, run_ids: List[int]) -> None:
+        """Evict cached BM25 indices for deleted or replaced index runs."""
+        if not run_ids:
+            return
+        with self._lock:
+            for rid in run_ids:
+                self._cache.pop(rid, None)
 
     def retrieve(
         self,

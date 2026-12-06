@@ -232,7 +232,8 @@ export default function ComparePage() {
                   <div className="flex flex-wrap gap-2">
                     {Object.entries(result.overlap_summary.chunk_strategies).map(
                       ([cid, strats]) => {
-                        const count = strats.length;
+                        const list = Array.isArray(strats) ? (strats as string[]) : [];
+                        const count = list.length;
                         const isConsensus = count >= 3;
                         return (
                           <div
@@ -245,7 +246,7 @@ export default function ComparePage() {
                           >
                             <span className="font-semibold">Chunk #{cid}</span>
                             <span className="text-[10px] opacity-75">
-                              ({strats.join(", ")})
+                              ({list.join(", ")})
                             </span>
                           </div>
                         );

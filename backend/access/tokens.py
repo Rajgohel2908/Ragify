@@ -87,9 +87,10 @@ def verify_user_token(token: str, config_dict: Optional[Dict[str, Any]]) -> User
 
     # Insecure HS256 guard
     if alg.upper().startswith("HS"):
+        import config as app_config
         allow_insecure = (
-            os.getenv("ALLOW_INSECURE_DEV_TOKENS", "0") == "1" or
-            os.getenv("APP_ENV", "").lower() in ("dev", "test")
+            os.getenv("ALLOW_INSECURE_DEV_TOKENS", "0") == "1"
+            or (not app_config.IS_PRODUCTION and os.getenv("APP_ENV", "dev").lower() in ("dev", "test"))
         )
         if not allow_insecure:
             raise TokenValidationError(
@@ -101,15 +102,19 @@ def verify_user_token(token: str, config_dict: Optional[Dict[str, Any]]) -> User
     # Key resolution
     key = config.public_key
     if not key:
-        # If jwks_url is configured, fetch JWKS
+        # If jwks_url is configured, fetch JWKS with SSRF protection + httpx
         if config.jwks_url:
             try:
-                import urllib.request
-                import json
-                req = urllib.request.Request(config.jwks_url, headers={"User-Agent": "Locus-Auth/1.0"})
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    jwks_data = json.loads(resp.read().decode())
-                # PyJWT can load PyJWKClient or PyJWKSet
+                import config as app_config
+                from crawler.ssrf_guard import validate_url
+                import httpx
+                if app_config.IS_PRODUCTION and not config.jwks_url.lower().startswith("https://"):
+                    raise TokenValidationError("JWKS URL must use https:// in production.", code="insecure_jwks_url")
+                validate_url(config.jwks_url)
+                with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+                    resp = client.get(config.jwks_url, headers={"User-Agent": "Ragify-Auth/1.0"})
+                    resp.raise_for_status()
+                    jwks_data = resp.json()
                 from jwt import PyJWKSet
                 jwk_set = PyJWKSet.from_dict(jwks_data)
                 kid = unverified_headers.get("kid")

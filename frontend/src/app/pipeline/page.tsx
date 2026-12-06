@@ -316,7 +316,7 @@ export default function PipelinePage() {
                 <span>Advisory Warnings</span>
               </div>
               <ul className="list-disc list-inside text-xs text-fg/90 space-y-0.5 font-body">
-                {recommendation.warnings.map((w, idx) => (
+                {recommendation.warnings.map((w: any, idx: number) => (
                   <li key={idx}>{typeof w === "string" ? w : JSON.stringify(w)}</li>
                 ))}
               </ul>
@@ -366,7 +366,7 @@ export default function PipelinePage() {
               Recommender Rules Fired ({recommendation.rules_fired.length})
             </h3>
             <div className="space-y-2">
-              {recommendation.rules_fired.map((rf) => (
+              {recommendation.rules_fired.map((rf: any) => (
                 <div
                   key={rf.id}
                   className="p-3.5 rounded-lg bg-slate/40 border border-graphite flex items-start gap-3"
@@ -404,7 +404,7 @@ export default function PipelinePage() {
 
               {showNotFired && (
                 <div className="mt-3 space-y-2">
-                  {recommendation.rules_not_fired.map((rnf) => (
+                  {recommendation.rules_not_fired.map((rnf: any) => (
                     <div
                       key={rnf.id}
                       className="p-3 rounded-lg bg-obsidian border border-graphite/60 flex items-start gap-3 text-xs font-mono"
@@ -448,7 +448,7 @@ export default function PipelinePage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-graphite/60">
-                {comparison.differences.map((d) => (
+                {comparison.differences.map((d: any) => (
                   <tr key={d.field} className="hover:bg-slate/30">
                     <td className="py-3 px-4 text-fg font-medium">{d.field}</td>
                     <td className="py-3 px-4 text-muted">{JSON.stringify(d.a)}</td>

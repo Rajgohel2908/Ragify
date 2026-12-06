@@ -191,17 +191,17 @@ class TestAuthLifecycle:
         }
         res_login = client.post("/api/v1/auth/login", json=login_payload)
         assert res_login.status_code == 200
-        assert "locus_session" in res_login.cookies
+        assert "ragify_session" in res_login.cookies
         csrf_token = res_login.json()["csrf_token"]
         session_token = res_login.json()["session_token"]
         assert csrf_token is not None
 
         # Verify cookie attributes
-        cookie = res_login.cookies["locus_session"]
+        cookie = res_login.cookies["ragify_session"]
         assert len(cookie) > 20
 
         # 4. Authenticated /me endpoint
-        res_me = client.get("/api/v1/auth/me", cookies={"locus_session": cookie})
+        res_me = client.get("/api/v1/auth/me", cookies={"ragify_session": cookie})
         assert res_me.status_code == 200
         data_me = res_me.json()
         assert data_me["user"]["email"] == "alice@company.com"
@@ -211,13 +211,13 @@ class TestAuthLifecycle:
         # 5. Logout
         res_logout = client.post(
             "/api/v1/auth/logout",
-            cookies={"locus_session": cookie},
+            cookies={"ragify_session": cookie},
             headers={"X-Locus-CSRF": csrf_token},
         )
         assert res_logout.status_code == 200
 
         # Subsequent /me with logged out cookie must fail
-        res_me_after = client.get("/api/v1/auth/me", cookies={"locus_session": cookie})
+        res_me_after = client.get("/api/v1/auth/me", cookies={"ragify_session": cookie})
         assert res_me_after.status_code == 401
 
     def test_brute_force_lockout_behavior(self, client: TestClient, db_session):
@@ -269,7 +269,7 @@ class TestAuthLifecycle:
         # Missing CSRF header on state-changing logout -> 403
         res_no_csrf = client.post(
             "/api/v1/auth/logout",
-            cookies={"locus_session": raw_session},
+            cookies={"ragify_session": raw_session},
         )
         assert res_no_csrf.status_code == 403
         assert "CSRF" in res_no_csrf.json()["detail"]
@@ -277,7 +277,7 @@ class TestAuthLifecycle:
         # Invalid CSRF header -> 403
         res_bad_csrf = client.post(
             "/api/v1/auth/logout",
-            cookies={"locus_session": raw_session},
+            cookies={"ragify_session": raw_session},
             headers={"X-Locus-CSRF": "invalid_forged_csrf_token"},
         )
         assert res_bad_csrf.status_code == 403
@@ -285,7 +285,7 @@ class TestAuthLifecycle:
         # Valid CSRF header -> 200
         res_ok_csrf = client.post(
             "/api/v1/auth/logout",
-            cookies={"locus_session": raw_session},
+            cookies={"ragify_session": raw_session},
             headers={"X-Locus-CSRF": raw_csrf},
         )
         assert res_ok_csrf.status_code == 200
@@ -312,7 +312,7 @@ class TestAuthLifecycle:
         res_member_invite = client.post(
             "/api/v1/auth/invite",
             json={"email": "newbie@test.org", "role": "viewer"},
-            cookies={"locus_session": member_session},
+            cookies={"ragify_session": member_session},
             headers={"X-Locus-CSRF": member_csrf},
         )
         assert res_member_invite.status_code == 403
@@ -321,7 +321,7 @@ class TestAuthLifecycle:
         res_admin_invite = client.post(
             "/api/v1/auth/invite",
             json={"email": "newbie@test.org", "role": "viewer"},
-            cookies={"locus_session": admin_session},
+            cookies={"ragify_session": admin_session},
             headers={"X-Locus-CSRF": admin_csrf},
         )
         assert res_admin_invite.status_code == 200
@@ -366,7 +366,7 @@ class TestAuthLifecycle:
         assert res_reset.status_code == 200
 
         # Old session should now be revoked
-        res_me_old_session = client.get("/api/v1/auth/me", cookies={"locus_session": raw_session})
+        res_me_old_session = client.get("/api/v1/auth/me", cookies={"ragify_session": raw_session})
         assert res_me_old_session.status_code == 401
 
         # Login with old password fails
@@ -399,7 +399,7 @@ class TestAuthLifecycle:
         # 1. Setup MFA
         res_setup = client.post(
             "/api/v1/auth/mfa/setup",
-            cookies={"locus_session": session_token},
+            cookies={"ragify_session": session_token},
             headers={"X-Locus-CSRF": csrf_token},
         )
         assert res_setup.status_code == 200
@@ -413,7 +413,7 @@ class TestAuthLifecycle:
         res_verify = client.post(
             "/api/v1/auth/mfa/verify",
             json={"secret": secret, "code": code},
-            cookies={"locus_session": session_token},
+            cookies={"ragify_session": session_token},
             headers={"X-Locus-CSRF": csrf_token},
         )
         assert res_verify.status_code == 200

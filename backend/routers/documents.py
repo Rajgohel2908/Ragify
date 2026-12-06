@@ -13,7 +13,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from db import get_db, Document, DocumentOverride
+from db import get_db, set_tenant_context, Document, DocumentOverride
+from auth.dependencies import AuthContext, get_current_auth, require_role
 
 router = APIRouter()
 
@@ -24,12 +25,18 @@ class DocumentOverrideRequest(BaseModel):
 
 
 @router.get("/documents/{doc_id}", summary="Get a full document including content")
-def get_document(doc_id: int, db: Session = Depends(get_db)):
+def get_document(
+    doc_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
     """
     Return a single document by ID, including its full text content.
     For a list without content, use GET /sources/{source_id}/documents.
     """
-    doc = db.query(Document).filter(Document.id == doc_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    doc = db.query(Document).filter(Document.id == doc_id, Document.tenant_id == tenant_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail=f"Document {doc_id} not found.")
 
@@ -55,6 +62,7 @@ def get_document(doc_id: int, db: Session = Depends(get_db)):
 def set_document_override(
     doc_id: int,
     req: DocumentOverrideRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -63,7 +71,9 @@ def set_document_override(
     - Rejects unparsable dates and dates more than 1 day in the future.
     - Overrides take effect only for a NEW index run.
     """
-    doc = db.query(Document).filter(Document.id == doc_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    doc = db.query(Document).filter(Document.id == doc_id, Document.tenant_id == tenant_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail=f"Document {doc_id} not found.")
 
@@ -129,9 +139,15 @@ def set_document_override(
 
 
 @router.get("/documents/{doc_id}/override", summary="Get metadata overrides for a document")
-def get_document_override(doc_id: int, db: Session = Depends(get_db)):
+def get_document_override(
+    doc_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
     """Retrieve the current metadata overrides for a document."""
-    doc = db.query(Document).filter(Document.id == doc_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    doc = db.query(Document).filter(Document.id == doc_id, Document.tenant_id == tenant_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail=f"Document {doc_id} not found.")
 
@@ -150,9 +166,15 @@ def get_document_override(doc_id: int, db: Session = Depends(get_db)):
 
 
 @router.delete("/documents/{doc_id}/override", summary="Delete metadata overrides for a document")
-def delete_document_override(doc_id: int, db: Session = Depends(get_db)):
+def delete_document_override(
+    doc_id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
     """Delete metadata overrides for a document. Original document remains unchanged."""
-    doc = db.query(Document).filter(Document.id == doc_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    doc = db.query(Document).filter(Document.id == doc_id, Document.tenant_id == tenant_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail=f"Document {doc_id} not found.")
 

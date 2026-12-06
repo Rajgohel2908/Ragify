@@ -513,11 +513,13 @@ def _propose_exclude_duplicate_documents(documents: List[Dict]) -> List[Dict]:
     proposals = []
 
     # ── Exact duplicates ──────────────────────────────────────────────────────
+    exact_excluded = set()
     exact = check_exact_duplicate(documents)
     for group in exact["detail"]["duplicate_groups"]:
         # Sort by id (proxy for fetch order) — keep the first one
         sorted_ids = sorted(group["doc_ids"])
         to_exclude = sorted_ids[1:]   # everything after the first
+        exact_excluded.update(to_exclude)
 
         examples = [{"before": f"doc_id={did}", "after": "(excluded)"} for did in to_exclude[:5]]
 
@@ -544,6 +546,8 @@ def _propose_exclude_duplicate_documents(documents: List[Dict]) -> List[Dict]:
     near = check_near_duplicate(documents)
     for pair in near["detail"]["near_duplicate_pairs"]:
         sorted_ids = sorted(pair["doc_ids"])
+        if any(did in exact_excluded for did in sorted_ids):
+            continue
         to_exclude = [sorted_ids[1]]
 
         proposals.append({

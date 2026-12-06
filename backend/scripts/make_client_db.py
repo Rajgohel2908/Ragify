@@ -35,7 +35,7 @@ else:
 
 
 def get_postgres_admin_conn():
-    dev_url = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:raj1818@localhost:8887/ragstudio")
+    dev_url = os.getenv("DATABASE_URL", "")
     parsed = urllib.parse.urlparse(dev_url)
     host = parsed.hostname or "localhost"
     port = parsed.port or 8887

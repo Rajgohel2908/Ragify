@@ -181,7 +181,7 @@ export default function ConsoleDashboard() {
               <Link href="/console/spaces" className="text-primary underline">
                 Spaces
               </Link>
-              , group related documents into folders (e.g. "School Policies", "HR Handbook").
+              , group related documents into folders (e.g. &ldquo;School Policies&rdquo;, &ldquo;HR Handbook&rdquo;).
             </p>
           </div>
           <div className="p-4 rounded-xl bg-slate border border-graphite/80 space-y-2">

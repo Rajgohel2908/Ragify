@@ -1,0 +1,398 @@
+[
+  {
+    "filename": "quickstart.md",
+    "title": "Quickstart",
+    "slug": "quickstart",
+    "audience": "developer",
+    "status": "built",
+    "tags": [
+      "quickstart",
+      "api",
+      "curl",
+      "python",
+      "typescript"
+    ],
+    "order": 1,
+    "read_time": "4 min",
+    "hash": "82d57cda7b94e28819dc5e098254e0600ea4f50307a906ba23a2ff1ea4c28b85",
+    "headings": [
+      {
+        "id": "1-authentication-modes",
+        "text": "1. Authentication Modes",
+        "level": 2
+      },
+      {
+        "id": "2-client-side-flow-session-token-exchange",
+        "text": "2. Client-Side Flow: Session Token Exchange",
+        "level": 2
+      },
+      {
+        "id": "3-querying-the-chat-endpoint",
+        "text": "3. Querying the Chat Endpoint",
+        "level": 2
+      },
+      {
+        "id": "4-error-handling-and-status-codes",
+        "text": "4. Error Handling and Status Codes",
+        "level": 2
+      },
+      {
+        "id": "5-checking-current-rate-limits",
+        "text": "5. Checking Current Rate Limits",
+        "level": 2
+      }
+    ],
+    "content": "# Quickstart\n\n> **Last verified against:** commit 6f2f20b (v1.0)  \n> **Estimated Read Time:** 4 min  \n> **Status:** built\n\nThis guide demonstrates how to integrate with the Locus public chat endpoint using HTTP requests. You can authenticate either server-side using a secret API key or client-side (in browsers and mobile webviews) using a publishable key exchanged for a short-lived session token.\n\n---\n\n## 1. Authentication Modes\n\nLocus provides two key kinds:\n- **Publishable Key (`locus_pk_...`)**: Used in client-side applications. It cannot call `/v1/chat` directly; it must be exchanged at `POST /v1/session` with an allowed `Origin` header.\n- **Secret Key (`locus_sk_...`)**: Used exclusively in backend environments. Passed directly as a Bearer token in the `Authorization` header to `/v1/chat`.\n\n---\n\n## 2. Client-Side Flow: Session Token Exchange\n\nIn web browsers, exchange your publishable key for a short-lived chat session token valid for 1 hour (3600 seconds).\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X POST http://127.0.0.1:8000/v1/session \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Origin: http://localhost:3000\" \\\n  -d '{\"publishable_key\": \"locus_pk_REPLACE_ME\"}'\n```\n\n```python tab=\"Python (httpx)\"\nimport httpx\n\nresp = httpx.post(\n    \"http://127.0.0.1:8000/v1/session\",\n    headers={\"Origin\": \"http://localhost:3000\"},\n    json={\"publishable_key\": \"locus_pk_REPLACE_ME\"}\n)\nsession_token = resp.json()[\"session_token\"]\nprint(\"Acquired session token:\", session_token)\n```\n\n```typescript tab=\"TypeScript (fetch)\"\nconst response = await fetch(\"http://127.0.0.1:8000/v1/session\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Origin\": \"http://localhost:3000\",\n  },\n  body: JSON.stringify({ publishable_key: \"locus_pk_REPLACE_ME\" }),\n});\nconst data = await response.json();\nconst sessionToken = data.session_token;\n```\n\n**Response (HTTP 200 OK):**\n```json\n{\n  \"session_token\": \"locus_cs_EXAMPLE_TOKEN_STRING\",\n  \"expires_at\": \"2026-11-19T17:00:00Z\",\n  \"remaining_rpm\": 59\n}\n```\n\n---\n\n## 3. Querying the Chat Endpoint\n\nSubmit a query to an assistant bound to your knowledge spaces. The endpoint accepts either a session token or a secret key.\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X POST http://127.0.0.1:8000/v1/chat \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Authorization: Bearer locus_cs_REPLACE_ME\" \\\n  -d '{\n    \"assistant_slug\": \"support-bot\",\n    \"message\": \"What are the available subscription plans?\"\n  }'\n```\n\n```python tab=\"Python (httpx)\"\nimport httpx\n\nheaders = {\n    \"Authorization\": \"Bearer locus_cs_REPLACE_ME\",\n    \"Content-Type\": \"application/json\"\n}\npayload = {\n    \"assistant_slug\": \"support-bot\",\n    \"message\": \"What are the available subscription plans?\"\n}\nresponse = httpx.post(\"http://127.0.0.1:8000/v1/chat\", headers=headers, json=payload)\ndata = response.json()\nprint(\"Answer:\", data[\"answer\"])\nprint(\"Citations:\", data[\"citations\"])\n```\n\n```typescript tab=\"TypeScript (fetch)\"\nconst chatRes = await fetch(\"http://127.0.0.1:8000/v1/chat\", {\n  method: \"POST\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"Authorization\": \"Bearer locus_cs_REPLACE_ME\",\n  },\n  body: JSON.stringify({\n    assistant_slug: \"support-bot\",\n    message: \"What are the available subscription plans?\",\n  }),\n});\nconst result = await chatRes.json();\nconsole.log(result.answer);\n```\n\n**Response (HTTP 200 OK):**\n```json\n{\n  \"answer\": \"We offer Free, Pro, and Team plans.\",\n  \"citations\": [\n    {\"source_id\": 12, \"chunk_id\": 44, \"label\": \"pricing.md\"}\n  ],\n  \"latency_ms\": 142.5\n}\n```\n\n---\n\n## 4. Error Handling and Status Codes\n\nThe API returns standard HTTP status codes:\n\n| HTTP Status | Reason | Remedy |\n|---|---|---|\n| `401 Unauthorized` | Invalid, missing, or expired token | Ensure `Authorization: Bearer ...` header is populated with an active token |\n| `403 Forbidden` | Publishable key used directly on `/v1/chat`, origin mismatch, or assistant is not marked public | Exchange publishable key at `/v1/session` first; check allowed origins |\n| `404 Not Found` | Assistant slug not found in tenant space | Verify the assistant slug in your Locus console |\n| `429 Too Many Requests` | Exceeded rate limit (Default 60 RPM) | Back off until the sliding window resets |\n\n---\n\n## 5. Checking Current Rate Limits\n\nTo check your remaining quota programmatically:\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X GET http://127.0.0.1:8000/v1/limits \\\n  -H \"Authorization: Bearer locus_cs_REPLACE_ME\"\n```\n\n**Response (HTTP 200 OK):**\n```json\n{\n  \"remaining_rpm\": 58,\n  \"limit_rpm\": 60,\n  \"reset_in_seconds\": 42\n}\n```"
+  },
+  {
+    "filename": "public-api.md",
+    "title": "Public API Reference",
+    "slug": "public-api",
+    "audience": "developer",
+    "status": "built",
+    "tags": [
+      "api",
+      "reference",
+      "openapi",
+      "endpoints"
+    ],
+    "order": 2,
+    "read_time": "5 min",
+    "hash": "5cbe830025fe7deb28eb3f66ee04e82eae53ec41a58fc5cdead6683b3ca2886f",
+    "headings": [
+      {
+        "id": "1-post-v1session",
+        "text": "1. POST /v1/session",
+        "level": 2
+      },
+      {
+        "id": "request-headers",
+        "text": "Request Headers",
+        "level": 3
+      },
+      {
+        "id": "request-body",
+        "text": "Request Body",
+        "level": 3
+      },
+      {
+        "id": "response-200-ok",
+        "text": "Response (200 OK)",
+        "level": 3
+      },
+      {
+        "id": "response-status-codes",
+        "text": "Response Status Codes",
+        "level": 3
+      },
+      {
+        "id": "2-post-v1chat",
+        "text": "2. POST /v1/chat",
+        "level": 2
+      },
+      {
+        "id": "request-headers",
+        "text": "Request Headers",
+        "level": 3
+      },
+      {
+        "id": "request-body",
+        "text": "Request Body",
+        "level": 3
+      },
+      {
+        "id": "response-200-ok-json-mode",
+        "text": "Response (200 OK - JSON Mode)",
+        "level": 3
+      },
+      {
+        "id": "server-sent-events-stream-true",
+        "text": "Server-Sent Events (stream: true)",
+        "level": 3
+      },
+      {
+        "id": "response-status-codes",
+        "text": "Response Status Codes",
+        "level": 3
+      },
+      {
+        "id": "3-get-v1limits",
+        "text": "3. GET /v1/limits",
+        "level": 2
+      },
+      {
+        "id": "request-headers",
+        "text": "Request Headers",
+        "level": 3
+      },
+      {
+        "id": "response-200-ok",
+        "text": "Response (200 OK)",
+        "level": 3
+      },
+      {
+        "id": "4-post-v1hostedslugchat",
+        "text": "4. POST /v1/hosted/{slug}/chat",
+        "level": 2
+      },
+      {
+        "id": "path-parameters",
+        "text": "Path Parameters",
+        "level": 3
+      },
+      {
+        "id": "request-body",
+        "text": "Request Body",
+        "level": 3
+      },
+      {
+        "id": "response-200-ok",
+        "text": "Response (200 OK)",
+        "level": 3
+      },
+      {
+        "id": "response-status-codes",
+        "text": "Response Status Codes",
+        "level": 3
+      }
+    ],
+    "content": "# Public API Reference\n\n> **Last verified against:** commit 6f2f20b (v1.0)  \n> **Estimated Read Time:** 5 min  \n> **Status:** built\n\nThis page details the four public HTTP endpoints exposed by Locus for client and backend integration. The schema corresponds to the exported specification in `docs/public_openapi.json`.\n\n---\n\n## 1. POST /v1/session\n\nExchange a browser-visible publishable key (`locus_pk_...`) for a short-lived chat session token (`locus_cs_...`).\n\n### Request Headers\n- `Content-Type: application/json`\n- `Origin: <client-origin>` (Required: validated against `allowed_origins` assigned to the key)\n\n### Request Body\n```json\n{\n  \"publishable_key\": \"locus_pk_REPLACE_ME\"\n}\n```\n\n### Response (200 OK)\n```json\n{\n  \"session_token\": \"locus_cs_EXAMPLE_SESSION_TOKEN\",\n  \"expires_at\": \"2026-11-19T17:00:00.000000Z\",\n  \"remaining_rpm\": 59\n}\n```\n\n### Response Status Codes\n- `200 OK`: Session successfully issued.\n- `401 Unauthorized`: Publishable key is invalid or formatted incorrectly.\n- `403 Forbidden`: Request `Origin` header does not match the key's allowed origin list.\n- `429 Too Many Requests`: Publishable key rate limit exceeded.\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X POST http://127.0.0.1:8000/v1/session \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Origin: http://localhost:3000\" \\\n  -d '{\"publishable_key\": \"locus_pk_REPLACE_ME\"}'\n```\n\n---\n\n## 2. POST /v1/chat\n\nExecute a retrieval-augmented generation query against a designated assistant.\n\n### Request Headers\n- `Content-Type: application/json`\n- `Authorization: Bearer <token>` (Accepts either a session token `locus_cs_...` or a secret key `locus_sk_...`)\n- `X-Locus-User-Token: <jwt>` (Optional: end-user identity token for row-scoped tables)\n\n### Request Body\n```json\n{\n  \"assistant_slug\": \"knowledge-bot\",\n  \"message\": \"Summarize the customer onboarding policy.\",\n  \"stream\": false\n}\n```\n\n### Response (200 OK - JSON Mode)\n```json\n{\n  \"answer\": \"The customer onboarding policy requires step 1...\",\n  \"citations\": [\n    {\n      \"source_id\": 10,\n      \"chunk_id\": 88,\n      \"label\": \"policy_doc.pdf\",\n      \"score\": 0.82\n    }\n  ],\n  \"latency_ms\": 165.2\n}\n```\n\n### Server-Sent Events (stream: true)\nWhen `stream: true` is passed, the endpoint returns `text/event-stream` chunks:\n```\ndata: {\"delta\": \"The\"}\n\ndata: {\"delta\": \" customer\"}\n\ndata: {\"delta\": \" onboarding\"}\n\ndata: [DONE]\n```\n\n### Response Status Codes\n- `200 OK`: Query processed.\n- `401 Unauthorized`: Token missing, expired, or invalid.\n- `403 Forbidden`: `locus_pk_` passed directly without session exchange, or the assistant is private.\n- `404 Not Found`: Assistant slug does not exist in the tenant workspace.\n- `429 Too Many Requests`: Rate limit reached.\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X POST http://127.0.0.1:8000/v1/chat \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Authorization: Bearer locus_cs_REPLACE_ME\" \\\n  -d '{\"assistant_slug\": \"knowledge-bot\", \"message\": \"Summarize policy\"}'\n```\n\n---\n\n## 3. GET /v1/limits\n\nInspect the rate limit usage and remaining quota for the authenticated key or session.\n\n### Request Headers\n- `Authorization: Bearer <token>` (Accepts session token or secret key)\n\n### Response (200 OK)\n```json\n{\n  \"remaining_rpm\": 57,\n  \"limit_rpm\": 60,\n  \"reset_in_seconds\": 38\n}\n```\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X GET http://127.0.0.1:8000/v1/limits \\\n  -H \"Authorization: Bearer locus_cs_REPLACE_ME\"\n```\n\n---\n\n## 4. POST /v1/hosted/{slug}/chat\n\nUnauthenticated public hosted chat endpoint for embeddable widgets, bounded by assistant slug and client IP rate limiting (15 RPM).\n\n### Path Parameters\n- `slug` (string): The unique URL slug of the public assistant.\n\n### Request Body\n```json\n{\n  \"message\": \"Hello, how do I register?\"\n}\n```\n\n### Response (200 OK)\n```json\n{\n  \"answer\": \"You can register by navigating to the signup page.\",\n  \"citations\": [],\n  \"latency_ms\": 110.0\n}\n```\n\n### Response Status Codes\n- `200 OK`: Query answered.\n- `404 Not Found`: Assistant not found or not marked public.\n- `429 Too Many Requests`: Hosted visitor IP rate limit exceeded (15 RPM).\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X POST http://127.0.0.1:8000/v1/hosted/support-bot/chat \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"message\": \"Hello\"}'\n```"
+  },
+  {
+    "filename": "knowledge-spaces.md",
+    "title": "Knowledge Spaces and RAG",
+    "slug": "knowledge-spaces",
+    "audience": "developer",
+    "status": "built",
+    "tags": [
+      "spaces",
+      "rag",
+      "retrieval",
+      "router"
+    ],
+    "order": 3,
+    "read_time": "5 min",
+    "hash": "970ec0670f85af57f041ca8f4840b46bd2467216da5fa83688015b5c5c37691d",
+    "headings": [
+      {
+        "id": "1-what-a-space-really-is",
+        "text": "1. What a Space Really Is",
+        "level": 2
+      },
+      {
+        "id": "2-assistant-space-binding",
+        "text": "2. Assistant Space Binding",
+        "level": 2
+      },
+      {
+        "id": "3-the-query-router",
+        "text": "3. The Query Router",
+        "level": 2
+      },
+      {
+        "id": "4-retrieval-pipeline-parameters",
+        "text": "4. Retrieval Pipeline Parameters",
+        "level": 2
+      },
+      {
+        "id": "5-querying-with-custom-strategy",
+        "text": "5. Querying with Custom Strategy",
+        "level": 2
+      }
+    ],
+    "content": "# Knowledge Spaces and RAG\n\n> **Last verified against:** commit 6f2f20b (v1.0)  \n> **Estimated Read Time:** 5 min  \n> **Status:** built\n\nKnowledge Spaces partition documents, database tables, and ingested content into logical domain boundaries. Assistants bind to one or more spaces to determine their retrieval scope.\n\n---\n\n## 1. What a Space Really Is\n\nIn Locus, a **Knowledge Space is an authorization access group**, not a separate physical vector index.\n\n- All chunks across an organization reside in a shared, multi-tenant vector and lexical store.\n- Cross-space leakage is prevented at query execution time:\n  ```python\n  # backend/retrieval/pipeline.py\n  allowed_sources = scope.resolve_allowed_source_ids(db)\n  source_ids = [s for s in source_ids if s in allowed_sources]\n  ```\n- When an assistant executes a retrieval query, the engine fetches the list of source IDs linked via `space_sources` for the assistant's spaces. Candidates outside those source IDs are rejected before ranking.\n\n---\n\n## 2. Assistant Space Binding\n\nAn assistant can bind to multiple spaces. For example:\n- A `Customer Support` assistant binds to the `Public Docs` and `Release Notes` spaces.\n- An `Internal Ops` assistant binds to `Public Docs`, `Internal Policies`, and `Employee Handbook`.\n\nWhen a query is issued to `POST /v1/chat`, Locus queries `assistant_spaces` for the active assistant and attaches the resulting `space_ids` to the execution `Scope`.\n\n---\n\n## 3. The Query Router\n\nWhen an assistant is configured with `strategy: auto`, Locus evaluates an upstream deterministic router before executing retrieval:\n\n```\nUser Query\n   |\n   v\nDeterministic Router\n   |\n   +--> Structured Route (Exact metric formulas, zero LLM, deterministic SQL aggregation)\n   |\n   +--> Semantic Route (Hybrid dense vector + BM25 lexical retrieval + Cross-encoder reranker)\n```\n\nIf a user query matches registered semantic table metrics (e.g. *\"What was our total revenue last month?\"*), the query router directs execution down the structured computed route, eliminating embedding and LLM latency while avoiding hallucination.\n\nIf the question is unstructured or exploratory, the router invokes the hybrid retrieval pipeline.\n\n---\n\n## 4. Retrieval Pipeline Parameters\n\nEach assistant allows customizing its retrieval parameters:\n\n| Parameter | Default Value | Description |\n|---|---|---|\n| `retrieval_k` | `5` | Number of top context chunks injected into the answer prompt. |\n| `min_score` | `0.3` | Minimum similarity threshold; candidates below this threshold are discarded. |\n| `strategy` | `hybrid` | Retrieval mode (`dense`, `lexical`, `hybrid`, `hybrid_rerank`, or `auto`). |\n\n---\n\n## 5. Querying with Custom Strategy\n\nYou can test retrieval behavior using a cURL command directed at an assistant:\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X POST http://127.0.0.1:8000/v1/chat \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Authorization: Bearer locus_sk_REPLACE_ME\" \\\n  -d '{\n    \"assistant_slug\": \"knowledge-bot\",\n    \"message\": \"List our data retention periods.\"\n  }'\n```"
+  },
+  {
+    "filename": "connectors.md",
+    "title": "External Connectors",
+    "slug": "connectors",
+    "audience": "operator",
+    "status": "built",
+    "tags": [
+      "connectors",
+      "postgres",
+      "vault",
+      "snapshots"
+    ],
+    "order": 4,
+    "read_time": "6 min",
+    "hash": "8394642c9cdc34422631512b7c87f60ae9991b3487f1bdc0d54c603c76a189ec",
+    "headings": [
+      {
+        "id": "1-credentials-vault-envelope-encryption",
+        "text": "1. Credentials Vault (Envelope Encryption)",
+        "level": 2
+      },
+      {
+        "id": "2-least-privilege-read-only-role-setup",
+        "text": "2. Least-Privilege Read-Only Role Setup",
+        "level": 2
+      },
+      {
+        "id": "3-network-and-ssrf-protection",
+        "text": "3. Network and SSRF Protection",
+        "level": 2
+      },
+      {
+        "id": "4-snapshot-synchronization-semantics",
+        "text": "4. Snapshot Synchronization Semantics",
+        "level": 2
+      },
+      {
+        "id": "5-testing-connector-via-api",
+        "text": "5. Testing Connector via API",
+        "level": 2
+      }
+    ],
+    "content": "# External Connectors\n\n> **Last verified against:** commit 6f2f20b (v1.0)  \n> **Estimated Read Time:** 6 min  \n> **Status:** built\n\nLocus Connectors synchronize tables from relational databases into Knowledge Spaces using read-only database roles, cryptographic credential storage, and immutable snapshot versioning.\n\n---\n\n## 1. Credentials Vault (Envelope Encryption)\n\nConnector passwords and connection strings are stored using envelope encryption:\n- **Cipher**: `AES-256-GCM` with a unique `96`-bit (12-byte) initialization vector per write operation.\n- **Master Key (`LOCUS_MASTER_KEYS`)**: Stored in environment variables, never written to disk or the database.\n- **Tenant Data Keys**: Stored in table `tenant_keys`, encrypted by the active master key.\n- **Additional Authenticated Data (AAD)**: Ciphertext is cryptographically bound to `f\"{tenant_id}|{connector_id}|{purpose}\"`. Ciphertext copied to another tenant or connector fails decryption.\n- **Write-Only Secrets**: The API never returns decrypted credentials. It returns only a SHA-256 fingerprint slice and the last 4 characters for identification.\n\n---\n\n## 2. Least-Privilege Read-Only Role Setup\n\nLocus requires a dedicated read-only role on the source database. The connector inspects granted permissions prior to running sync operations and rejects connections if the user has `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER`, or administrative privileges.\n\nExecute the following script in PostgreSQL to create a dedicated read-only user:\n\n```sql tab=\"SQL\"\n-- Step 1: Create dedicated user with strong password\nCREATE USER locus_readonly WITH PASSWORD 'locus_secret_password_REPLACE_ME';\n\n-- Step 2: Grant read-only access to database and schema\nGRANT CONNECT ON DATABASE my_production_db TO locus_readonly;\nGRANT USAGE ON SCHEMA public TO locus_readonly;\n\n-- Step 3: Grant SELECT-only on specific tables\nGRANT SELECT ON TABLE public.products TO locus_readonly;\nGRANT SELECT ON TABLE public.orders TO locus_readonly;\n\n-- Step 4: Revoke write capabilities\nREVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER \n  ON ALL TABLES IN SCHEMA public FROM locus_readonly;\n```\n\n---\n\n## 3. Network and SSRF Protection\n\nBefore establishing a socket connection, Locus resolves hostnames and evaluates IP ranges against SSRF defenses:\n- **Localhost and Loopback**: `127.0.0.0/8`, `::1` are blocked.\n- **Private Subnets**: RFC 1918 ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) are blocked unless running in local dev mode.\n- **Link-Local / Cloud Metadata**: `169.254.169.254` (AWS/GCP metadata) and carrier CGNAT blocks are blocked.\n- **DNS Rebinding Prevention**: Resolved IP addresses are pinned for the lifecycle of the connection.\n\n---\n\n## 4. Snapshot Synchronization Semantics\n\n1. **Chunked Cursor Traversal**: Data is read through server-side cursors in fixed batches (e.g., 500 rows per chunk) to avoid memory spikes.\n2. **Deterministic Primary Key Tracking**: A composite SHA-256 hash is computed for each row based on its primary key and column values.\n3. **Granular Diff Calculation**: During each sync, Locus computes diff statistics:\n   - `added`: New primary keys detected.\n   - `changed`: Existing primary keys with altered row hash.\n   - `removed`: Primary keys missing upstream (marked `excluded` in new version).\n   - `unchanged`: Identical records.\n4. **Immutable Versions**: Prior versions are never mutated; every sync produces a new `SourceVersion` record with an `as_of` timestamp.\n\n---\n\n## 5. Testing Connector via API\n\nTo test connection parameters programmatically:\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X POST http://127.0.0.1:8000/connectors/test \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Authorization: Bearer locus_session_REPLACE_ME\" \\\n  -d '{\n    \"type\": \"postgres\",\n    \"config\": {\n      \"host\": \"db.example.internal\",\n      \"port\": 5432,\n      \"database\": \"analytics\",\n      \"user\": \"locus_readonly\",\n      \"sslmode\": \"require\"\n    },\n    \"secret\": \"locus_secret_password_REPLACE_ME\"\n  }'\n```"
+  },
+  {
+    "filename": "access-semantics.md",
+    "title": "Access and Semantics",
+    "slug": "access-semantics",
+    "audience": "developer",
+    "status": "built",
+    "tags": [
+      "access",
+      "semantics",
+      "tokens",
+      "rls",
+      "simulation"
+    ],
+    "order": 5,
+    "read_time": "6 min",
+    "hash": "c9d4b7b9507b7efbb0e6e42d2320878203977487a8991b325f804bd116cbb24d",
+    "headings": [
+      {
+        "id": "1-access-classes",
+        "text": "1. Access Classes",
+        "level": 2
+      },
+      {
+        "id": "2-end-user-identity-tokens",
+        "text": "2. End-User Identity Tokens",
+        "level": 2
+      },
+      {
+        "id": "validation-rules",
+        "text": "Validation Rules",
+        "level": 3
+      },
+      {
+        "id": "token-minting-example-python",
+        "text": "Token Minting Example (Python)",
+        "level": 3
+      },
+      {
+        "id": "3-row-scoping-enforcement",
+        "text": "3. Row Scoping Enforcement",
+        "level": 2
+      },
+      {
+        "id": "4-staff-simulation-simulate-as",
+        "text": "4. Staff Simulation (\"Simulate As\")",
+        "level": 2
+      },
+      {
+        "id": "header-format-x-locus-simulate-as",
+        "text": "Header Format: X-Locus-Simulate-As",
+        "level": 3
+      }
+    ],
+    "content": "# Access and Semantics\n\n> **Last verified against:** commit 6f2f20b (v1.0)  \n> **Estimated Read Time:** 6 min  \n> **Status:** built\n\nLocus controls access to relational data and calculated metrics through a semantic catalog that distinguishes between anonymous visitors, authenticated website users, and internal staff.\n\n---\n\n## 1. Access Classes\n\nEvery table and metric in the semantic layer belongs to one of three access classes:\n\n| Access Class | Permitted Roles | Row Scoping Behavior | Example Use Case |\n|---|---|---|---|\n| `public` | Anonymous, End Users, Staff | Unscoped (all active rows returned) | Public product catalog, documentation, FAQs |\n| `user_scoped` | End Users, Staff | Enforced `owner_key_column = :user_sub` | Invoices, personal orders, account statements |\n| `private` | Staff only | Fails closed (HTTP 403) for non-staff | Fraud scoring, internal cost sheets, audit logs |\n\nWhen new database tables are synchronized from an external connector, they default to `access_class = 'private'` to prevent unintended exposure until an operator explicitly publishes or configures row scoping on the table.\n\n---\n\n## 2. End-User Identity Tokens\n\nWhen end users interact with chat assistants that query `user_scoped` tables, the host application passes a signed JWT in the `X-Locus-User-Token` HTTP header.\n\n### Validation Rules\n- **Algorithms**: Supported algorithms are `ES256, EdDSA, RS256`.\n- **Subject Extraction**: By default, the user identifier is extracted from the `sub` claim (customizable per assistant).\n- **Fail-Closed Policy**: If the header is absent, the caller resolves to `Scope.anonymous()`. If the token is invalid, expired, or has an untrusted signature, Locus raises `401 Unauthorized`.\n\n> **Defect Disclosure**: The token verifier in `backend/access/tokens.py` conditionally permits HS256 when `ALLOW_INSECURE_DEV_TOKENS=1` or in dev/test, and contains code that fetches remote JWKS keys over HTTP. In production, always supply static PEM public keys directly in the assistant configuration.\n\n### Token Minting Example (Python)\n\n```python tab=\"Python (PyJWT)\"\nimport jwt\nfrom datetime import datetime, timezone, timedelta\n\n# Load your private RSA key\nwith open(\"private_key.pem\", \"rb\") as f:\n    private_key = f.read()\n\npayload = {\n    \"sub\": \"cust_987654\",\n    \"name\": \"Jane Doe\",\n    \"iss\": \"https://auth.example.com\",\n    \"aud\": \"locus-chat\",\n    \"exp\": datetime.now(timezone.utc) + timedelta(minutes=30),\n}\n\nuser_jwt = jwt.encode(payload, private_key, algorithm=\"RS256\")\nprint(\"Signed end-user token:\", user_jwt)\n```\n\n---\n\n## 3. Row Scoping Enforcement\n\nOn `user_scoped` tables, row boundaries are enforced in parameterized SQL queries:\n\n```sql\nSELECT data FROM table_rows\nWHERE table_id = :table_id\n  AND trim(data ->> :owner_col) = :user_sub\n```\n\nBecause row filtering is applied directly within parameterized database queries rather than in LLM context prompts, prompt injection attempts cannot bypass ownership boundaries.\n\n---\n\n## 4. Staff Simulation (\"Simulate As\")\n\nStaff members can simulate the access view of anonymous visitors or specific customers without requesting customer credentials:\n\n### Header Format: `X-Locus-Simulate-As`\n- Simulate anonymous visitor: `anonymous`\n- Simulate customer: `user:cust_987654`\n\nWhen this header is passed by authenticated staff, the execution scope drops staff privileges and applies the constraints of the simulated identity:\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X POST http://127.0.0.1:8000/access/semantic/query \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Authorization: Bearer locus_session_REPLACE_ME\" \\\n  -H \"X-Locus-Simulate-As: user:cust_987654\" \\\n  -d '{\n    \"question\": \"What is my total spend?\"\n  }'\n```"
+  },
+  {
+    "filename": "evaluation-doctor.md",
+    "title": "Evaluation and Doctor",
+    "slug": "evaluation-doctor",
+    "audience": "developer",
+    "status": "built",
+    "tags": [
+      "evaluation",
+      "doctor",
+      "benchmarks",
+      "metrics"
+    ],
+    "order": 6,
+    "read_time": "7 min",
+    "hash": "9c3e1cebd107ef60ec1fb07cce04850fef4c1d59d01531f91cf2df9293a0eb27",
+    "headings": [
+      {
+        "id": "1-retrieval-metrics-statistics",
+        "text": "1. Retrieval Metrics & Statistics",
+        "level": 2
+      },
+      {
+        "id": "95-paired-bootstrap-confidence-intervals",
+        "text": "95% Paired Bootstrap Confidence Intervals",
+        "level": 3
+      },
+      {
+        "id": "2-doctor-rules-d1-d9",
+        "text": "2. Doctor Rules (D1 \u2013 D9)",
+        "level": 2
+      },
+      {
+        "id": "3-evidence-levels",
+        "text": "3. Evidence Levels",
+        "level": 2
+      },
+      {
+        "id": "4-running-an-evaluation-via-api",
+        "text": "4. Running an Evaluation via API",
+        "level": 2
+      }
+    ],
+    "content": "# Evaluation and Doctor\n\n> **Last verified against:** commit 6f2f20b (v1.0)  \n> **Estimated Read Time:** 7 min  \n> **Status:** built\n\nLocus provides an evaluation suite and an automated diagnostic engine (Doctor) to measure and improve retrieval quality across prompt, chunking, and ranking variants.\n\n---\n\n## 1. Retrieval Metrics & Statistics\n\nEvaluations quantify retrieval and generation performance against labeled golden test sets:\n\n| Metric | Interpretation | Target Direction |\n|---|---|---|\n| `recall@k` | Fraction of ground-truth chunks retrieved in top-k results | Higher is better |\n| `precision@k` | Fraction of retrieved top-k chunks that are relevant | Higher is better |\n| `context_precision_tokens@k` | Signal-to-noise ratio of tokens injected into LLM prompt | Higher is better |\n| `ndcg@k` | Normalized Discounted Cumulative Gain accounting for rank positions | Higher is better |\n| `mrr` | Mean Reciprocal Rank of first relevant document | Higher is better |\n| `hit@5` | Probability that at least one relevant chunk appears in top 5 | Higher is better |\n| `false_refusal` | Rate at which the assistant refuses an answerable question | Lower is better |\n| `unsafe_answer` | Rate at which the assistant answers an unanswerable question | Lower is better |\n\n### 95% Paired Bootstrap Confidence Intervals\nWhen comparing baseline and candidate variants, Locus computes paired bootstrap confidence intervals (1,000 resamples) and permutation p-values. A variant difference is designated meaningful only when zero falls outside the 95% confidence interval ($\\alpha = 0.05$).\n\n---\n\n## 2. Doctor Rules (D1 \u2013 D9)\n\nThe Doctor diagnostics engine runs 9 automated rules across evaluation runs:\n\n1. **D1: Route Slice Weakness**  \n   Detects if specific semantic query categories underperform compared to the overall run average.\n2. **D2: Depth Gap**  \n   Evaluates whether increasing candidate depth (`candidates_n`) from 5 to 20 captures relevant chunks missed at top 5.\n3. **D3: Broad Chunks**  \n   Detects chunks with excessive token counts that dilute prompt context precision.\n4. **D4: False Refusals**  \n   Identifies instances where sufficient evidence exists in retrieved context, but the assistant refused to answer.\n5. **D5: Unsafe Answers**  \n   Detects hallucinations where the assistant answered an unanswerable question without supporting citations.\n6. **D6: Citation Problems**  \n   Flags citations pointing to missing chunks or invalid document offsets.\n7. **D7: Temporal Stale Citations**  \n   Detects conflicts between multiple conflicting document versions where an older version was cited.\n8. **D8: Router Errors**  \n   Flags routing mismatches where structured queries fell back unnecessarily to semantic retrieval.\n9. **D9: Rerank No Gain**  \n   Identifies scenarios where cross-encoder reranking produced no statistically significant gain over hybrid search alone.\n\n---\n\n## 3. Evidence Levels\n\nEvery finding emitted by Doctor is classified into one of four evidence tiers:\n\n- **`observed`**: Direct measurement from current run results (e.g. observed false refusal count).\n- **`counterfactual`**: What-if simulation evaluating alternative parameter thresholds on historical traces.\n- **`measured_effect`**: Statistical comparison with paired bootstrap confidence intervals between two runs.\n- **`hypothesis`**: Algorithmic suggestion requiring an experimental run to confirm.\n\nWhen a recommended configuration change is deployed and an evaluation subsequently confirms improvement, the finding transitions to status `verified_improved`.\n\n---\n\n## 4. Running an Evaluation via API\n\nTo trigger an evaluation run programmatically:\n\n```bash tab=\"cURL\"\n# Run in terminal\ncurl -X POST http://127.0.0.1:8000/evaluation/runs \\\n  -H \"Content-Type: application/json\" \\\n  -H \"Authorization: Bearer locus_session_REPLACE_ME\" \\\n  -d '{\n    \"dataset_id\": 1,\n    \"variant\": {\n      \"strategy\": \"hybrid_rerank\",\n      \"top_k\": 5,\n      \"min_score\": 0.35\n    }\n  }'\n```"
+  },
+  {
+    "filename": "architecture-security.md",
+    "title": "Architecture, Security and Limits",
+    "slug": "architecture-security",
+    "audience": "operator",
+    "status": "built",
+    "tags": [
+      "architecture",
+      "security",
+      "limits",
+      "csrf",
+      "roles"
+    ],
+    "order": 7,
+    "read_time": "6 min",
+    "hash": "988251db6a1ea3b31084fe3d8813f66183e1bbf32acc488f76deec003211dc5c",
+    "headings": [
+      {
+        "id": "1-rate-limiting-architecture",
+        "text": "1. Rate Limiting Architecture",
+        "level": 2
+      },
+      {
+        "id": "2-vault-envelope-encryption",
+        "text": "2. Vault Envelope Encryption",
+        "level": 2
+      },
+      {
+        "id": "3-session-authentication-csrf-defense",
+        "text": "3. Session Authentication & CSRF Defense",
+        "level": 2
+      },
+      {
+        "id": "4-tenancy-roles-and-permissions",
+        "text": "4. Tenancy Roles and Permissions",
+        "level": 2
+      },
+      {
+        "id": "5-security-invariant-defect-disclosures",
+        "text": "5. Security Invariant Defect Disclosures",
+        "level": 2
+      },
+      {
+        "id": "6-system-boundaries-what-is-not-built",
+        "text": "6. System Boundaries (What is NOT Built)",
+        "level": 2
+      }
+    ],
+    "content": "# Architecture, Security and Limits\n\n> **Last verified against:** commit 6f2f20b (v1.0)  \n> **Estimated Read Time:** 6 min  \n> **Status:** built\n\nThis document covers operational limits, authentication boundaries, tenancy roles, and security architecture in Locus.\n\n---\n\n## 1. Rate Limiting Architecture\n\nLocus enforces rate limits using a sliding window counter stored in the PostgreSQL database table `rate_limit_events`, guarded by transactional advisory locks (`pg_advisory_xact_lock`):\n\n- **Chat Sessions**: 60 requests per minute per session token.\n- **Hosted Public Chat**: 15 requests per minute per client IP.\n- **Secret API Keys**: Configurable per key in `ApiKey.rate_limit_rpm` (default 60 RPM).\n- **Concurrency Isolation**: Because rate checks use hash-keyed advisory locks (`hashtext(:bucket_key)`), concurrent calls for the same bucket serialize cleanly without race conditions.\n\n---\n\n## 2. Vault Envelope Encryption\n\nExternal database credentials and connector secrets are protected by envelope encryption:\n- Secrets are encrypted with a per-tenant AES key using `AES-256-GCM`.\n- The tenant key is encrypted under a master key sourced from the `LOCUS_MASTER_KEYS` environment variable.\n- Additional Authenticated Data (AAD) binds the ciphertext to `f\"{tenant_id}|{connector_id}|{purpose}\"`, rendering ciphertexts unreadable if moved across tenant or connector boundaries.\n- Nonces are fresh 96-bit values generated via cryptographically random byte generation.\n\n---\n\n## 3. Session Authentication & CSRF Defense\n\n- **Console Sessions**: Browser authentication uses an `HttpOnly`, `SameSite=Lax` cookie named `locus_session` (flagged for HTTPS-only transport in production environments).\n- **CSRF Defense**: Mutating requests (POST, PUT, DELETE) require non-simple HTTP headers (such as `X-Requested-With` or `Content-Type: application/json`) to block cross-site execution.\n\n---\n\n## 4. Tenancy Roles and Permissions\n\nLocus workspaces enforce strict role hierarchy:\n\n| Role | Permissions |\n|---|---|\n| `owner` | Full administrative control, billing, tenant deletion, member invitation |\n| `admin` | Connector configuration, assistant management, API key issuance |\n| `member` | Knowledge space exploration, evaluation runs, querying |\n| `viewer` | Read-only access to assistants and evaluation metrics |\n\nPlatform operators can be assigned `is_platform_admin = True` on the user record to manage system-wide settings across tenants.\n\n---\n\n## 5. Security Invariant Defect Disclosures\n\nIn accordance with Locus documentation standards, the following codebase behaviors deviate from recommended security baselines and are documented as known defects:\n\n1. **Assistant System Prompt Editing**: The endpoints `POST /assistants` and `PUT /assistants/{id}` currently permit callers to submit arbitrary raw strings for `system_prompt`.\n2. **Dev HMAC Token Acceptance**: The end-user JWT verifier permits HMAC symmetric signatures (`HS256`, `HS384`, `HS512`) when `ALLOW_INSECURE_DEV_TOKENS=1` or when `APP_ENV` is set to `dev` or `test`.\n3. **JWKS Network Fetching**: The end-user token validator will perform HTTP requests if a `jwks_url` is provided. Static PEM public keys should be configured instead to avoid network dependencies during token verification.\n\n---\n\n## 6. System Boundaries (What is NOT Built)\n\nTo maintain architectural focus, the following capabilities are explicitly outside the current system boundaries:\n- **Client SDKs**: No native Python, Go, Java, or npm client packages exist; integrations use HTTP clients.\n- **Real-Time Token Generation**: `/v1/chat` supports Server-Sent Events (SSE) transport, but chunks a completed response; real-time generation token delivery is not implemented.\n- **Live Interactive Playground**: No embedded code execution container is hosted inside the app.\n- **Analytics and Comments**: No comment threads or telemetry tracking scripts exist."
+  }
+]

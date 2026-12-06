@@ -89,10 +89,28 @@ export default function WorkspaceChatPage() {
   // Composer & Sending
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [streamingMsgId, setStreamingMsgId] = useState<number | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
   const [activeCitation, setActiveCitation] = useState<CitationData | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopStreaming = () => {
+    if (streamTimerRef.current) {
+      clearInterval(streamTimerRef.current);
+      streamTimerRef.current = null;
+    }
+    setStreamingMsgId(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, []);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -137,6 +155,7 @@ export default function WorkspaceChatPage() {
   }, []);
 
   const selectThread = async (threadId: number) => {
+    stopStreaming();
     setActiveThreadId(threadId);
     if (typeof window !== "undefined" && window.innerWidth < 768) {
       setSidebarOpen(false);
@@ -159,6 +178,7 @@ export default function WorkspaceChatPage() {
   };
 
   const handleNewChat = async () => {
+    stopStreaming();
     setActiveThreadId(null);
     setMessages([]);
     setScopeMode("all");
@@ -237,9 +257,14 @@ export default function WorkspaceChatPage() {
         { id: tempUserId, role: "user", content: text },
       ]);
 
+      if (abortRef.current) abortRef.current.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       const msgRes = await authFetch(`/api/workspace-chat/threads/${threadId}/messages`, {
         method: "POST",
         body: JSON.stringify({ message: text }),
+        signal: controller.signal,
       });
 
       if (!msgRes.ok) {
@@ -247,11 +272,32 @@ export default function WorkspaceChatPage() {
       }
 
       const data = await msgRes.json();
+      const assistantMsg: ThreadMessage = data.assistant_message;
+      const fullContent = assistantMsg?.content || "";
+
+      stopStreaming();
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== tempUserId),
         data.user_message,
-        data.assistant_message,
+        { ...assistantMsg, content: "" },
       ]);
+      setSending(false);
+
+      if (fullContent.length > 0) {
+        setStreamingMsgId(assistantMsg.id);
+        let cursor = 0;
+        const step = Math.max(8, Math.ceil(fullContent.length / 18));
+        streamTimerRef.current = setInterval(() => {
+          cursor = Math.min(fullContent.length, cursor + step);
+          const slice = fullContent.slice(0, cursor);
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantMsg.id ? { ...m, content: slice } : m))
+          );
+          if (cursor >= fullContent.length) {
+            stopStreaming();
+          }
+        }, 8);
+      }
 
       // Update thread title & timestamp in sidebar
       setThreads((prev) => {
@@ -711,13 +757,18 @@ export default function WorkspaceChatPage() {
                     }`}
                   >
                     {msg.role === "assistant" ? (
-                      <ChatMarkdownRenderer content={msg.content} />
+                      <div>
+                        <ChatMarkdownRenderer content={msg.content} />
+                        {streamingMsgId === msg.id && (
+                          <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-primary animate-pulse rounded-sm" />
+                        )}
+                      </div>
                     ) : (
                       <div className="whitespace-pre-wrap">{msg.content}</div>
                     )}
 
                     {/* Citations & Copy Footer */}
-                    {msg.role === "assistant" && (
+                    {msg.role === "assistant" && streamingMsgId !== msg.id && (
                       <div className="mt-3 pt-2.5 border-t border-graphite flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {msg.citations && msg.citations.length > 0 && (

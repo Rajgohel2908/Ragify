@@ -121,7 +121,7 @@ def profile_structured(df: pd.DataFrame) -> dict:
             if not val.strip():
                 continue
             try:
-                pd.to_datetime(val, infer_datetime_format=True)
+                pd.to_datetime(val)
             except (ValueError, TypeError):
                 bad_count += 1
 

@@ -46,9 +46,10 @@ class RobotsCache:
         parser.set_url(robots_url)
 
         try:
-            response = client.get(robots_url, timeout=10.0, follow_redirects=True)
-            if response.status_code == 200:
-                content = response.text
+            from crawler.fetcher import DelayTracker, fetch_page
+            res = fetch_page(robots_url, client, DelayTracker())
+            if res["ok"] and res["status_code"] == 200 and res["content"] is not None:
+                content = res["content"]
                 # Feed the content to the parser line-by-line
                 parser.parse(content.splitlines())
                 # Also extract Sitemap: directives from the raw text

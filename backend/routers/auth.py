@@ -209,17 +209,19 @@ def signup(
     )
     db.commit()
 
-    return {
+    resp_data = {
         "status": "success",
         "message": "Account created successfully.",
         "user_id": user.id,
         "email": user.email,
         "tenant_id": tenant.id,
         "tenant_slug": tenant.slug,
-        "verification_token": raw_verify_token,
-        "session_token": raw_session,
-        "csrf_token": raw_csrf,
     }
+    if not config.IS_PRODUCTION:
+        resp_data["verification_token"] = raw_verify_token
+        resp_data["session_token"] = raw_session
+        resp_data["csrf_token"] = raw_csrf
+    return resp_data
 
 
 @router.post("/verify-email")
@@ -381,6 +383,8 @@ def login(
                 db.commit()
 
         if not totp_ok:
+            if req.totp_code or req.recovery_code:
+                record_failed_login(db, user)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="MFA code required or invalid.",
@@ -443,15 +447,23 @@ def login(
     }
 
 
+class LogoutRequest(BaseModel):
+    all_sessions: bool = False
+
+
 @router.post("/logout")
 def logout(
     request: Request,
     response: Response,
+    body: Optional[LogoutRequest] = None,
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    """Revoke current session and clear authentication cookies."""
-    revoke_session(db, auth.session)
+    """Revoke current session (or all sessions if all_sessions=True) and clear cookies."""
+    if body and body.all_sessions and auth.user:
+        revoke_all_user_sessions(db, auth.user.id)
+    else:
+        revoke_session(db, auth.session)
     is_https = request.url.scheme == "https"
     clear_auth_cookies(response, is_secure=is_https)
 
@@ -532,16 +544,24 @@ def get_csrf_token(
     auth.session.csrf_token_hash = hash_token(raw_csrf)
     db.commit()
 
-    is_https = request.url.scheme == "https"
-    secure = is_https or config.LOCUS_COOKIE_SECURE
+    samesite = config.RAGIFY_COOKIE_SAMESITE
+    if samesite not in ("lax", "strict", "none"):
+        samesite = "lax"
+    secure = (request.url.scheme == "https") or config.RAGIFY_COOKIE_SECURE or (samesite == "none")
+    cookie_kwargs = {
+        "httponly": False,
+        "samesite": samesite,
+        "secure": secure,
+        "path": "/",
+        "max_age": config.RAGIFY_SESSION_ABSOLUTE_LIFETIME_SECS,
+    }
+    if config.RAGIFY_COOKIE_DOMAIN:
+        cookie_kwargs["domain"] = config.RAGIFY_COOKIE_DOMAIN
+
     response.set_cookie(
-        key=config.LOCUS_CSRF_COOKIE_NAME,
+        key=config.RAGIFY_CSRF_COOKIE_NAME,
         value=raw_csrf,
-        httponly=False,
-        samesite="lax",
-        secure=secure,
-        path="/",
-        max_age=config.LOCUS_SESSION_ABSOLUTE_LIFETIME_SECS,
+        **cookie_kwargs,
     )
     return {"csrf_token": raw_csrf}
 
@@ -599,8 +619,8 @@ def forgot_password(
         "status": "success",
         "message": "If an account with that email exists, password reset instructions have been sent.",
     }
-    # Return reset_token in dev/test mode for automation
-    if raw_reset_token:
+    # Return reset_token only in non-production dev/test mode
+    if raw_reset_token and not config.IS_PRODUCTION:
         resp["reset_token"] = raw_reset_token
     return resp
 
@@ -729,13 +749,15 @@ def invite_user(
         ),
     )
 
-    return {
+    invite_resp = {
         "status": "success",
         "message": f"Invitation sent to {target_email}.",
-        "invite_token": raw_invite_token,
         "tenant_id": auth.tenant.id,
         "role": req.role,
     }
+    if not config.IS_PRODUCTION:
+        invite_resp["invite_token"] = raw_invite_token
+    return invite_resp
 
 
 @router.post("/accept-invite")
@@ -820,8 +842,21 @@ def mfa_setup(
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    """Generate TOTP secret and provisioning URI for setup."""
+    """Generate TOTP secret and provisioning URI for setup, storing pending secret server-side."""
     secret, uri = generate_totp_setup(email=auth.user.email, issuer="Ragify")
+    encrypted_secret = encrypt_mfa_secret(secret)
+    mfa_rec = db.query(MfaTotp).filter(MfaTotp.user_id == auth.user.id).first()
+    if not mfa_rec:
+        mfa_rec = MfaTotp(
+            user_id=auth.user.id,
+            secret_ciphertext=encrypted_secret,
+            confirmed_at=None,
+            recovery_code_hashes=[],
+        )
+        db.add(mfa_rec)
+    elif mfa_rec.confirmed_at is None:
+        mfa_rec.secret_ciphertext = encrypted_secret
+    db.commit()
     return {
         "secret": secret,
         "provisioning_uri": uri,
@@ -836,6 +871,12 @@ def mfa_verify(
     db: Session = Depends(get_db),
 ):
     """Verify TOTP code during setup, encrypt secret, and return 10 one-time recovery codes."""
+    mfa_rec = db.query(MfaTotp).filter(MfaTotp.user_id == auth.user.id).first()
+    if mfa_rec and mfa_rec.confirmed_at is None:
+        pending_secret = decrypt_mfa_secret(mfa_rec.secret_ciphertext)
+        if req.secret.strip() != pending_secret:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA secret does not match active setup session.")
+
     if not verify_totp(req.secret, req.code):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid TOTP verification code.")
 
@@ -872,10 +913,18 @@ def mfa_disable(
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    """Disable MFA after confirming password."""
+    """Disable MFA after confirming password and current TOTP code."""
     is_valid, _ = verify_password(req.password, auth.user.password_hash)
     if not is_valid:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid password.")
+
+    mfa_rec = db.query(MfaTotp).filter(MfaTotp.user_id == auth.user.id, MfaTotp.confirmed_at.isnot(None)).first()
+    if mfa_rec:
+        if not req.code:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current TOTP code is required to disable MFA.")
+        plain_secret = decrypt_mfa_secret(mfa_rec.secret_ciphertext)
+        if not verify_totp(plain_secret, req.code):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid TOTP verification code.")
 
     db.query(MfaTotp).filter(MfaTotp.user_id == auth.user.id).delete()
     log_auth_event(db=db, event="mfa_disabled", user_id=auth.user.id, tenant_id=auth.tenant.id if auth.tenant else None)

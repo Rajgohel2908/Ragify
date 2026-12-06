@@ -292,8 +292,13 @@ def verify_finding(db: Session, finding_id: int) -> Tuple[DoctorFinding, EvalRun
 
         eval_ids = holdout_ids
 
-    # Target comparison metric: recall@5 (or false_refusal if D4)
-    target_metric = "false_refusal" if finding.rule_id == "D4" else "recall@5"
+    # Target comparison metric: false_refusal (D4), unsafe_answer (D5), or recall@5
+    if finding.rule_id == "D4":
+        target_metric = "false_refusal"
+    elif finding.rule_id == "D5":
+        target_metric = "unsafe_answer"
+    else:
+        target_metric = "recall@5"
     vals_orig = [float((res_orig[i].metrics or {}).get(target_metric, 0.0)) for i in eval_ids]
     vals_ver = [float((res_ver[i].metrics or {}).get(target_metric, 0.0)) for i in eval_ids]
 
@@ -302,8 +307,8 @@ def verify_finding(db: Session, finding_id: int) -> Tuple[DoctorFinding, EvalRun
     ci_high = comp["ci_high"]
 
     # Determine status from CI
-    if finding.rule_id == "D4":
-        # For false_refusal, a decrease is an improvement (lower delta)
+    if finding.rule_id in ("D4", "D5"):
+        # For false_refusal and unsafe_answer, a decrease is an improvement (lower delta)
         if ci_high < 0:
             finding.status = "verified_improved"
         elif ci_low > 0:

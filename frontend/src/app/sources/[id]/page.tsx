@@ -741,7 +741,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                       {p.sample_before_after && p.sample_before_after.length > 0 && (
                         <div className="mt-2 text-[11px] font-mono bg-obsidian p-2 rounded border border-graphite max-w-xl">
                           <span className="text-muted block mb-1">Impact Examples:</span>
-                          {p.sample_before_after.slice(0, 3).map((ex, i) => (
+                          {p.sample_before_after.slice(0, 3).map((ex: any, i: number) => (
                             <div key={i} className="text-muted/80">
                               <span className="text-crimson line-through">{String(ex.before)}</span> &rarr;{" "}
                               <span className="text-emerald">{String(ex.after)}</span>

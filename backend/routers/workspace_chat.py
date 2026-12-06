@@ -15,6 +15,7 @@ from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 import config
 from db import get_db, ChatThread, ChatMessage, Source, SpaceSource, safe_json
@@ -57,7 +58,7 @@ def _get_owned_thread(db: Session, thread_id: int, auth: AuthContext) -> ChatThr
         ChatThread.tenant_id == auth.tenant_id,
     )
     if auth.user_id is not None:
-        q = q.filter((ChatThread.user_id == auth.user_id) | (ChatThread.user_id.is_(None)))
+        q = q.filter(ChatThread.user_id == auth.user_id)
     thread = q.first()
     if not thread:
         raise HTTPException(status_code=404, detail="Chat thread not found")
@@ -100,19 +101,28 @@ def list_threads(
 ):
     q = db.query(ChatThread).filter(ChatThread.tenant_id == auth.tenant_id)
     if auth.user_id is not None:
-        q = q.filter((ChatThread.user_id == auth.user_id) | (ChatThread.user_id.is_(None)))
+        q = q.filter(ChatThread.user_id == auth.user_id)
     threads = q.order_by(ChatThread.updated_at.desc(), ChatThread.id.desc()).limit(100).all()
+
+    thread_ids = [t.id for t in threads]
+    counts: Dict[int, int] = {}
+    if thread_ids:
+        counts = dict(
+            db.query(ChatMessage.thread_id, func.count(ChatMessage.id))
+            .filter(ChatMessage.thread_id.in_(thread_ids))
+            .group_by(ChatMessage.thread_id)
+            .all()
+        )
 
     out = []
     for t in threads:
-        msg_count = db.query(ChatMessage).filter(ChatMessage.thread_id == t.id).count()
         out.append({
             "id": t.id,
             "title": t.title,
             "scope_mode": t.scope_mode,
             "space_id": t.space_id,
             "source_ids": t.source_ids or [],
-            "message_count": msg_count,
+            "message_count": counts.get(t.id, 0),
             "created_at": t.created_at.isoformat() if t.created_at else None,
             "updated_at": t.updated_at.isoformat() if t.updated_at else None,
         })
@@ -243,16 +253,18 @@ def send_thread_message(
     now = datetime.now(timezone.utc)
     user_text = req.message.strip()
 
-    # 1. Load prior messages BEFORE inserting current turn so history stays clean
+    # 1. Load last 8 prior messages BEFORE inserting current turn so history stays clean
     prior_rows = (
         db.query(ChatMessage)
         .filter(ChatMessage.thread_id == thread.id)
-        .order_by(ChatMessage.id.asc())
+        .order_by(ChatMessage.id.desc())
+        .limit(8)
         .all()
     )
+    prior_rows.reverse()
     history_turns = [
         {"role": m.role, "content": m.content}
-        for m in prior_rows[-8:]
+        for m in prior_rows
     ]
 
     # 2. Save user message
@@ -343,14 +355,14 @@ def send_thread_message(
             },
         }
 
-    # 5. Execute scoped RAG with conversation memory
+    # 5. Execute scoped RAG + structured routing with conversation memory
     result = execute_query(
         db=db,
         question=user_text,
         source_ids=source_ids,
         top_k=config.TOP_K,
         min_score=config.MIN_SCORE,
-        strategy="hybrid",
+        strategy="auto",
         scope=scope,
         history=history_turns,
     )

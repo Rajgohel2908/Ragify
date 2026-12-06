@@ -143,47 +143,53 @@ def set_auth_cookies(
 ) -> None:
     """
     Set HttpOnly session cookie and readable CSRF token cookie.
-    If is_secure or LOCUS_COOKIE_SECURE is true, marks cookies as Secure.
+    Cookie flags (Secure, SameSite, Domain) are environment-driven via config.
     """
-    secure = is_secure or config.LOCUS_COOKIE_SECURE
-    cookie_name = config.LOCUS_SESSION_COOKIE_NAME
+    samesite = config.RAGIFY_COOKIE_SAMESITE
+    if samesite not in ("lax", "strict", "none"):
+        samesite = "lax"
+    secure = is_secure or config.RAGIFY_COOKIE_SECURE or (samesite == "none")
+    cookie_domain = config.RAGIFY_COOKIE_DOMAIN
+    cookie_name = config.RAGIFY_SESSION_COOKIE_NAME
 
-    # When served over HTTPS with Secure flag, prefix with __Host- if desired,
-    # or keep standard name for cross-platform compatibility
+    cookie_kwargs = {
+        "path": "/",
+        "max_age": config.RAGIFY_SESSION_ABSOLUTE_LIFETIME_SECS,
+        "samesite": samesite,
+        "secure": secure,
+    }
+    if cookie_domain:
+        cookie_kwargs["domain"] = cookie_domain
+
     response.set_cookie(
         key=cookie_name,
         value=raw_session_token,
         httponly=True,
-        samesite="lax",
-        secure=secure,
-        path="/",
-        max_age=config.LOCUS_SESSION_ABSOLUTE_LIFETIME_SECS,
+        **cookie_kwargs,
     )
 
-    # CSRF cookie is NOT HttpOnly so frontend SPA can read it and send X-Locus-CSRF
+    # CSRF cookie is NOT HttpOnly so frontend SPA can read it and send X-Ragify-CSRF
     response.set_cookie(
-        key=config.LOCUS_CSRF_COOKIE_NAME,
+        key=config.RAGIFY_CSRF_COOKIE_NAME,
         value=raw_csrf_token,
         httponly=False,
-        samesite="lax",
-        secure=secure,
-        path="/",
-        max_age=config.LOCUS_SESSION_ABSOLUTE_LIFETIME_SECS,
+        **cookie_kwargs,
     )
 
 
 def clear_auth_cookies(response: Response, is_secure: bool = False) -> None:
     """Clear session and CSRF cookies."""
-    secure = is_secure or config.LOCUS_COOKIE_SECURE
-    response.delete_cookie(
-        key=config.LOCUS_SESSION_COOKIE_NAME,
-        path="/",
-        samesite="lax",
-        secure=secure,
-    )
-    response.delete_cookie(
-        key=config.LOCUS_CSRF_COOKIE_NAME,
-        path="/",
-        samesite="lax",
-        secure=secure,
-    )
+    samesite = config.RAGIFY_COOKIE_SAMESITE
+    if samesite not in ("lax", "strict", "none"):
+        samesite = "lax"
+    secure = is_secure or config.RAGIFY_COOKIE_SECURE or (samesite == "none")
+    del_kwargs = {
+        "path": "/",
+        "samesite": samesite,
+        "secure": secure,
+    }
+    if config.RAGIFY_COOKIE_DOMAIN:
+        del_kwargs["domain"] = config.RAGIFY_COOKIE_DOMAIN
+
+    response.delete_cookie(key=config.RAGIFY_SESSION_COOKIE_NAME, **del_kwargs)
+    response.delete_cookie(key=config.RAGIFY_CSRF_COOKIE_NAME, **del_kwargs)

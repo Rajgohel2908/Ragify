@@ -20,7 +20,8 @@
 
   var apiBase = (currentScript.getAttribute("data-api-base") || derivedOrigin).replace(/\/+$/, "");
   var widgetTitle = currentScript.getAttribute("data-title") || "AI Assistant";
-  var accent = currentScript.getAttribute("data-accent") || "#C8F432";
+  var rawAccent = (currentScript.getAttribute("data-accent") || "").trim();
+  var accent = /^#[0-9a-fA-F]{3,8}$/.test(rawAccent) ? rawAccent : "#C8F432";
   var storageKey = "ragify_widget_history_" + slug;
 
   function loadHistory() {
@@ -116,12 +117,28 @@
   var formEl = shadow.getElementById("rw-form");
   var closeEl = shadow.getElementById("rw-close");
 
+  function formatSafeMarkdown(text) {
+    var escaped = String(text || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+    escaped = escaped.replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,0.08);padding:1px 4px;border-radius:4px;font-family:monospace;font-size:12px;">$1</code>');
+    escaped = escaped.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    escaped = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:' + accent + ';text-decoration:underline;">$1</a>');
+    return escaped;
+  }
+
   function renderMessages(isLoading) {
     messagesEl.innerHTML = "";
     messages.forEach(function (m) {
       var div = document.createElement("div");
       div.className = "msg " + (m.role === "user" ? "user" : "assistant");
-      div.textContent = m.content;
+      if (m.role === "assistant") {
+        div.innerHTML = formatSafeMarkdown(m.content);
+      } else {
+        div.textContent = m.content;
+      }
 
       if (m.citations && m.citations.length > 0) {
         var citesDiv = document.createElement("div");
@@ -181,6 +198,14 @@
       body: JSON.stringify({ message: text, history: historyPayload }),
     })
       .then(function (res) {
+        if (!res.ok) {
+          return res
+            .json()
+            .catch(function () { return {}; })
+            .then(function (err) {
+              throw new Error(err.detail || "Assistant request failed (" + res.status + ")");
+            });
+        }
         return res.json();
       })
       .then(function (data) {
@@ -194,10 +219,10 @@
         });
         saveHistory(messages);
       })
-      .catch(function () {
+      .catch(function (err) {
         messages.push({
           role: "assistant",
-          content: "Could not reach the assistant server. Please check your connection.",
+          content: (err && err.message) || "Could not reach the assistant server. Please check your connection.",
           citations: [],
         });
       })

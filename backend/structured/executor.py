@@ -313,7 +313,8 @@ def execute_aggregation(
                 meta = r.metadata_ or {}
                 match = True
                 for f in deduped_filters:
-                    if str(d.get(f["column"], "")).strip().lower() != f["value"].strip().lower():
+                    v_raw = d.get(f["column"])
+                    if v_raw is None or str(v_raw).strip().lower() != f["value"].strip().lower():
                         match = False
                         break
                 if not match:
@@ -590,18 +591,18 @@ def execute_aggregation(
                 elif op == "max":
                     result_value = max_v
 
-            if column and rows_used > 0:
-                sql_col_rows = text(
-                    f"SELECT data ->> :col_target AS val_raw, metadata FROM records "
-                    f"WHERE source_id = :source_id AND version_no = :version_no AND status = :status {filter_sql}"
-                )
-                raw_col_rows = db.execute(sql_col_rows, params).fetchall()
-                for val_raw, meta in raw_col_rows:
-                    v_type, num = _parse_num(val_raw)
-                    if v_type == "numeric":
-                        oflags = (meta or {}).get("outlier_flags") or []
-                        is_fl = any(isinstance(o, dict) and o.get("column") == column for o in oflags)
-                        used_numeric_items.append((num, is_fl))
+        if column and rows_used > 0:
+            sql_col_rows = text(
+                f"SELECT data ->> :col_target AS val_raw, metadata FROM records "
+                f"WHERE source_id = :source_id AND version_no = :version_no AND status = :status {filter_sql}"
+            )
+            raw_col_rows = db.execute(sql_col_rows, params).fetchall()
+            for val_raw, meta in raw_col_rows:
+                v_type, num = _parse_num(val_raw)
+                if v_type == "numeric":
+                    oflags = (meta or {}).get("outlier_flags") or []
+                    is_fl = any(isinstance(o, dict) and o.get("column") == column for o in oflags)
+                    used_numeric_items.append((num, is_fl))
 
     else:
         # SQLite dialect fallback for in-memory unit tests
@@ -617,8 +618,8 @@ def execute_aggregation(
             d = r.data or {}
             match = True
             for fc, fv in active_filters:
-                v_act = str(d.get(fc, "")).strip().lower()
-                if v_act != fv.strip().lower():
+                v_raw = d.get(fc)
+                if v_raw is None or str(v_raw).strip().lower() != fv.strip().lower():
                     match = False
                     break
             if match:
@@ -632,7 +633,7 @@ def execute_aggregation(
             for r in filtered_records:
                 d = r.data or {}
                 gk = str(d.get(group_by, "")).strip() or "(empty)"
-                grp_data[gk].append(d)
+                grp_data[gk].append((d, r.metadata_ or {}))
 
             raw_groups = []
             for gk, recs in grp_data.items():
@@ -641,12 +642,16 @@ def execute_aggregation(
                 g_excl = 0
                 g_null = 0
                 nums = []
-                for d in recs:
+                for d, meta in recs:
                     v_type, num = _parse_num(d.get(column)) if column else ("numeric", 1.0)
                     if v_type == "numeric":
                         g_used += 1
                         if num is not None:
                             nums.append(num)
+                            if column:
+                                oflags = meta.get("outlier_flags") or []
+                                is_fl = any(isinstance(o, dict) and o.get("column") == column for o in oflags)
+                                used_numeric_items.append((num, is_fl))
                     elif v_type == "non_numeric":
                         g_excl += 1
                     else:

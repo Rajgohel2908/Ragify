@@ -14,3 +14,8 @@ def parse_csv(filepath: str) -> pd.DataFrame:
 def parse_xlsx(filepath: str) -> pd.DataFrame:
     """Read an Excel file. Returns the first sheet."""
     return pd.read_excel(filepath, dtype=str, engine="openpyxl")
+
+
+def parse_xlsx_sheets(filepath: str) -> dict[str, pd.DataFrame]:
+    """Read all sheets from an Excel workbook as a mapping of sheet_name -> DataFrame."""
+    return pd.read_excel(filepath, sheet_name=None, dtype=str, engine="openpyxl")

@@ -701,7 +701,7 @@ export default function SpacesPage() {
                     </div>
                   ) : filteredCreateSources.length === 0 ? (
                     <div className="py-8 text-center text-xs text-muted">
-                      No documents match "{createDocSearch}".
+                      No documents match &ldquo;{createDocSearch}&rdquo;.
                     </div>
                   ) : (
                     filteredCreateSources.map((src) => {
@@ -1483,7 +1483,7 @@ export default function SpacesPage() {
               Delete Knowledge Space?
             </h3>
             <p className="text-xs text-muted leading-relaxed">
-              Are you sure you want to delete <span className="text-fg font-medium">"{deleteModalTarget.name}"</span>? Attached documents will remain in your workspace, but assistants bound to this space will lose access.
+              Are you sure you want to delete <span className="text-fg font-medium">&ldquo;{deleteModalTarget.name}&rdquo;</span>? Attached documents will remain in your workspace, but assistants bound to this space will lose access.
             </p>
           </div>
 

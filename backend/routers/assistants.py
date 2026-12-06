@@ -4,7 +4,7 @@ routers/assistants.py — Assistant management endpoints for Ragify Console.
 
 import json
 import re
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -53,6 +53,7 @@ class AssistantCreate(BaseModel):
     allowed_origins: List[str] = Field(default_factory=list)
     rate_limit_rpm: int = 60
     space_ids: List[int] = Field(default_factory=list)
+    user_token_config: Optional[Dict[str, Any]] = None
 
 
 class AssistantUpdate(BaseModel):
@@ -68,6 +69,7 @@ class AssistantUpdate(BaseModel):
     allowed_origins: Optional[List[str]] = None
     rate_limit_rpm: Optional[int] = None
     space_ids: Optional[List[int]] = None
+    user_token_config: Optional[Dict[str, Any]] = None
 
 
 @router.get("", summary="List assistants for current tenant")

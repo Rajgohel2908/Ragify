@@ -37,7 +37,9 @@ class ConnectionTestResult(BaseModel):
     message: str
     refusal_reason: Optional[str] = None
     remediation_snippet: Optional[str] = None
+    remediation_sql: Optional[str] = None
     server_version: Optional[str] = None
+    discovered_tables: Optional[List[TableMetadata]] = None
 
 
 class CanonicalRow(BaseModel):

@@ -51,26 +51,27 @@ def validate_and_resolve_host(host: str) -> Tuple[str, str]:
     if not host:
         raise SSRFSafetyError("Database host cannot be empty.")
 
-    # 1. Resolve host to IP
+    # 1. Resolve host to all IP addresses (IPv4 & IPv6)
     try:
         addr_info = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
         if not addr_info:
             raise SSRFSafetyError(f"DNS resolution returned no addresses for host '{host}'.")
-        resolved_ip_str = addr_info[0][4][0]
     except socket.gaierror as e:
         raise SSRFSafetyError(f"DNS resolution failed for host '{host}': {e}")
 
-    ip_obj = ipaddress.ip_address(resolved_ip_str)
-
-    # 2. Check SSRF restrictions
+    # 2. Check SSRF restrictions across ALL resolved IPs
     allow_private = os.getenv("ALLOW_PRIVATE_DB_HOSTS", "0").lower() in ("1", "true", "yes")
-
-    if is_private_or_restricted_ip(ip_obj):
-        if not allow_private:
+    resolved_ip_str = None
+    for family, _, _, _, sockaddr in addr_info:
+        ip_str = sockaddr[0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if is_private_or_restricted_ip(ip_obj) and not allow_private:
             raise SSRFSafetyError(
-                f"Connection to host '{host}' (resolved to {resolved_ip_str}) refused: "
+                f"Connection to host '{host}' (resolved to {ip_str}) refused: "
                 "Target is in a restricted local, private, or metadata network (SSRF protection). "
                 "To connect to internal test databases during local development, set ALLOW_PRIVATE_DB_HOSTS=1."
             )
+        if resolved_ip_str is None or family == socket.AF_INET:
+            resolved_ip_str = ip_str
 
     return resolved_ip_str, host

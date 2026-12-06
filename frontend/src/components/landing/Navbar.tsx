@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import Link from "next/link";
-import { LocusMark } from "@/components/LocusLogo";
+import { RagifyMark } from "@/components/RagifyLogo";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 import { ArrowUpRight } from "lucide-react";
 
@@ -57,18 +57,18 @@ export default function Navbar() {
             whileTap={{ scaleX: 1.1, scaleY: 0.88 }}
             transition={{ type: "spring", stiffness: 450, damping: 20 }}
           >
-            <LocusMark size={32} />
+            <RagifyMark size={32} />
           </motion.div>
           <span className="inline-flex items-baseline leading-none">
             <span
-              style={{ fontFamily: 'var(--font-locus-l, "Niconne", cursive)' }}
+              style={{ fontFamily: 'var(--font-ragify-l, "Niconne", cursive)' }}
               className="text-[29px] font-normal text-fg -translate-y-[1px]"
             >
               R
             </span>
             <span
               style={{
-                fontFamily: 'var(--font-locus-sans, "Satoshi", sans-serif)',
+                fontFamily: 'var(--font-ragify-sans, "Satoshi", sans-serif)',
                 fontWeight: 300,
                 letterSpacing: "0.22em",
               }}

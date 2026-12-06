@@ -5,17 +5,17 @@ Enforces least-privilege principles:
 - Rejects roles with superuser, createrole, createdb, replication, or bypassrls.
 - Rejects roles with write privileges (INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER)
   on any user table in the database.
-- Provides a clean remediation snippet for creating a locus_reader role.
+- Provides a clean remediation snippet for creating a ragify_reader role.
 """
 
 from typing import List, Optional, Tuple
 import psycopg2
 
 LEAST_PRIVILEGE_REMEDIATION_SNIPPET = """-- Create dedicated read-only role for Ragify:
-CREATE ROLE locus_reader WITH LOGIN PASSWORD '<STRONG_PASSWORD>';
-GRANT USAGE ON SCHEMA public TO locus_reader;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO locus_reader;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO locus_reader;"""
+CREATE ROLE ragify_reader WITH LOGIN PASSWORD '<STRONG_PASSWORD>';
+GRANT USAGE ON SCHEMA public TO ragify_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO ragify_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ragify_reader;"""
 
 
 class PrivilegeRefusalError(Exception):
@@ -62,13 +62,28 @@ def check_connection_privileges(conn: psycopg2.extensions.connection, target_sch
             )
             raise PrivilegeRefusalError(msg)
 
-    # 2. Check for write permissions on tables
+    # 2. Check for write permissions on tables (including inherited role grants)
     cur.execute("""
-        SELECT DISTINCT table_schema, table_name, privilege_type
-        FROM information_schema.table_privileges
-        WHERE grantee IN (current_user, 'PUBLIC')
-          AND table_schema NOT IN ('pg_catalog', 'information_schema')
-          AND privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER')
+        SELECT table_schema, table_name,
+               CASE
+                   WHEN has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'INSERT') THEN 'INSERT'
+                   WHEN has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'UPDATE') THEN 'UPDATE'
+                   WHEN has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'DELETE') THEN 'DELETE'
+                   WHEN has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'TRUNCATE') THEN 'TRUNCATE'
+                   WHEN has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'REFERENCES') THEN 'REFERENCES'
+                   WHEN has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'TRIGGER') THEN 'TRIGGER'
+               END AS privilege_type
+        FROM information_schema.tables
+        WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+          AND table_type = 'BASE TABLE'
+          AND (
+              has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'INSERT')
+              OR has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'UPDATE')
+              OR has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'DELETE')
+              OR has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'TRUNCATE')
+              OR has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'REFERENCES')
+              OR has_table_privilege(current_user, quote_ident(table_schema) || '.' || quote_ident(table_name), 'TRIGGER')
+          )
         LIMIT 10;
     """)
     write_grants = cur.fetchall()

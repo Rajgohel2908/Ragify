@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from db import (
     get_db,
+    set_tenant_context,
     SessionLocal,
     EvalSuite,
     EvalItem,
@@ -41,6 +42,7 @@ from db import (
     Record,
     safe_json,
 )
+from auth.dependencies import AuthContext, get_current_auth, require_role
 from evaluation.engine import (
     create_eval_suite,
     import_suite_items,
@@ -55,11 +57,21 @@ from evaluation.engine import (
     update_suite_item,
     delete_suite_item,
     split_eval_suite,
+    CallBudgetTracker,
 )
 from evaluation.matrix import generate_matrix_runs
 from evaluation.stats import paired_bootstrap_comparison
 
-router = APIRouter(prefix="/eval", tags=["evaluation"])
+
+def _require_eval_auth(
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> AuthContext:
+    set_tenant_context(db, auth.tenant_id or 1)
+    return auth
+
+
+router = APIRouter(prefix="/eval", tags=["evaluation"], dependencies=[Depends(_require_eval_auth)])
 
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
@@ -137,26 +149,38 @@ class MatrixRunRequest(BaseModel):
 
 # ── Background Task Runner ───────────────────────────────────────────────────
 
-def run_evaluation_background(run_id: int):
-    """Background worker for asynchronous evaluation execution."""
-    # Use get_db() so that dependency overrides (e.g. in test suites) are respected
-    db = next(get_db())
-    try:
-        execute_eval_run(db, run_id)
-    finally:
-        db.close()
+def run_evaluation_background(
+    run_id: int,
+    tenant_id: int = 1,
+    max_llm_calls: Optional[int] = None,
+):
+    """Background worker for asynchronous evaluation execution with tenant RLS & budget enforcement."""
+    with SessionLocal() as db:
+        set_tenant_context(db, tenant_id)
+        tracker = CallBudgetTracker(max_calls=max_llm_calls) if max_llm_calls is not None else None
+        execute_eval_run(db, run_id, budget_tracker=tracker)
 
 
 # ── Suites Endpoints ──────────────────────────────────────────────────────────
 
 @router.post("/suites", status_code=201)
-def create_suite_endpoint(req: CreateSuiteRequest, db: Session = Depends(get_db)):
+def create_suite_endpoint(
+    req: CreateSuiteRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
     suite = create_eval_suite(
         db=db,
         name=req.name,
         source_ids=req.source_ids,
         description=req.description,
     )
+    if getattr(suite, "tenant_id", None) != tenant_id:
+        suite.tenant_id = tenant_id
+        db.commit()
+        db.refresh(suite)
     return {
         "id": suite.id,
         "name": suite.name,
@@ -346,6 +370,8 @@ def get_source_text_units_endpoint(
     id: int,
     version: Optional[int] = Query(None, description="Filter by version_no"),
     page: Optional[int] = Query(None, description="Filter by page_number"),
+    limit: int = Query(500, ge=1, le=2000, description="Max text units to return"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
     db: Session = Depends(get_db),
 ):
     source = db.query(Source).filter(Source.id == id).first()
@@ -421,7 +447,7 @@ def get_source_text_units_endpoint(
                 "text": serialized,
             })
 
-    return units
+    return units[offset : offset + limit]
 
 
 @router.get("/suites/{id}/lint")
@@ -437,7 +463,6 @@ def lint_suite_endpoint(id: int, db: Session = Depends(get_db)):
     return lint_eval_suite(db=db, suite_id=id)
 
 
-@router.patch("/eval/items/{id}/review")
 @router.patch("/items/{id}/review")
 def review_item_endpoint(id: int, req: ReviewItemRequest, db: Session = Depends(get_db)):
     """Update item reviewed status. Allowed even when suite is frozen as reviewed is metadata."""
@@ -456,15 +481,19 @@ def review_item_endpoint(id: int, req: ReviewItemRequest, db: Session = Depends(
 def create_run_endpoint(
     req: CreateRunRequest,
     background_tasks: BackgroundTasks,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    suite = db.query(EvalSuite).filter(EvalSuite.id == req.suite_id).first()
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    suite = db.query(EvalSuite).filter(EvalSuite.id == req.suite_id, EvalSuite.tenant_id == tenant_id).first()
     if not suite:
         raise HTTPException(status_code=404, detail=f"EvalSuite {req.suite_id} not found.")
 
     run_name = req.name or f"Run: {req.variant.get('strategy', 'auto')} (top_k={req.variant.get('top_k', 5)})"
 
     run = EvalRun(
+        tenant_id=tenant_id,
         suite_id=req.suite_id,
         name=run_name,
         variant=safe_json(req.variant),
@@ -480,10 +509,11 @@ def create_run_endpoint(
     db.refresh(run)
 
     if req.wait:
-        execute_eval_run(db, run.id)
+        tracker = CallBudgetTracker(max_calls=req.max_llm_calls) if req.max_llm_calls is not None else None
+        execute_eval_run(db, run.id, budget_tracker=tracker)
         db.refresh(run)
     else:
-        background_tasks.add_task(run_evaluation_background, run.id)
+        background_tasks.add_task(run_evaluation_background, run.id, tenant_id, req.max_llm_calls)
 
     return {
         "id": run.id,
@@ -669,8 +699,11 @@ def export_run_csv_endpoint(id: int, db: Session = Depends(get_db)):
 def matrix_sweep_endpoint(
     req: MatrixRunRequest,
     background_tasks: BackgroundTasks,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
     runs = generate_matrix_runs(
         db=db,
         suite_id=req.suite_id,
@@ -685,7 +718,7 @@ def matrix_sweep_endpoint(
 
     if not req.wait:
         for r in runs:
-            background_tasks.add_task(run_evaluation_background, r.id)
+            background_tasks.add_task(run_evaluation_background, r.id, tenant_id, req.max_llm_calls)
 
     return {
         "suite_id": req.suite_id,
@@ -778,3 +811,57 @@ def get_report_markdown_endpoint(
 
     md_content = generate_markdown_scorecard(db, rids, split=split)
     return PlainTextResponse(md_content, media_type="text/markdown")
+
+
+@router.post("/suites/{suite_id}/draft", summary="Draft evaluation items from suite source chunks")
+def draft_eval_suite_items(
+    suite_id: int,
+    max_items: int = Query(10, ge=1, le=50),
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
+    """Generate draft unreviewed EvalItem rows from indexed chunks of the suite's sources."""
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    suite = db.query(EvalSuite).filter(EvalSuite.id == suite_id, EvalSuite.tenant_id == tenant_id).first()
+    if not suite:
+        raise HTTPException(status_code=404, detail=f"Suite {suite_id} not found.")
+    if is_suite_frozen(db, suite_id):
+        raise HTTPException(status_code=409, detail="Cannot draft items into a frozen evaluation suite.")
+
+    source_ids = list(suite.source_ids or [])
+    if not source_ids:
+        raise HTTPException(status_code=400, detail="Suite has no source_ids configured.")
+
+    chunks = (
+        db.query(Chunk)
+        .filter(Chunk.source_id.in_(source_ids))
+        .order_by(Chunk.id.asc())
+        .limit(max_items)
+        .all()
+    )
+    existing_count = db.query(EvalItem).filter(EvalItem.suite_id == suite_id).count()
+    created = []
+    for idx, ch in enumerate(chunks, start=1):
+        snippet = (ch.content or "").strip()
+        if not snippet:
+            continue
+        first_sentence = snippet.split(".")[0].strip()[:140]
+        if len(first_sentence) < 12:
+            continue
+        item = EvalItem(
+            tenant_id=tenant_id,
+            suite_id=suite_id,
+            position=existing_count + idx,
+            question=f"What does the source state regarding: {first_sentence[:80]}?",
+            item_type="answerable",
+            expected_route="semantic",
+            expected_evidence=[{"span": first_sentence, "source_id": ch.source_id}],
+            expected_facts=[first_sentence[:80]],
+            reviewed=False,
+        )
+        db.add(item)
+        created.append(item)
+
+    db.commit()
+    return {"suite_id": suite_id, "drafted_count": len(created)}

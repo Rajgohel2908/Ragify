@@ -24,7 +24,7 @@ import config
 from db import get_db, Assistant, AssistantSpace, ApiKey, ChatSession, QueryRecord, set_tenant_context
 from auth.keys import validate_api_key, hash_key
 from auth.scope import Scope
-from auth.atomic_limiter import check_rate_limit
+from auth.atomic_limiter import check_rate_limit, get_rate_limit_status, check_daily_rate_limit
 from generation.answer import execute_query
 
 router = APIRouter(prefix="/v1", tags=["public-chat"])
@@ -136,9 +136,19 @@ def _get_auth_header(request: Request, body_key: Optional[str] = None) -> str:
     return ""
 
 
+def _extract_client_ip(request: Request) -> str:
+    xff = request.headers.get("X-Forwarded-For") or request.headers.get("x-forwarded-for")
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown_ip"
+
+
 def _resolve_session_or_key(
     request: Request,
     db: Session,
+    check_limit: bool = True,
 ) -> Tuple[int, Optional[int], Optional[int]]:
     """
     Resolve client authentication from Bearer token or secret key.
@@ -154,8 +164,8 @@ def _resolve_session_or_key(
     # 1. If it's a secret key (locus_sk_)
     if token_str.startswith("locus_sk_"):
         key_record = validate_api_key(db, token_str, expected_kind="sk")
-        # Apply rate limiting
-        check_rate_limit(db, f"api_key:{key_record.id}", key_record.rate_limit_rpm)
+        if check_limit:
+            check_rate_limit(db, f"api_key:{key_record.id}", key_record.rate_limit_rpm)
         return key_record.tenant_id, key_record.id, None
 
     # 2. Block publishable key on /v1/chat
@@ -178,8 +188,8 @@ def _resolve_session_or_key(
     if exp < now:
         raise HTTPException(status_code=401, detail="Chat session token has expired")
 
-    # Rate limit by chat session
-    check_rate_limit(db, f"chat_session:{session_rec.id}", config.LOCUS_DEFAULT_RPM)
+    if check_limit:
+        check_rate_limit(db, f"chat_session:{session_rec.id}", config.LOCUS_DEFAULT_RPM)
     return session_rec.tenant_id, session_rec.api_key_id, session_rec.id
 
 
@@ -260,7 +270,10 @@ def chat_endpoint(
             detail="Assistant is private and cannot be accessed via publishable client session"
         )
 
-    # 2. LLM Tier Guard
+    # 2. Enforce assistant daily RPD limit and LLM Tier Guard
+    if assistant.rate_limit_rpd:
+        check_daily_rate_limit(db, f"assistant:{assistant.id}:rpd", assistant.rate_limit_rpd)
+
     target_model = assistant.model
     if config.LLM_TIER == "unpaid" and target_model != config.FREE_TIER_MODEL:
         target_model = config.FREE_TIER_MODEL
@@ -277,11 +290,20 @@ def chat_endpoint(
     # Bind Scope to assistant's spaces
     scope = Scope(tenant_id=tenant_id, space_ids=space_ids)
 
-    # Resolve sources bound to assistant's spaces
+    # Resolve sources bound to assistant's spaces, excluding private/user_scoped semantic tables
     source_ids = []
     if space_ids:
-        from db import SpaceSource
-        source_ids = [r[0] for r in db.query(SpaceSource.source_id).filter(SpaceSource.space_id.in_(space_ids), SpaceSource.tenant_id == tenant_id).all()]
+        from db import SpaceSource, SemanticTable
+        raw_sids = [r[0] for r in db.query(SpaceSource.source_id).filter(SpaceSource.space_id.in_(space_ids), SpaceSource.tenant_id == tenant_id).all()]
+        blocked_sids = {
+            r[0]
+            for r in db.query(SemanticTable.source_id).filter(
+                SemanticTable.tenant_id == tenant_id,
+                SemanticTable.source_id.isnot(None),
+                SemanticTable.access_class != "public",
+            ).all()
+        }
+        source_ids = [sid for sid in raw_sids if sid not in blocked_sids]
 
     # 3b. Conversational Greeting / Small-Talk Fast-Path
     greeting_reply = detect_conversational_intent(req.message, assistant.name)
@@ -313,6 +335,7 @@ def chat_endpoint(
         scope=scope,
         assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
         history=history_payload,
+        model_name=target_model,
     )
 
     # 5. Log to queries with tenant_id, space_id, assistant_id, api_key_id
@@ -334,7 +357,7 @@ def chat_endpoint(
     if req.stream:
         # SSE Streaming response
         def sse_generator():
-            full_answer = result.get("answer", "")
+            full_answer = result.get("answer") or ""
             # Chunk the answer into streamable tokens
             words = full_answer.split(" ")
             for i, w in enumerate(words):
@@ -373,10 +396,16 @@ def get_rate_limits(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """Return rate limit quota and remaining requests."""
-    tenant_id, api_key_id, session_id = _resolve_session_or_key(request, db)
-    key_or_session = f"api_key:{api_key_id}" if api_key_id else f"chat_session:{session_id}"
-    limit_info = check_rate_limit(db, key_or_session, config.LOCUS_DEFAULT_RPM)
+    """Return rate limit quota and remaining requests without consuming quota."""
+    tenant_id, api_key_id, session_id = _resolve_session_or_key(request, db, check_limit=False)
+    if session_id is not None:
+        key_or_session = f"chat_session:{session_id}"
+        limit_rpm = config.LOCUS_DEFAULT_RPM
+    else:
+        key_or_session = f"api_key:{api_key_id}"
+        key_rec = db.query(ApiKey).filter(ApiKey.id == api_key_id).first()
+        limit_rpm = key_rec.rate_limit_rpm if key_rec else config.LOCUS_DEFAULT_RPM
+    limit_info = get_rate_limit_status(db, key_or_session, limit_rpm)
     return {
         "limit_rpm": limit_info["limit"],
         "remaining_rpm": limit_info["remaining"],
@@ -409,11 +438,12 @@ def hosted_chat_endpoint(
     if not assistant:
         raise HTTPException(status_code=404, detail="Assistant not found or is private")
 
-    # 2. Rate limit by client IP and fingerprint
-    client_ip = request.client.host if request.client else "unknown_ip"
-    fp = req.fingerprint or "default"
-    bucket = f"hosted:{assistant.id}:{client_ip}:{fp}"
+    # 2. Rate limit by client IP (proxy-aware, ignoring attacker-controlled fingerprint) + daily RPD
+    client_ip = _extract_client_ip(request)
+    bucket = f"hosted:{assistant.id}:{client_ip}"
     check_rate_limit(db, bucket, config.LOCUS_HOSTED_RPM)
+    if assistant.rate_limit_rpd:
+        check_daily_rate_limit(db, f"assistant:{assistant.id}:rpd", assistant.rate_limit_rpd)
 
     # Set tenant context
     set_tenant_context(db, assistant.tenant_id)
@@ -448,18 +478,29 @@ def hosted_chat_endpoint(
             "model_used": target_model,
         }
 
-    # 5. Execute Scoped Query
+    # 5. Execute Scoped Query (exclude private/user_scoped semantic tables for anonymous hosted chat)
+    from db import SemanticTable
+    blocked_sids = {
+        r[0]
+        for r in db.query(SemanticTable.source_id).filter(
+            SemanticTable.tenant_id == assistant.tenant_id,
+            SemanticTable.source_id.isnot(None),
+            SemanticTable.access_class != "public",
+        ).all()
+    }
+    allowed_source_ids = [sid for sid in scope.resolve_allowed_source_ids(db) if sid not in blocked_sids]
     history_payload = [m.model_dump() for m in (req.history or [])]
     result = execute_query(
         db=db,
         question=req.message,
-        source_ids=[],
+        source_ids=allowed_source_ids,
         top_k=assistant.retrieval_k,
         min_score=assistant.min_score,
         strategy=assistant.strategy,
         scope=scope,
         assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
         history=history_payload,
+        model_name=target_model,
     )
 
     return {
