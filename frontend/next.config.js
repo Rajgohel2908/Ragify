@@ -36,11 +36,14 @@ const nextConfig = {
   },
   // Explicit proxy allowlist (never wide-open)
   async rewrites() {
-    const backendUrl = (
+    let backendUrl = (
       process.env.BACKEND_URL ||
       process.env.NEXT_PUBLIC_API_URL ||
       'http://127.0.0.1:8000'
-    ).replace(/\/+$/, '');
+    ).trim().replace(/\/+$/, '');
+    if (backendUrl && !/^https?:\/\//i.test(backendUrl)) {
+      backendUrl = `https://${backendUrl}`;
+    }
     return [
       // Auth routes - support both /api/v1/auth and /auth
       { source: '/api/v1/auth/:path*', destination: `${backendUrl}/api/v1/auth/:path*` },
