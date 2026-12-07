@@ -76,7 +76,8 @@ export function getCsrfToken(): string | null {
   return inMemoryCsrfToken || readCookie("ragify_csrf") || readCookie("locus_csrf");
 }
 
-export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+// Always use same-origin /api/* paths so Next.js rewrites proxy to BACKEND_URL with first-party cookies.
+export const API_BASE_URL = "";
 
 export function resolveApiUrl(input: RequestInfo | URL): RequestInfo | URL {
   if (typeof input !== "string" || !API_BASE_URL) {
