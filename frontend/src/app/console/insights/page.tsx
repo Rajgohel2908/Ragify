@@ -23,6 +23,9 @@ interface InsightsData {
   thread_count: number;
   top_questions: Array<{ question: string; count: number }>;
   knowledge_gaps: Array<{ id: number; question: string; created_at?: string }>;
+  clustered_gaps?: Array<{ topic: string; count: number; sample_questions: string[] }>;
+  feedback_summary?: { up_count: number; down_count: number; wrong_citation_count: number };
+  cost_and_latency?: { sql_fast_path_saved_calls: number; estimated_usd_saved: number; avg_latency_ms_by_route: Record<string, number> };
   recent_queries: Array<{ id: number; question: string; status: string; created_at?: string }>;
 }
 
@@ -190,6 +193,55 @@ export default function InsightsPage() {
               ))}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Clustered Gaps, Feedback & SQL Fast-Path Savings */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-3">
+          <h2 className="text-sm font-heading font-semibold text-fg">Topic-Clustered Gaps</h2>
+          {(stats.clustered_gaps || []).length === 0 ? (
+            <p className="text-xs text-subtle">No recurring gap topics yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {(stats.clustered_gaps || []).slice(0, 5).map((cg, idx) => (
+                <div key={idx} className="p-2.5 rounded-xl bg-slate border border-graphite text-xs flex items-center justify-between">
+                  <span className="font-mono text-primary">{cg.topic}</span>
+                  <span className="text-muted">{cg.count} question(s)</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-3">
+          <h2 className="text-sm font-heading font-semibold text-fg">End-User Feedback</h2>
+          <div className="grid grid-cols-3 gap-2 text-center text-xs">
+            <div className="p-3 rounded-xl bg-slate border border-graphite">
+              <div className="text-lg font-bold text-primary">{stats.feedback_summary?.up_count ?? 0}</div>
+              <div className="text-muted">Helpful</div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate border border-graphite">
+              <div className="text-lg font-bold text-red-400">{stats.feedback_summary?.down_count ?? 0}</div>
+              <div className="text-muted">Downvoted</div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate border border-graphite">
+              <div className="text-lg font-bold text-amber-400">{stats.feedback_summary?.wrong_citation_count ?? 0}</div>
+              <div className="text-muted">Bad Cite</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-3">
+          <h2 className="text-sm font-heading font-semibold text-fg">SQL Fast-Path Savings</h2>
+          <div className="p-3 rounded-xl bg-slate border border-graphite flex items-center justify-between text-xs">
+            <span className="text-muted">LLM Calls Saved (0-LLM SQL)</span>
+            <span className="text-base font-bold text-primary">{stats.cost_and_latency?.sql_fast_path_saved_calls ?? 0}</span>
+          </div>
+          <div className="p-3 rounded-xl bg-slate border border-graphite flex items-center justify-between text-xs">
+            <span className="text-muted">Estimated Cost Saved</span>
+            <span className="font-mono text-fg">${(stats.cost_and_latency?.estimated_usd_saved ?? 0).toFixed(4)}</span>
+          </div>
         </div>
       </div>
     </div>

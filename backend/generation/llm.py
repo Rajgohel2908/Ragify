@@ -6,10 +6,13 @@ Config-driven (no hardcoded model names in code), with exponential backoff retri
 Production client contains NO demo-specific or keyword-based canned answers.
 """
 
-from abc import ABC, abstractmethod
-from typing import Optional, List, Iterator
+import json
+import os
 import time
 import logging
+from abc import ABC, abstractmethod
+from typing import Optional, List, Iterator
+import httpx
 import config
 
 logger = logging.getLogger(__name__)
@@ -164,24 +167,210 @@ class FakeLLMClient(LLMClient):
         return self.response
 
 
+class OpenAILLMClient(LLMClient):
+    """OpenAI Chat Completions client over httpx with SSE streaming."""
+
+    def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None, timeout: Optional[int] = None):
+        self.api_key = (api_key if api_key is not None else os.getenv("OPENAI_API_KEY", "")).strip()
+        self.provider = "openai"
+        self.model_name = model_name or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        self.base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+        self.timeout = timeout or config.LLM_TIMEOUT
+        self.is_mock = False
+
+    def _require_key(self):
+        if not self.api_key:
+            raise LLMError("OPENAI_API_KEY is not configured.")
+
+    def generate(self, prompt: str) -> str:
+        self._require_key()
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                r = client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json={"model": self.model_name, "messages": [{"role": "user", "content": prompt}]},
+                )
+                r.raise_for_status()
+                data = r.json()
+                return data["choices"][0]["message"]["content"] or ""
+        except Exception as e:
+            raise LLMError(f"OpenAI generation failed: {e}")
+
+    def generate_stream(self, prompt: str) -> Iterator[str]:
+        self._require_key()
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json={"model": self.model_name, "messages": [{"role": "user", "content": prompt}], "stream": True},
+                ) as resp:
+                    resp.raise_for_status()
+                    for line in resp.iter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        payload = line[5:].strip()
+                        if payload == "[DONE]":
+                            break
+                        chunk = json.loads(payload)
+                        delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content")
+                        if delta:
+                            yield delta
+        except Exception as e:
+            raise LLMError(f"OpenAI streaming failed: {e}")
+
+
+class AnthropicLLMClient(LLMClient):
+    """Anthropic Messages API client over httpx with SSE streaming."""
+
+    def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None, timeout: Optional[int] = None):
+        self.api_key = (api_key if api_key is not None else os.getenv("ANTHROPIC_API_KEY", "")).strip()
+        self.provider = "anthropic"
+        self.model_name = model_name or os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest")
+        self.base_url = os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1").rstrip("/")
+        self.timeout = timeout or config.LLM_TIMEOUT
+        self.is_mock = False
+
+    def _headers(self) -> dict:
+        if not self.api_key:
+            raise LLMError("ANTHROPIC_API_KEY is not configured.")
+        return {
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+
+    def generate(self, prompt: str) -> str:
+        headers = self._headers()
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                r = client.post(
+                    f"{self.base_url}/messages",
+                    headers=headers,
+                    json={"model": self.model_name, "max_tokens": 1024, "messages": [{"role": "user", "content": prompt}]},
+                )
+                r.raise_for_status()
+                blocks = r.json().get("content") or []
+                return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+        except Exception as e:
+            raise LLMError(f"Anthropic generation failed: {e}")
+
+    def generate_stream(self, prompt: str) -> Iterator[str]:
+        headers = self._headers()
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                with client.stream(
+                    "POST",
+                    f"{self.base_url}/messages",
+                    headers=headers,
+                    json={"model": self.model_name, "max_tokens": 1024, "messages": [{"role": "user", "content": prompt}], "stream": True},
+                ) as resp:
+                    resp.raise_for_status()
+                    for line in resp.iter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        evt = json.loads(line[5:].strip())
+                        if evt.get("type") == "content_block_delta":
+                            txt = (evt.get("delta") or {}).get("text")
+                            if txt:
+                                yield txt
+        except Exception as e:
+            raise LLMError(f"Anthropic streaming failed: {e}")
+
+
+class OllamaLLMClient(LLMClient):
+    """Local Ollama client over httpx with NDJSON streaming."""
+
+    def __init__(self, model_name: Optional[str] = None, base_url: Optional[str] = None, timeout: Optional[int] = None):
+        raw_model = model_name or os.getenv("OLLAMA_MODEL", "llama3.1")
+        if raw_model.startswith("ollama/"):
+            raw_model = raw_model[len("ollama/"):]
+        self.model_name = raw_model
+        self.provider = "ollama"
+        self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")).rstrip("/")
+        self.timeout = timeout or config.LLM_TIMEOUT
+        self.is_mock = False
+
+    def generate(self, prompt: str) -> str:
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                r = client.post(
+                    f"{self.base_url}/api/generate",
+                    json={"model": self.model_name, "prompt": prompt, "stream": False},
+                )
+                r.raise_for_status()
+                return r.json().get("response", "")
+        except Exception as e:
+            raise LLMError(f"Ollama generation failed: {e}")
+
+    def generate_stream(self, prompt: str) -> Iterator[str]:
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                with client.stream(
+                    "POST",
+                    f"{self.base_url}/api/generate",
+                    json={"model": self.model_name, "prompt": prompt, "stream": True},
+                ) as resp:
+                    resp.raise_for_status()
+                    for line in resp.iter_lines():
+                        if not line:
+                            continue
+                        obj = json.loads(line)
+                        txt = obj.get("response")
+                        if txt:
+                            yield txt
+        except Exception as e:
+            raise LLMError(f"Ollama streaming failed: {e}")
+
+
+def infer_provider_from_model(model_name: Optional[str]) -> str:
+    m = (model_name or "").strip().lower()
+    if m.startswith(("gpt-", "o1-", "o3-", "o4-")):
+        return "openai"
+    if m.startswith("claude-"):
+        return "anthropic"
+    if m.startswith("ollama/"):
+        return "ollama"
+    if m.startswith("gemini-"):
+        return "gemini"
+    return (getattr(config, "LLM_PROVIDER", "gemini") or "gemini").strip().lower()
+
+
+def _build_provider_client(provider: str, model_name: Optional[str] = None) -> LLMClient:
+    p = provider.strip().lower()
+    if p == "openai":
+        return OpenAILLMClient(model_name=model_name)
+    if p == "anthropic":
+        return AnthropicLLMClient(model_name=model_name)
+    if p == "ollama":
+        return OllamaLLMClient(model_name=model_name)
+    if p == "mock":
+        from generation.mock_llm import MockLLMClient
+        return MockLLMClient()
+    return GeminiLLMClient(model_name=model_name)
+
+
 # Global client instance
 _llm_client_instance: Optional[LLMClient] = None
 
 
-def get_llm_client(model_name: Optional[str] = None) -> LLMClient:
-    """Return the global LLM client singleton, or a model-specific client when requested."""
+def get_llm_client(model_name: Optional[str] = None, provider: Optional[str] = None) -> LLMClient:
+    """Return the global LLM client singleton, or a provider/model-specific client."""
     global _llm_client_instance
     if _llm_client_instance is None:
-        if getattr(config, "LLM_PROVIDER", "gemini") == "mock":
-            from generation.mock_llm import MockLLMClient
-            _llm_client_instance = MockLLMClient()
-        else:
-            _llm_client_instance = GeminiLLMClient()
+        default_provider = getattr(config, "LLM_PROVIDER", "gemini")
+        _llm_client_instance = _build_provider_client(default_provider)
 
-    if model_name and not getattr(_llm_client_instance, "is_mock", False):
-        current_model = getattr(_llm_client_instance, "model_name", None)
-        if current_model != model_name and getattr(config, "LLM_PROVIDER", "gemini") != "mock":
-            return GeminiLLMClient(model_name=model_name)
+    if getattr(_llm_client_instance, "is_mock", False) or getattr(config, "LLM_PROVIDER", "gemini") == "mock":
+        return _llm_client_instance
+
+    target_provider = (provider or infer_provider_from_model(model_name)).lower()
+    current_provider = getattr(_llm_client_instance, "provider", "gemini").lower()
+    current_model = getattr(_llm_client_instance, "model_name", None)
+    if (model_name and current_model != model_name) or (provider and current_provider != target_provider) or (target_provider != current_provider):
+        return _build_provider_client(target_provider, model_name=model_name)
 
     return _llm_client_instance
 

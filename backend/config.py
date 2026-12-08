@@ -155,6 +155,15 @@ RAGIFY_SMTP_FROM: str = _env_str("RAGIFY_SMTP_FROM", "noreply@ragify.local", "LO
 # MFA TOTP secret encryption key (AES-GCM / Fernet)
 RAGIFY_MFA_ENCRYPTION_KEY: str = _env_str("RAGIFY_MFA_ENCRYPTION_KEY", "ragify_mfa_key_change_in_prod_32b!", "LOCUS_MFA_ENCRYPTION_KEY")
 
+# Supabase Storage configuration (optional; falls back to local UPLOAD_DIR when unset)
+SUPABASE_URL: str = _env_str("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SECRET_KEY: str = _env_str(
+    "SUPABASE_SECRET_KEY",
+    "",
+    legacy_name="SUPABASE_SERVICE_ROLE_KEY",
+).strip()
+SUPABASE_BUCKET: str = _env_str("SUPABASE_BUCKET", "ragify").strip()
+
 # Backward-compatible aliases (deprecated; use RAGIFY_* names)
 LOCUS_CHAT_SESSION_LIFETIME_SECS = RAGIFY_CHAT_SESSION_LIFETIME_SECS
 LOCUS_DEFAULT_RPM = RAGIFY_DEFAULT_RPM

@@ -21,11 +21,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 import config
-from db import get_db, Assistant, AssistantSpace, ApiKey, ChatSession, QueryRecord, set_tenant_context
+from db import get_db, Assistant, AssistantSpace, ApiKey, ChatSession, QueryRecord, QueryFeedback, RetrievalResult, Chunk, Source, set_tenant_context
 from auth.keys import validate_api_key, hash_key
 from auth.scope import Scope
 from auth.atomic_limiter import check_rate_limit, get_rate_limit_status, check_daily_rate_limit
-from generation.answer import execute_query
+from generation.answer import execute_query, execute_query_stream
 
 router = APIRouter(prefix="/v1", tags=["public-chat"])
 
@@ -50,6 +50,15 @@ class HostedChatRequest(BaseModel):
     message: str
     fingerprint: Optional[str] = None
     history: Optional[List[ChatMessage]] = Field(default_factory=list)
+    stream: Optional[bool] = False
+
+
+class FeedbackRequest(BaseModel):
+    query_id: Optional[int] = None
+    assistant_slug: Optional[str] = None
+    rating: str = Field(..., pattern="^(up|down)$")
+    reason: Optional[str] = None
+    comment: Optional[str] = Field(default=None, max_length=1000)
 
 
 TONE_INSTRUCTIONS = {
@@ -325,6 +334,40 @@ def chat_endpoint(
 
     # 4. Execute Scoped Query
     history_payload = [m.model_dump() for m in (req.history or [])]
+    if req.stream:
+        def sse_generator():
+            final_res = {}
+            for evt in execute_query_stream(
+                db=db,
+                question=req.message,
+                source_ids=source_ids,
+                top_k=assistant.retrieval_k,
+                min_score=assistant.min_score,
+                strategy=assistant.strategy,
+                scope=scope,
+                assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
+                history=history_payload,
+                model_name=target_model,
+            ):
+                if evt["type"] == "delta":
+                    yield f"data: {json.dumps({'delta': evt['delta']})}\n\n"
+                elif evt["type"] == "done":
+                    final_res = evt["result"]
+            try:
+                primary_space_id = space_ids[0] if space_ids else None
+                q_rec = db.query(QueryRecord).filter(QueryRecord.id == final_res.get("query_id")).first()
+                if q_rec:
+                    q_rec.space_id = primary_space_id
+                    q_rec.assistant_id = assistant.id
+                    q_rec.api_key_id = api_key_id
+                    db.commit()
+            except Exception:
+                db.rollback()
+            yield f"data: {json.dumps({'query_id': final_res.get('query_id'), 'citations': final_res.get('citations', []), 'claim_grounding': final_res.get('claim_grounding', []), 'status': final_res.get('status', 'answered'), 'model_used': target_model})}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(sse_generator(), media_type="text/event-stream")
+
     result = execute_query(
         db=db,
         question=req.message,
@@ -354,30 +397,11 @@ def chat_endpoint(
     except Exception:
         db.rollback()
 
-    if req.stream:
-        # SSE Streaming response
-        def sse_generator():
-            full_answer = result.get("answer") or ""
-            # Chunk the answer into streamable tokens
-            words = full_answer.split(" ")
-            for i, w in enumerate(words):
-                token = w + (" " if i < len(words) - 1 else "")
-                data = json.dumps({"delta": token})
-                yield f"data: {data}\n\n"
-            # Final event with citations
-            final_data = json.dumps({
-                "citations": result.get("citations", []),
-                "status": result.get("status", "answered"),
-                "model_used": target_model,
-            })
-            yield f"data: {final_data}\n\n"
-            yield "data: [DONE]\n\n"
-
-        return StreamingResponse(sse_generator(), media_type="text/event-stream")
-
     return {
+        "query_id": result.get("query_id"),
         "answer": result.get("answer"),
         "citations": result.get("citations", []),
+        "claim_grounding": result.get("claim_grounding", []),
         "status": result.get("status"),
         "assistant": {
             "id": assistant.id,
@@ -490,6 +514,30 @@ def hosted_chat_endpoint(
     }
     allowed_source_ids = [sid for sid in scope.resolve_allowed_source_ids(db) if sid not in blocked_sids]
     history_payload = [m.model_dump() for m in (req.history or [])]
+    if req.stream:
+        def sse_hosted():
+            final_res = {}
+            for evt in execute_query_stream(
+                db=db,
+                question=req.message,
+                source_ids=allowed_source_ids,
+                top_k=assistant.retrieval_k,
+                min_score=assistant.min_score,
+                strategy=assistant.strategy,
+                scope=scope,
+                assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
+                history=history_payload,
+                model_name=target_model,
+            ):
+                if evt["type"] == "delta":
+                    yield f"data: {json.dumps({'delta': evt['delta']})}\n\n"
+                elif evt["type"] == "done":
+                    final_res = evt["result"]
+            yield f"data: {json.dumps({'query_id': final_res.get('query_id'), 'citations': final_res.get('citations', []), 'claim_grounding': final_res.get('claim_grounding', []), 'status': final_res.get('status', 'answered'), 'assistant': {'name': assistant.name, 'slug': assistant.slug, 'description': assistant.description}, 'model_used': target_model})}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(sse_hosted(), media_type="text/event-stream")
+
     result = execute_query(
         db=db,
         question=req.message,
@@ -504,8 +552,10 @@ def hosted_chat_endpoint(
     )
 
     return {
+        "query_id": result.get("query_id"),
         "answer": result.get("answer"),
         "citations": result.get("citations", []),
+        "claim_grounding": result.get("claim_grounding", []),
         "status": result.get("status"),
         "assistant": {
             "name": assistant.name,
@@ -513,4 +563,81 @@ def hosted_chat_endpoint(
             "description": assistant.description,
         },
         "model_used": target_model,
+    }
+
+
+@router.post("/feedback", summary="Submit thumbs up/down or wrong-citation feedback")
+def submit_public_feedback(
+    req: FeedbackRequest,
+    db: Session = Depends(get_db),
+):
+    tenant_id = 1
+    assistant_id = None
+    if req.assistant_slug:
+        asst = db.query(Assistant).filter(Assistant.slug == req.assistant_slug, Assistant.is_public == True).first()
+        if asst:
+            tenant_id = asst.tenant_id
+            assistant_id = asst.id
+    set_tenant_context(db, tenant_id)
+    if req.query_id is not None:
+        q = db.query(QueryRecord).filter(QueryRecord.id == req.query_id).first()
+        if q:
+            tenant_id = q.tenant_id
+            assistant_id = assistant_id or q.assistant_id
+            set_tenant_context(db, tenant_id)
+
+    fb = QueryFeedback(
+        tenant_id=tenant_id,
+        query_id=req.query_id,
+        assistant_id=assistant_id,
+        rating=req.rating,
+        reason=req.reason,
+        comment=req.comment,
+    )
+    db.add(fb)
+    db.commit()
+    db.refresh(fb)
+    return {"id": fb.id, "status": "recorded"}
+
+
+@router.get("/hosted/{slug}/explain/{query_id}", summary="Public simplified explanation for a hosted query")
+def explain_hosted_query(
+    slug: str,
+    query_id: int,
+    db: Session = Depends(get_db),
+):
+    assistant = db.query(Assistant).filter(Assistant.slug == slug, Assistant.is_public == True).first()
+    if not assistant:
+        raise HTTPException(status_code=404, detail="Assistant not found or is private")
+    set_tenant_context(db, assistant.tenant_id)
+    q = db.query(QueryRecord).filter(QueryRecord.id == query_id, QueryRecord.tenant_id == assistant.tenant_id).first()
+    if not q:
+        raise HTTPException(status_code=404, detail="Query not found")
+
+    rows = (
+        db.query(RetrievalResult, Chunk, Source)
+        .join(Chunk, Chunk.id == RetrievalResult.chunk_id)
+        .join(Source, Source.id == Chunk.source_id)
+        .filter(RetrievalResult.query_id == q.id, RetrievalResult.cited == True)
+        .order_by(RetrievalResult.rank.asc())
+        .all()
+    )
+    evidence = []
+    for rr, ch, src in rows:
+        meta = ch.metadata_ or {}
+        evidence.append({
+            "chunk_id": ch.id,
+            "source_name": src.name,
+            "page_number": meta.get("page_number"),
+            "row_index": meta.get("row_index"),
+            "score": round(float(rr.score or 0.0), 4),
+            "excerpt": (ch.content or "")[:240],
+        })
+    return {
+        "query_id": q.id,
+        "route": q.route,
+        "answer_type": q.answer_type,
+        "status": q.status,
+        "claim_grounding": (q.route_info or {}).get("claim_grounding", []),
+        "evidence": evidence,
     }

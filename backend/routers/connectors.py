@@ -382,7 +382,8 @@ def test_existing_connector(
         nonce=bytes(connector.secret_nonce),
     )
 
-    impl = PostgresConnector()
+    from connectors.registry import get_connector_impl
+    impl = get_connector_impl(connector.type)
     return impl.test_connection(connector.config, {"password": password})
 
 
@@ -433,7 +434,8 @@ def discover_catalog(
         nonce=bytes(connector.secret_nonce),
     )
 
-    impl = PostgresConnector()
+    from connectors.registry import get_connector_impl
+    impl = get_connector_impl(connector.type)
     return impl.discover(connector.config, {"password": password})
 
 

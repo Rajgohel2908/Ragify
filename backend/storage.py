@@ -1,0 +1,83 @@
+"""
+storage.py — Document storage helper for Supabase Storage (with local disk fallback).
+
+Uses Supabase Storage REST API via httpx when SUPABASE_URL, SUPABASE_SECRET_KEY,
+and SUPABASE_BUCKET are configured. Otherwise, uploads remain on local UPLOAD_DIR.
+"""
+
+import logging
+from typing import Optional
+
+import httpx
+
+import config
+
+logger = logging.getLogger(__name__)
+
+_UPLOAD_TIMEOUT_SECS = 30.0
+
+
+def is_supabase_storage_configured() -> bool:
+    """Return True when Supabase Storage URL, secret key, and bucket are all set."""
+    return bool(config.SUPABASE_URL and config.SUPABASE_SECRET_KEY and config.SUPABASE_BUCKET)
+
+
+def build_object_key(tenant_id: int, disk_filename: str) -> str:
+    """Build a tenant-scoped object key using the server-generated UUID filename."""
+    clean_name = disk_filename.lstrip("/")
+    return f"tenants/{tenant_id}/{clean_name}"
+
+
+def _auth_headers(content_type: Optional[str] = None) -> dict:
+    headers = {
+        "Authorization": f"Bearer {config.SUPABASE_SECRET_KEY}",
+        "apikey": config.SUPABASE_SECRET_KEY,
+    }
+    if content_type:
+        headers["Content-Type"] = content_type
+    return headers
+
+
+def upload_to_supabase(
+    object_key: str,
+    content: bytes,
+    content_type: str = "application/octet-stream",
+) -> str:
+    """
+    Upload raw bytes to Supabase Storage and return the stored object key.
+    Raises RuntimeError on HTTP or network failure.
+    """
+    url = f"{config.SUPABASE_URL}/storage/v1/object/{config.SUPABASE_BUCKET}/{object_key}"
+    headers = _auth_headers(content_type)
+    headers["x-upsert"] = "true"
+
+    try:
+        resp = httpx.post(url, content=content, headers=headers, timeout=_UPLOAD_TIMEOUT_SECS)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Supabase Storage upload request failed: {exc}") from exc
+
+    if resp.status_code not in (200, 201):
+        raise RuntimeError(
+            f"Supabase Storage upload failed ({resp.status_code}): {resp.text[:300]}"
+        )
+
+    return object_key
+
+
+def delete_from_supabase(object_key: str) -> None:
+    """Best-effort delete of an object from Supabase Storage."""
+    if not is_supabase_storage_configured():
+        return
+
+    url = f"{config.SUPABASE_URL}/storage/v1/object/{config.SUPABASE_BUCKET}/{object_key}"
+    try:
+        resp = httpx.delete(url, headers=_auth_headers(), timeout=_UPLOAD_TIMEOUT_SECS)
+        if resp.status_code not in (200, 204, 404):
+            logger.warning(
+                "Supabase Storage delete returned %s for %s: %s",
+                resp.status_code,
+                object_key,
+                resp.text[:200],
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("Supabase Storage delete failed for %s: %s", object_key, exc)

@@ -10,9 +10,11 @@ Endpoints:
 - POST   /workspace-chat/threads/{thread_id}/messages — Send message, run scoped RAG with memory, persist both turns
 """
 
+import json
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -21,7 +23,7 @@ import config
 from db import get_db, ChatThread, ChatMessage, Source, SpaceSource, safe_json
 from auth.dependencies import get_current_auth, AuthContext
 from auth.scope import Scope
-from generation.answer import execute_query
+from generation.answer import execute_query, execute_query_stream
 from routers.public_chat import detect_conversational_intent
 
 router = APIRouter(prefix="/workspace-chat", tags=["workspace-chat"])
@@ -43,6 +45,7 @@ class ThreadUpdateRequest(BaseModel):
 
 class SendMessageRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
+    stream: Optional[bool] = False
 
 
 def _auto_title(text: str) -> str:
@@ -356,6 +359,70 @@ def send_thread_message(
         }
 
     # 5. Execute scoped RAG + structured routing with conversation memory
+    if req.stream:
+        def sse_workspace():
+            final_res = {}
+            for evt in execute_query_stream(
+                db=db,
+                question=user_text,
+                source_ids=source_ids,
+                top_k=config.TOP_K,
+                min_score=config.MIN_SCORE,
+                strategy="auto",
+                scope=scope,
+                history=history_turns,
+            ):
+                if evt["type"] == "delta":
+                    yield f"data: {json.dumps({'delta': evt['delta']})}\n\n"
+                elif evt["type"] == "done":
+                    final_res = evt["result"]
+
+            ans_status = final_res.get("status", "answered")
+            ans_text = final_res.get("answer")
+            if not ans_text:
+                ans_text = (
+                    "I couldn't find enough grounded evidence in the selected documents to answer that accurately."
+                    if ans_status == "insufficient_evidence"
+                    else "I encountered an error generating an answer. Please try again."
+                )
+            citations = safe_json(final_res.get("citations") or [])
+            assistant_msg = ChatMessage(
+                thread_id=thread.id,
+                role="assistant",
+                content=ans_text,
+                citations=citations,
+                status=ans_status,
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(assistant_msg)
+            thread.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(user_msg)
+            db.refresh(assistant_msg)
+            payload = {
+                "thread_title": thread.title,
+                "user_message": {
+                    "id": user_msg.id,
+                    "role": "user",
+                    "content": user_msg.content,
+                    "created_at": user_msg.created_at.isoformat(),
+                },
+                "assistant_message": {
+                    "id": assistant_msg.id,
+                    "role": "assistant",
+                    "content": assistant_msg.content,
+                    "citations": citations,
+                    "claim_grounding": final_res.get("claim_grounding", []),
+                    "query_id": final_res.get("query_id"),
+                    "status": ans_status,
+                    "created_at": assistant_msg.created_at.isoformat(),
+                },
+            }
+            yield f"data: {json.dumps(payload)}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(sse_workspace(), media_type="text/event-stream")
+
     result = execute_query(
         db=db,
         question=user_text,

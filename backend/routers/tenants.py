@@ -16,7 +16,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy.orm import Session
 
 import config
-from db import get_db, EmailToken, Membership, Tenant, User, set_tenant_context
+from db import get_db, EmailToken, Membership, Tenant, User, TenantWebhook, set_tenant_context
 from auth.audit import log_auth_event
 from auth.dependencies import AuthContext, get_current_auth, require_role
 from auth.mailer import get_mailer
@@ -198,3 +198,97 @@ def delete_tenant(
 
     clear_auth_cookies(response, is_secure=(request.url.scheme == "https"))
     return {"status": "deleted", "tenant_id": tenant_id}
+
+
+class WebhookCreateRequest(BaseModel):
+    url: str
+    events: list[str] = ["sync_failed", "knowledge_gap_spike"]
+
+
+def dispatch_tenant_webhooks(db: Session, tenant_id: int, event: str, payload: dict) -> int:
+    """Best-effort dispatch to enabled tenant webhooks subscribed to `event`."""
+    import httpx
+    from crawler.ssrf_guard import validate_url
+
+    hooks = (
+        db.query(TenantWebhook)
+        .filter(TenantWebhook.tenant_id == tenant_id, TenantWebhook.enabled == True)
+        .all()
+    )
+    sent = 0
+    for h in hooks:
+        ev_list = h.events or []
+        if ev_list and event not in ev_list and "*" not in ev_list:
+            continue
+        try:
+            validate_url(h.url)
+            with httpx.Client(timeout=5.0) as client:
+                client.post(h.url, json={"event": event, "tenant_id": tenant_id, "payload": payload})
+            sent += 1
+        except Exception:
+            pass
+    return sent
+
+
+@router.get("/{tenant_id}/webhooks")
+def list_tenant_webhooks(
+    tenant_id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    rows = db.query(TenantWebhook).filter(TenantWebhook.tenant_id == tenant_id).order_by(TenantWebhook.id.desc()).all()
+    return [
+        {
+            "id": w.id,
+            "url": w.url,
+            "events": w.events or [],
+            "enabled": w.enabled,
+            "created_at": w.created_at.isoformat() if w.created_at else None,
+        }
+        for w in rows
+    ]
+
+
+@router.post("/{tenant_id}/webhooks", status_code=status.HTTP_201_CREATED)
+def create_tenant_webhook(
+    tenant_id: int,
+    req: WebhookCreateRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    from crawler.ssrf_guard import validate_url
+    try:
+        validate_url(req.url.strip())
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    hook = TenantWebhook(
+        tenant_id=tenant_id,
+        url=req.url.strip(),
+        events=req.events or ["*"],
+        enabled=True,
+    )
+    db.add(hook)
+    db.commit()
+    db.refresh(hook)
+    return {"id": hook.id, "url": hook.url, "events": hook.events, "enabled": hook.enabled}
+
+
+@router.delete("/{tenant_id}/webhooks/{webhook_id}", status_code=status.HTTP_200_OK)
+def delete_tenant_webhook(
+    tenant_id: int,
+    webhook_id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    hook = db.query(TenantWebhook).filter(TenantWebhook.id == webhook_id, TenantWebhook.tenant_id == tenant_id).first()
+    if not hook:
+        raise HTTPException(status_code=404, detail="Webhook not found")
+    db.delete(hook)
+    db.commit()
+    return {"deleted": True, "id": webhook_id}

@@ -66,6 +66,12 @@ from parsers.image_parser import parse_image
 from profiler.structured_profiler   import profile_structured
 from profiler.unstructured_profiler import profile_unstructured
 from profiler.text_quality import compute_content_hash, run_all_checks
+from storage import (
+    build_object_key,
+    delete_from_supabase,
+    is_supabase_storage_configured,
+    upload_to_supabase,
+)
 
 # Phase 2 routers
 from routers.ingest    import router as ingest_router
@@ -294,12 +300,18 @@ def startup():
 
     UPLOAD_DIR.mkdir(exist_ok=True)
     skip_init = os.getenv("SKIP_INIT_DB", "0").strip().lower() in ("1", "true", "yes")
-    if not skip_init and config.IS_PRODUCTION:
+    if not skip_init:
         try:
             from db import engine
-            from sqlalchemy import inspect as _sqla_inspect
+            from sqlalchemy import inspect as _sqla_inspect, text as _sqla_text
             if _sqla_inspect(engine).has_table("tenants"):
-                skip_init = True
+                if config.IS_PRODUCTION:
+                    skip_init = True
+                elif engine.dialect.name == "postgresql":
+                    with engine.connect() as _conn:
+                        is_super = _conn.execute(_sqla_text("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")).scalar()
+                        if not is_super:
+                            skip_init = True
         except Exception:
             pass
     if not skip_init:
@@ -708,45 +720,71 @@ async def upload_file(
             detail="Failed to parse uploaded file: corrupt or invalid file format.",
         )
 
+    # ── 4b. Upload to Supabase Storage when configured (remove local temp file) ─
+    storage_key = None
+    if is_supabase_storage_configured():
+        storage_key = build_object_key(tenant_id, disk_filename)
+        try:
+            upload_to_supabase(
+                storage_key,
+                contents,
+                content_type=file.content_type or "application/octet-stream",
+            )
+        except Exception as e:
+            logger.error("Supabase Storage upload failed for %s: %s", cleaned_filename, e)
+            disk_path.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=502,
+                detail="Failed to store document in Supabase Storage.",
+            )
+        disk_path.unlink(missing_ok=True)
+
     # ── 5. Save to DB (Phase 1) ───────────────────────────────────────────────
-    file_record = FileRecord(tenant_id=tenant_id, filename=cleaned_filename, format=fmt)
-    db.add(file_record)
-    db.flush()
-
-    safe_report = safe_json(quality_report)
-    report_record = QualityReport(tenant_id=tenant_id, file_id=file_record.id, report=safe_report)
-    db.add(report_record)
-    db.flush()
-
-    # ── 6. Persist content (Phase 2 backfill) ─────────────────────────────────
-    source_id = None
     try:
-        if fmt in ("csv", "xlsx"):
-            source_id = _persist_structured(db, file_record.id, cleaned_filename, df, tenant_id=tenant_id)
-        elif fmt == "pdf":
-            source_id = _persist_pdf(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
-        elif fmt in ("docx", "txt"):
-            source_id = _persist_docx(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
-        elif fmt == "image":
-            source_id = _persist_image(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
+        file_record = FileRecord(tenant_id=tenant_id, filename=cleaned_filename, format=fmt)
+        db.add(file_record)
+        db.flush()
 
-        if source_id:
-            from db import Space, SpaceSource
-            space = db.query(Space).filter(Space.tenant_id == tenant_id).first()
-            if space:
-                existing_ss = db.query(SpaceSource).filter(
-                    SpaceSource.tenant_id == tenant_id,
-                    SpaceSource.space_id == space.id,
-                    SpaceSource.source_id == source_id,
-                ).first()
-                if not existing_ss:
-                    db.add(SpaceSource(tenant_id=tenant_id, space_id=space.id, source_id=source_id))
-    except Exception as e:
-        # Phase 2 persistence failure must NOT break the Phase 1 response
-        print(f"[WARN] Phase 2 content persistence failed: {e}")
+        safe_report = safe_json(quality_report)
+        report_record = QualityReport(tenant_id=tenant_id, file_id=file_record.id, report=safe_report)
+        db.add(report_record)
+        db.flush()
 
-    db.commit()
-    db.refresh(file_record)
+        # ── 6. Persist content (Phase 2 backfill) ─────────────────────────────
+        source_id = None
+        try:
+            with db.begin_nested():
+                if fmt in ("csv", "xlsx"):
+                    source_id = _persist_structured(db, file_record.id, cleaned_filename, df, tenant_id=tenant_id)
+                elif fmt == "pdf":
+                    source_id = _persist_pdf(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
+                elif fmt in ("docx", "txt"):
+                    source_id = _persist_docx(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
+                elif fmt == "image":
+                    source_id = _persist_image(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
+
+                if source_id:
+                    from db import Space, SpaceSource
+                    space = db.query(Space).filter(Space.tenant_id == tenant_id).first()
+                    if space:
+                        existing_ss = db.query(SpaceSource).filter(
+                            SpaceSource.tenant_id == tenant_id,
+                            SpaceSource.space_id == space.id,
+                            SpaceSource.source_id == source_id,
+                        ).first()
+                        if not existing_ss:
+                            db.add(SpaceSource(tenant_id=tenant_id, space_id=space.id, source_id=source_id))
+        except Exception as e:
+            # Phase 2 persistence failure must NOT break the Phase 1 response
+            print(f"[WARN] Phase 2 content persistence failed: {e}")
+
+        db.commit()
+        db.refresh(file_record)
+    except Exception:
+        db.rollback()
+        if storage_key:
+            delete_from_supabase(storage_key)
+        raise
 
     # ── 7. Return (source_id added; all Phase 1 fields kept) ─────────────────
     return JSONResponse({

@@ -391,6 +391,43 @@ def source_quality(
             ),
         })
 
+    # ── Contradiction / numeric divergence detection across documents ──────────
+    import re as _re
+    contradictions = []
+    if len(docs) >= 2:
+        doc_sigs = []
+        for d in docs[:60]:
+            txt = (d.content or "")[:2000]
+            words = set(w for w in _re.findall(r"[a-z]{4,}", txt.lower()))
+            nums = set(_re.findall(r"\$?\b\d+(?:[.,]\d+)?%?", txt))
+            if words and nums:
+                doc_sigs.append((d, words, nums))
+        for i in range(len(doc_sigs)):
+            for j in range(i + 1, len(doc_sigs)):
+                d1, w1, n1 = doc_sigs[i]
+                d2, w2, n2 = doc_sigs[j]
+                jac = len(w1 & w2) / max(1, len(w1 | w2))
+                if jac >= 0.35 and n1 != n2 and len(n1 ^ n2) > 0:
+                    contradictions.append({
+                        "doc_a_id": d1.id,
+                        "doc_b_id": d2.id,
+                        "doc_a_title": d1.title,
+                        "doc_b_title": d2.title,
+                        "topic_similarity": round(jac, 2),
+                        "numbers_a": sorted(n1)[:5],
+                        "numbers_b": sorted(n2)[:5],
+                    })
+                    if len(contradictions) >= 10:
+                        break
+            if len(contradictions) >= 10:
+                break
+
+    if contradictions:
+        issues.append({
+            "severity": "warning",
+            "message": f"[Heuristic] {len(contradictions)} potential numeric/staleness contradiction(s) detected across similar documents.",
+        })
+
     return {
         "source_id":              source_id,
         "heuristics_note":        (
@@ -403,6 +440,7 @@ def source_quality(
         "freshness_distribution": freshness_dist,
         "short_documents":        short_docs,
         "injection_suspects":     injection_docs,
+        "contradictions":         contradictions,
         "issues":                 issues,
     }
 
@@ -670,3 +708,73 @@ def refresh_url_source(
     )
     db.commit()
     return {"source_id": source_id, "changed": True, "new_version": new_ver, "content_hash": new_hash}
+
+
+@router.post(
+    "/sources/{source_id}/diff-check",
+    summary="Replay recent queries against previous vs latest index run to detect regressions",
+)
+def diff_check_source(
+    source_id: int,
+    limit: int = 10,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
+    """Compare retrieval & evidence gate outcomes between the two latest completed IndexRuns."""
+    from db import QueryRecord
+    from retrieval.pipeline import execute_pipeline
+
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
+
+    runs = (
+        db.query(IndexRun)
+        .filter(IndexRun.source_id == source_id, IndexRun.status == "completed")
+        .order_by(IndexRun.id.desc())
+        .limit(2)
+        .all()
+    )
+    if len(runs) < 2:
+        return {"source_id": source_id, "comparable": False, "reason": "Need at least 2 completed index runs to compare.", "diffs": []}
+
+    new_run, old_run = runs[0], runs[1]
+    recent_qs = (
+        db.query(QueryRecord)
+        .filter(QueryRecord.tenant_id == tenant_id)
+        .order_by(QueryRecord.id.desc())
+        .limit(50)
+        .all()
+    )
+    matched_qs = [q for q in recent_qs if source_id in (q.source_ids or [])][: max(1, min(limit, 20))]
+
+    diffs = []
+    regressions = 0
+    for q in matched_qs:
+        old_chunks, old_ev, _, _ = execute_pipeline(db=db, question=q.question, source_ids=[source_id], index_run_id=old_run.id, strategy="dense", top_k=5)
+        new_chunks, new_ev, _, _ = execute_pipeline(db=db, question=q.question, source_ids=[source_id], index_run_id=new_run.id, strategy="dense", top_k=5)
+        old_pass = bool(old_ev.get("passed"))
+        new_pass = bool(new_ev.get("passed"))
+        if old_pass and not new_pass:
+            regressions += 1
+        diffs.append({
+            "query_id": q.id,
+            "question": q.question,
+            "old_passed": old_pass,
+            "new_passed": new_pass,
+            "old_top_score": old_chunks[0]["score"] if old_chunks else 0.0,
+            "new_top_score": new_chunks[0]["score"] if new_chunks else 0.0,
+            "regressed": (old_pass and not new_pass),
+        })
+
+    return {
+        "source_id": source_id,
+        "comparable": True,
+        "old_run_id": old_run.id,
+        "new_run_id": new_run.id,
+        "checked_queries": len(diffs),
+        "regressions": regressions,
+        "diffs": diffs,
+    }

@@ -54,6 +54,7 @@ STRUCTURED_ORDER = [
     "drop_exact_duplicates",
     "quarantine_missing_identifier",
     "flag_outliers",
+    "redact_pii",
 ]
 
 UNSTRUCTURED_ORDER = [
@@ -294,7 +295,18 @@ def _apply_structured_proposal(working: List[Dict], kind: str, params: Dict):
 
     col = params.get("column")
 
-    if kind == "trim_whitespace" and col:
+    if kind == "redact_pii" and col:
+        email_re = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+        phone_re = re.compile(r"(?<!\d)(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?!\d)")
+        ssn_re = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+        for w in working:
+            if w["_status"] != "active":
+                continue
+            val = w["data"].get(col)
+            if isinstance(val, str):
+                w["data"][col] = email_re.sub("[REDACTED_EMAIL]", ssn_re.sub("[REDACTED_SSN]", phone_re.sub("[REDACTED_PHONE]", val)))
+
+    elif kind == "trim_whitespace" and col:
         for w in working:
             if w["_status"] != "active":
                 continue

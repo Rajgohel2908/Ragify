@@ -93,6 +93,40 @@ def generate_structured_proposals(
     proposals += _propose_quarantine_missing_identifier(df, rec_ids, roles)
     proposals += _propose_flag_outliers(df, rec_ids, roles)
     proposals += _propose_missing_value_policy(df, roles)
+    proposals += _propose_redact_pii(df, rec_ids)
+    return proposals
+
+
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?!\d)")
+_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+
+
+def _propose_redact_pii(df: pd.DataFrame, rec_ids: List[int]) -> List[Dict]:
+    """Detect emails, phone numbers, and SSNs in text columns and propose masking."""
+    proposals = []
+    for col in df.columns:
+        series = df[col]
+        if series.dtype != object:
+            continue
+        vals = series.dropna().astype(str)
+        examples = []
+        hit_count = 0
+        for v in vals:
+            masked = _EMAIL_RE.sub("[REDACTED_EMAIL]", _SSN_RE.sub("[REDACTED_SSN]", _PHONE_RE.sub("[REDACTED_PHONE]", v)))
+            if masked != v:
+                hit_count += 1
+                if len(examples) < 3:
+                    examples.append({"before": v[:80], "after": masked[:80]})
+        if hit_count > 0:
+            proposals.append({
+                "kind": "redact_pii",
+                "target": str(col),
+                "severity": "warning",
+                "description": f"Column '{col}' contains {hit_count} row(s) with email/phone/SSN patterns. Propose masking PII.",
+                "impact": {"rows_affected": hit_count, "examples": _examples(examples)},
+                "params": {"column": str(col)},
+            })
     return proposals
 
 

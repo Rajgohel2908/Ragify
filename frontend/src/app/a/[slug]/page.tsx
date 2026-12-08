@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { useParams } from "next/navigation";
-import { Send, Loader2, AlertCircle, Sparkles, BookOpen } from "lucide-react";
+import { Send, Loader2, AlertCircle, Sparkles, BookOpen, ThumbsUp, ThumbsDown, Square, HelpCircle } from "lucide-react";
 import ChatMarkdownRenderer from "@/components/ChatMarkdownRenderer";
 import { RagifyMark } from "@/components/RagifyLogo";
 import CitationDrawer, { CitationData } from "@/components/CitationDrawer";
@@ -10,7 +10,10 @@ import CitationDrawer, { CitationData } from "@/components/CitationDrawer";
 interface Message {
   role: "user" | "assistant";
   content: string;
+  query_id?: number;
   citations?: Array<{ chunk_id: number; title?: string; score?: number }>;
+  claim_grounding?: Array<{ sentence: string; supported: boolean }>;
+  feedback?: "up" | "down";
   model_used?: string;
 }
 
@@ -31,6 +34,7 @@ export default function HostedChatPage() {
   const [streamingIdx, setStreamingIdx] = useState<number | null>(null);
   const [rateLimitBanner, setRateLimitBanner] = useState<string | null>(null);
   const [activeCitation, setActiveCitation] = useState<CitationData | null>(null);
+  const [explainInfo, setExplainInfo] = useState<any | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -51,9 +55,38 @@ export default function HostedChatPage() {
     scrollToBottom();
   }, [messages, loading]);
 
+  const sendFeedback = async (idx: number, rating: "up" | "down") => {
+    const m = messages[idx];
+    setMessages((prev) => prev.map((item, i) => (i === idx ? { ...item, feedback: rating } : item)));
+    try {
+      await fetch("/api/v1/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query_id: m?.query_id ?? null,
+          assistant_slug: slug,
+          rating,
+          reason: rating === "down" ? "inaccurate" : undefined,
+        }),
+      });
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleExplain = async (queryId?: number) => {
+    if (!queryId) return;
+    try {
+      const res = await fetch(`/api/v1/hosted/${encodeURIComponent(slug)}/explain/${queryId}`);
+      if (res.ok) setExplainInfo(await res.json());
+    } catch {
+      // ignore
+    }
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || loading) return;
+    if (!input.trim() || loading || streamingIdx !== null) return;
 
     const userMsg = input.trim();
     setInput("");
@@ -73,6 +106,7 @@ export default function HostedChatPage() {
         body: JSON.stringify({
           message: userMsg,
           history: newMessages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+          stream: true,
         }),
         signal: controller.signal,
       });
@@ -108,47 +142,78 @@ export default function HostedChatPage() {
         return;
       }
 
-      const data = await res.json();
-      if (data.assistant?.name) {
-        setAssistantName(data.assistant.name);
-      }
-      if (data.assistant?.description) {
-        setDescription(data.assistant.description);
-      }
-
-      const fullAnswer =
-        data.answer || "No grounded answer could be generated from available evidence.";
+      const contentType = res.headers.get("content-type") || "";
       const targetIdx = newMessages.length;
 
-      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: "",
-          citations: data.citations || [],
-          model_used: data.model_used,
-        },
-      ]);
-      setLoading(false);
-      setStreamingIdx(targetIdx);
+      if (contentType.includes("text/event-stream") && res.body) {
+        setMessages((prev) => [...prev, { role: "assistant", content: "", citations: [] }]);
+        setLoading(false);
+        setStreamingIdx(targetIdx);
 
-      let cursor = 0;
-      const step = Math.max(8, Math.ceil(fullAnswer.length / 18));
-      streamTimerRef.current = setInterval(() => {
-        cursor = Math.min(fullAnswer.length, cursor + step);
-        const slice = fullAnswer.slice(0, cursor);
-        setMessages((prev) =>
-          prev.map((m, i) => (i === targetIdx ? { ...m, content: slice } : m))
-        );
-        if (cursor >= fullAnswer.length) {
-          if (streamTimerRef.current) {
-            clearInterval(streamTimerRef.current);
-            streamTimerRef.current = null;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let accText = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            const raw = line.slice(6).trim();
+            if (!raw || raw === "[DONE]") continue;
+            try {
+              const evt = JSON.parse(raw);
+              if (evt.delta) {
+                accText += evt.delta;
+                const snap = accText;
+                setMessages((prev) => prev.map((m, i) => (i === targetIdx ? { ...m, content: snap } : m)));
+              } else if (evt.status !== undefined || evt.citations !== undefined) {
+                if (evt.assistant?.name) setAssistantName(evt.assistant.name);
+                if (evt.assistant?.description) setDescription(evt.assistant.description);
+                const finalText = accText || "No grounded answer could be generated from available evidence.";
+                setMessages((prev) =>
+                  prev.map((m, i) =>
+                    i === targetIdx
+                      ? {
+                          ...m,
+                          content: finalText,
+                          query_id: evt.query_id,
+                          citations: evt.citations || [],
+                          claim_grounding: evt.claim_grounding || [],
+                          model_used: evt.model_used,
+                        }
+                      : m
+                  )
+                );
+              }
+            } catch {
+              // ignore malformed SSE line
+            }
           }
-          setStreamingIdx(null);
         }
-      }, 8);
+        setStreamingIdx(null);
+      } else {
+        const data = await res.json();
+        if (data.assistant?.name) setAssistantName(data.assistant.name);
+        if (data.assistant?.description) setDescription(data.assistant.description);
+        const fullAnswer = data.answer || "No grounded answer could be generated from available evidence.";
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            content: fullAnswer,
+            query_id: data.query_id,
+            citations: data.citations || [],
+            claim_grounding: data.claim_grounding || [],
+            model_used: data.model_used,
+          },
+        ]);
+        setLoading(false);
+      }
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -247,6 +312,42 @@ export default function HostedChatPage() {
                   ))}
                 </div>
               )}
+
+              {/* Feedback & Explain controls */}
+              {msg.role === "assistant" && idx > 0 && streamingIdx !== idx && (
+                <div className="mt-2 pt-2 border-t border-graphite/50 flex items-center justify-between gap-2 text-[11px] text-subtle">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => sendFeedback(idx, "up")}
+                      className={`p-1 rounded hover:bg-slate ${msg.feedback === "up" ? "text-primary" : ""}`}
+                      title="Helpful answer"
+                    >
+                      <ThumbsUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sendFeedback(idx, "down")}
+                      className={`p-1 rounded hover:bg-slate ${msg.feedback === "down" ? "text-red-400" : ""}`}
+                      title="Inaccurate or wrong citation"
+                    >
+                      <ThumbsDown className="w-3.5 h-3.5" />
+                    </button>
+                    {msg.claim_grounding && msg.claim_grounding.some((g) => !g.supported) && (
+                      <span className="text-[10px] text-amber-400 ml-1">Partial grounding</span>
+                    )}
+                  </div>
+                  {msg.query_id && (
+                    <button
+                      type="button"
+                      onClick={() => handleExplain(msg.query_id)}
+                      className="inline-flex items-center gap-1 text-[10px] text-muted hover:text-primary"
+                    >
+                      <HelpCircle className="w-3 h-3" /> Explain
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -275,13 +376,28 @@ export default function HostedChatPage() {
             className="flex-1 bg-transparent px-3 py-1.5 text-sm text-fg placeholder-faint focus:outline-none"
             disabled={loading}
           />
-          <button
-            type="submit"
-            disabled={loading || !input.trim()}
-            className="w-9 h-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-          </button>
+          {(loading || streamingIdx !== null) ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (abortRef.current) abortRef.current.abort();
+                setLoading(false);
+                setStreamingIdx(null);
+              }}
+              className="w-9 h-9 rounded-lg bg-red-500/20 text-red-400 border border-red-500/40 flex items-center justify-center hover:bg-red-500/30 transition-colors shrink-0"
+              title="Stop generating"
+            >
+              <Square className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim()}
+              className="w-9 h-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          )}
         </form>
         <div className="max-w-3xl mx-auto flex items-center justify-center gap-1.5 mt-2">
           <RagifyMark size={14} className="opacity-70" />
@@ -292,6 +408,25 @@ export default function HostedChatPage() {
       </footer>
 
       <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />
+      {explainInfo && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setExplainInfo(null)}>
+          <div className="bg-carbon border border-graphite rounded-2xl max-w-lg w-full p-5 space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-graphite pb-2">
+              <h3 className="font-heading font-semibold text-fg">How this answer was grounded</h3>
+              <button type="button" onClick={() => setExplainInfo(null)} className="text-muted hover:text-fg">Close</button>
+            </div>
+            <div className="text-muted">Route: <span className="text-fg font-mono">{explainInfo.route || "rag"}</span> &bull; Type: <span className="text-fg font-mono">{explainInfo.answer_type}</span></div>
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {(explainInfo.evidence || []).map((ev: any, i: number) => (
+                <div key={i} className="p-2.5 rounded-xl bg-slate border border-graphite space-y-1">
+                  <div className="font-mono text-primary">{ev.source_name}{ev.page_number ? ` (p.${ev.page_number})` : ""} &bull; score {ev.score}</div>
+                  <div className="text-fg/80">{ev.excerpt}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

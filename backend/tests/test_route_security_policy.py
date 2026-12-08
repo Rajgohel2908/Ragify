@@ -43,6 +43,8 @@ PUBLIC_ROUTE_ALLOWLIST: Set[Tuple[str, str, str]] = {
     ("POST", "/v1/chat", "Public chat endpoint authenticating via Bearer chat session token or locus_sk_"),
     ("GET", "/v1/limits", "Public rate limit query authenticating via Bearer chat session token or locus_sk_"),
     ("POST", "/v1/hosted/{slug}/chat", "Public hosted assistant chat endpoint (IP rate-limited, public assistants only)"),
+    ("POST", "/v1/feedback", "Public feedback submission endpoint for hosted and public chat answers"),
+    ("GET", "/v1/hosted/{slug}/explain/{query_id}", "Public simplified explanation endpoint for public assistants only"),
 }
 
 # Functions / callables recognized as authenticating a route

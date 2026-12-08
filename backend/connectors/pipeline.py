@@ -76,15 +76,17 @@ def run_connector_sync(
         db.commit()
         raise ValueError(sync_run.error)
 
-    if connector.type != "postgres":
-        error_msg = f"Unsupported connector type: {connector.type}"
+    try:
+        from .registry import get_connector_impl
+        impl = get_connector_impl(connector.type)
+    except ValueError as e:
+        error_msg = str(e)
         sync_run.status = "failed"
         sync_run.error = error_msg
         sync_run.finished_at = datetime.now(timezone.utc)
         db.commit()
         raise ValueError(error_msg)
 
-    impl = PostgresConnector()
     cfg = connector.config or {}
     selected_tables: List[str] = cfg.get("selected_tables") or cfg.get("tables") or []
 
@@ -327,6 +329,12 @@ def run_connector_sync(
         )
         db.add(audit)
         db.commit()
+        try:
+            from routers.tenants import dispatch_tenant_webhooks
+            dispatch_tenant_webhooks(db, tenant_id, "sync_failed", {"connector_id": connector.id, "error": str(e)})
+        except Exception:
+            pass
+        db.commit()
 
         return sync_run, total_stats
 
@@ -346,5 +354,11 @@ def run_connector_sync(
             details={"sync_run_id": sync_run.id, "error": str(e)},
         )
         db.add(audit)
+        db.commit()
+        try:
+            from routers.tenants import dispatch_tenant_webhooks
+            dispatch_tenant_webhooks(db, tenant_id, "sync_failed", {"connector_id": connector.id, "error": str(e)})
+        except Exception:
+            pass
         db.commit()
         raise

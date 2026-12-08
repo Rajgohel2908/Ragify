@@ -12,14 +12,15 @@ Phase 5:
 - Preserves exact Phase 4 dense baseline behavior when no new parameters are passed.
 """
 
-from typing import List, Dict, Any, Optional, Set
+from typing import List, Dict, Any, Optional, Set, Iterator
+import math
 import re
 import time
 import logging
 from sqlalchemy.orm import Session
 
 import config
-from db import QueryRecord, RetrievalResult, PipelineConfig, safe_json
+from db import QueryRecord, RetrievalResult, PipelineConfig, SemanticCacheEntry, safe_json
 from indexing.embedder import Embedder, get_embedder
 from retrieval.dense import retrieve_dense
 from retrieval.filters import RetrievalFilters
@@ -700,6 +701,61 @@ def execute_query(
 
     # 1. Pipeline retrieval (contextualize follow-up queries using recent history)
     search_question = contextualize_search_query(question, history)
+    if search_question != question:
+        route_info_dict["rewritten_question"] = search_question
+
+    # 1b. Semantic Answer Cache lookup (only when no history/filters and not mock)
+    cache_q_vec: Optional[List[float]] = None
+    cache_scope_key = ",".join(str(s) for s in sorted(source_ids or []))
+    if not history and (filters is None or filters.is_empty()) and not getattr(llm, "is_mock", False):
+        cached, cache_q_vec = _lookup_semantic_cache(
+            db=db,
+            tenant_id=q_tenant_id,
+            scope_key=cache_scope_key,
+            question=search_question,
+            embedder=embedder,
+            source_ids=source_ids or [],
+        )
+        if cached is not None:
+            t_total = round((time.perf_counter() - t_start) * 1000, 2)
+            q_rec = QueryRecord(
+                tenant_id=q_tenant_id,
+                question=question,
+                source_ids=source_ids or [],
+                index_run_ids=[],
+                top_k=k,
+                min_score=threshold,
+                strategy="cache",
+                filters={},
+                route=route_name,
+                route_info=safe_json({"cache_hit": True, "cached_id": cached.id}),
+                answer_type=cached.answer_type or "generated",
+                status="answered",
+                answer=cached.answer,
+                latency_ms={"total": t_total, "generate": 0.0},
+                pipeline_config_id=pipeline_config_id,
+                space_id=getattr(scope, "space_id", None) if scope else None,
+                assistant_id=getattr(scope, "assistant_id", None) if scope else None,
+                api_key_id=getattr(scope, "api_key_id", None) if scope else None,
+            )
+            db.add(q_rec)
+            db.commit()
+            db.refresh(q_rec)
+            return {
+                "query_id": q_rec.id,
+                "status": "answered",
+                "answer": cached.answer,
+                "answer_type": cached.answer_type or "generated",
+                "citations": cached.citations or [],
+                "invalid_citations": [],
+                "claim_grounding": [],
+                "retrieved": [],
+                "evidence": {"passed": True, "cache_hit": True},
+                "config": {"strategy": "cache", "top_k": k, "min_score": threshold},
+                "pipeline_config_id": pipeline_config_id,
+                "latency_ms": {"total": t_total, "generate": 0.0},
+                "llm": {"provider": "cache", "model": "semantic-cache", "mock": False},
+            }
     retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
         db=db,
         question=search_question,
@@ -890,12 +946,31 @@ def execute_query(
             if not answer.startswith("[MOCK]"):
                 answer = f"[MOCK] {answer}"
 
+        claim_grounding = verify_answer_claims(answer or "", prompt_chunks)
+        route_info_dict["claim_grounding"] = claim_grounding
+
+        if status == "answered" and not is_mock and not history and (filters is None or filters.is_empty()):
+            _store_semantic_cache(
+                db=db,
+                tenant_id=q_tenant_id,
+                scope_key=cache_scope_key,
+                run_ids=resolved_run_ids,
+                question=search_question,
+                q_vec=cache_q_vec,
+                embedder=embedder,
+                answer=answer or "",
+                citations=valid_citations,
+                route=route_name,
+                answer_type=answer_type,
+            )
+
     except LLMError as e:
         t_gen_end = time.perf_counter()
         gen_ms = round((t_gen_end - t_gen_start) * 1000, 2)
         logger.error(f"LLM call failed: {e}")
         status = "llm_error"
         answer = None
+        claim_grounding = []
 
     t_total = time.perf_counter() - t_start
     latency_ms = {
@@ -958,6 +1033,7 @@ def execute_query(
         "answer_type": answer_type,
         "citations": valid_citations,
         "invalid_citations": invalid_citations,
+        "claim_grounding": claim_grounding,
         "retrieved": [
             {
                 "rank": c["rank"],
@@ -991,3 +1067,290 @@ def execute_query(
     if route_decision:
         resp["route"] = route_decision.model_dump()
     return resp
+
+
+def verify_answer_claims(answer: str, chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Sentence-level grounding check against cited chunks using normalized token & number overlap.
+    """
+    if not answer or not chunks:
+        return []
+    chunk_map = {int(c["chunk_id"]): (c.get("content") or "").lower() for c in chunks if "chunk_id" in c}
+    all_chunk_ids = list(chunk_map.keys())
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", answer.strip()) if len(s.strip()) > 12]
+    out: List[Dict[str, Any]] = []
+    for sent in sentences[:20]:
+        cited = [int(m) for m in re.findall(r"\[(\d+)\]", sent) if int(m) in chunk_map]
+        target_ids = cited or all_chunk_ids
+        words = [w for w in re.findall(r"[a-z0-9]{3,}", sent.lower()) if w not in ("the", "and", "for", "that", "with", "from", "this", "are", "was", "were")]
+        nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", sent))
+        matched_ids: List[int] = []
+        for cid in target_ids:
+            ctext = chunk_map.get(cid, "")
+            if not ctext:
+                continue
+            overlap = sum(1 for w in words if w in ctext) / max(1, len(words))
+            num_ok = True if not nums else any(n in ctext for n in nums)
+            if (overlap >= 0.25 or len(words) == 0) and num_ok:
+                matched_ids.append(cid)
+        out.append({
+            "sentence": sent,
+            "cited_ids": cited,
+            "supported": len(matched_ids) > 0,
+            "matched_chunk_ids": matched_ids,
+        })
+    return out
+
+
+def _cosine_sim(a: List[float], b: List[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return (dot / (na * nb)) if (na > 0 and nb > 0) else 0.0
+
+
+def _active_index_version_key(db: Session, source_ids: List[int]) -> str:
+    if not source_ids:
+        return "none"
+    from db import IndexRun
+    runs = (
+        db.query(IndexRun.source_id, IndexRun.id)
+        .filter(IndexRun.source_id.in_(source_ids), IndexRun.status == "completed")
+        .order_by(IndexRun.id.desc())
+        .all()
+    )
+    latest = {}
+    for sid, rid in runs:
+        if sid not in latest:
+            latest[sid] = rid
+    return ",".join(f"{sid}:{latest.get(sid, 0)}" for sid in sorted(source_ids))
+
+
+def _lookup_semantic_cache(
+    db: Session,
+    tenant_id: int,
+    scope_key: str,
+    question: str,
+    embedder: Embedder,
+    source_ids: List[int],
+    threshold: float = 0.96,
+):
+    try:
+        idx_key = _active_index_version_key(db, source_ids)
+        rows = (
+            db.query(SemanticCacheEntry)
+            .filter(
+                SemanticCacheEntry.tenant_id == tenant_id,
+                SemanticCacheEntry.scope_key == scope_key,
+                SemanticCacheEntry.index_version_key == idx_key,
+            )
+            .order_by(SemanticCacheEntry.id.desc())
+            .limit(100)
+            .all()
+        )
+        if not rows:
+            return None, None
+        q_vec = embedder.embed_query(question)
+        best_row = None
+        best_sim = 0.0
+        for r in rows:
+            sim = _cosine_sim(q_vec, r.question_embedding or [])
+            if sim >= threshold and sim > best_sim:
+                best_sim = sim
+                best_row = r
+        return best_row, q_vec
+    except Exception:
+        return None, None
+
+
+def _store_semantic_cache(
+    db: Session,
+    tenant_id: int,
+    scope_key: str,
+    run_ids: List[int],
+    question: str,
+    q_vec: Optional[List[float]],
+    embedder: Embedder,
+    answer: str,
+    citations: List[Dict[str, Any]],
+    route: str,
+    answer_type: str,
+) -> None:
+    try:
+        vec = q_vec if q_vec is not None else embedder.embed_query(question)
+        idx_key = ",".join(str(r) for r in sorted(run_ids or [])) or "none"
+        entry = SemanticCacheEntry(
+            tenant_id=tenant_id,
+            scope_key=scope_key,
+            index_version_key=idx_key,
+            question=question,
+            question_embedding=vec,
+            answer=answer,
+            citations=safe_json(citations),
+            route=route,
+            answer_type=answer_type,
+        )
+        db.add(entry)
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
+def execute_query_stream(
+    db: Session,
+    question: str,
+    source_ids: Optional[List[int]] = None,
+    top_k: Optional[int] = None,
+    min_score: Optional[float] = None,
+    strategy: str = "dense",
+    scope: Optional[Any] = None,
+    assistant_guidelines: Optional[str] = None,
+    history: Optional[List[Dict[str, Any]]] = None,
+    model_name: Optional[str] = None,
+    llm_client: Optional[LLMClient] = None,
+    embedder: Optional[Embedder] = None,
+) -> Iterator[Dict[str, Any]]:
+    """
+    Stream RAG tokens via llm.generate_stream() for SSE endpoints.
+    Yields {"type": "delta", "delta": str} events followed by {"type": "done", "result": dict}.
+    """
+    t_start = time.perf_counter()
+    q_tenant_id = getattr(scope, "tenant_id", None) or 1
+    if scope is not None and hasattr(scope, "resolve_allowed_source_ids"):
+        allowed_sids = set(scope.resolve_allowed_source_ids(db))
+        source_ids = [sid for sid in source_ids if sid in allowed_sids] if source_ids else sorted(allowed_sids)
+
+    k = top_k if top_k is not None else config.TOP_K
+    threshold = min_score if min_score is not None else config.MIN_SCORE
+    embedder = embedder or get_embedder()
+    llm = llm_client or get_llm_client(model_name=model_name)
+
+    # Check structured route or non-RAG fast paths via execute_query
+    if strategy == "auto":
+        ctx = build_schema_context(db=db, source_ids=source_ids)
+        feats = extract_features(question, ctx)
+        decision = decide_route(feats, availability={"cross_encoder_available": True})
+        if decision.route == "structured":
+            res = execute_query(
+                db=db, question=question, source_ids=source_ids, top_k=k, min_score=threshold,
+                strategy=strategy, scope=scope, assistant_guidelines=assistant_guidelines,
+                history=history, model_name=model_name, llm_client=llm, embedder=embedder,
+            )
+            if res.get("answer"):
+                yield {"type": "delta", "delta": res["answer"]}
+            yield {"type": "done", "result": res}
+            return
+        strategy = decision.strategy
+
+    search_question = contextualize_search_query(question, history)
+    retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
+        db=db, question=search_question, source_ids=source_ids, strategy=strategy,
+        top_k=k, min_score=threshold, embedder=embedder, scope=scope,
+    )
+
+    if not evidence.get("passed", False):
+        res = execute_query(
+            db=db, question=question, source_ids=source_ids, top_k=k, min_score=threshold,
+            strategy=strategy, scope=scope, assistant_guidelines=assistant_guidelines,
+            history=history, model_name=model_name, llm_client=llm, embedder=embedder,
+        )
+        yield {"type": "done", "result": res}
+        return
+
+    prompt_chunks = retrieved_chunks[:k]
+    for c in prompt_chunks:
+        c["used_in_prompt"] = True
+    enrich_chunks_with_neighbor_context(db, prompt_chunks)
+    prompt = build_rag_prompt(question, prompt_chunks, assistant_guidelines=assistant_guidelines, history=history)
+
+    t_gen_start = time.perf_counter()
+    parts: List[str] = []
+    status = "answered"
+    valid_citations: List[Dict[str, Any]] = []
+    invalid_citations: List[int] = []
+    valid_ids: Set[int] = set()
+    claim_grounding: List[Dict[str, Any]] = []
+    answer: Optional[str] = None
+
+    try:
+        for delta in llm.generate_stream(prompt):
+            if delta:
+                parts.append(delta)
+                yield {"type": "delta", "delta": delta}
+        raw_answer = strip_leading_greeting("".join(parts))
+        cit_info = parse_and_validate_citations(raw_answer, prompt_chunks)
+        valid_citations = cit_info["valid_citations"]
+        valid_ids = cit_info["valid_ids"]
+        invalid_citations = cit_info["invalid_citations"]
+        answer = raw_answer
+        status = "unverified" if (not valid_citations or invalid_citations) else "answered"
+        claim_grounding = verify_answer_claims(answer, prompt_chunks)
+    except LLMError as e:
+        logger.error("Streaming LLM call failed: %s", e)
+        status = "llm_error"
+        answer = None
+
+    gen_ms = round((time.perf_counter() - t_gen_start) * 1000, 2)
+    t_total = round((time.perf_counter() - t_start) * 1000, 2)
+    latency_ms = {
+        "filter": stage_latencies.get("filter", 0.0),
+        "dense": stage_latencies.get("dense", 0.0),
+        "lexical": stage_latencies.get("lexical", 0.0),
+        "fuse": stage_latencies.get("fuse", 0.0),
+        "rerank": stage_latencies.get("rerank", 0.0),
+        "generate": gen_ms,
+        "total": t_total,
+    }
+    route_info_dict = {"claim_grounding": claim_grounding}
+    if search_question != question:
+        route_info_dict["rewritten_question"] = search_question
+
+    q_record = QueryRecord(
+        tenant_id=q_tenant_id,
+        question=question,
+        source_ids=source_ids or [],
+        index_run_ids=resolved_run_ids,
+        top_k=k,
+        min_score=threshold,
+        strategy=strategy,
+        filters={},
+        route="rag",
+        route_info=safe_json(route_info_dict),
+        answer_type="generated",
+        status=status,
+        answer=answer,
+        latency_ms=safe_json(latency_ms),
+        space_id=getattr(scope, "space_id", None) if scope else None,
+        assistant_id=getattr(scope, "assistant_id", None) if scope else None,
+        api_key_id=getattr(scope, "api_key_id", None) if scope else None,
+    )
+    db.add(q_record)
+    db.flush()
+    for c in retrieved_chunks:
+        db.add(RetrievalResult(
+            tenant_id=q_tenant_id,
+            query_id=q_record.id,
+            chunk_id=c["chunk_id"],
+            rank=c["rank"],
+            score=c["score"],
+            used_in_prompt=c.get("used_in_prompt", False),
+            cited=(c["chunk_id"] in valid_ids),
+            signals=safe_json(c.get("signals", {})),
+        ))
+    db.commit()
+
+    yield {
+        "type": "done",
+        "result": {
+            "query_id": q_record.id,
+            "status": status,
+            "answer": answer,
+            "answer_type": "generated",
+            "citations": valid_citations,
+            "invalid_citations": invalid_citations,
+            "claim_grounding": claim_grounding,
+            "latency_ms": latency_ms,
+        },
+    }

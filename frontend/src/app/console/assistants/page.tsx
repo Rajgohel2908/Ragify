@@ -727,6 +727,10 @@ export default function AssistantsPage() {
                       >
                         <option value="gemini-3.5-flash-lite">Gemini Flash Lite (Fastest &amp; Most Cost-Effective)</option>
                         <option value="gemini-3.5-pro">Gemini Pro (Advanced Synthesis &amp; Multi-Step Reasoning)</option>
+                        <option value="gpt-4o-mini">OpenAI GPT-4o Mini</option>
+                        <option value="gpt-4o">OpenAI GPT-4o</option>
+                        <option value="claude-3-5-sonnet-latest">Anthropic Claude 3.5 Sonnet</option>
+                        <option value="ollama/llama3.1">Ollama Llama 3.1 (Local)</option>
                       </select>
                     </div>
 
@@ -1550,6 +1554,10 @@ export default function AssistantsPage() {
                 >
                   <option value="gemini-3.5-flash-lite">Gemini Flash Lite</option>
                   <option value="gemini-3.5-pro">Gemini Pro</option>
+                  <option value="gpt-4o-mini">OpenAI GPT-4o Mini</option>
+                  <option value="gpt-4o">OpenAI GPT-4o</option>
+                  <option value="claude-3-5-sonnet-latest">Anthropic Claude 3.5 Sonnet</option>
+                  <option value="ollama/llama3.1">Ollama Llama 3.1 (Local)</option>
                 </select>
               </div>
             </div>

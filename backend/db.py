@@ -889,6 +889,50 @@ class Metric(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class QueryFeedback(Base):
+    """End-user thumbs up/down and citation flag feedback on generated answers."""
+    __tablename__ = "query_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    query_id = Column(Integer, ForeignKey("queries.id", ondelete="SET NULL"), nullable=True, index=True)
+    assistant_id = Column(Integer, ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True, index=True)
+    rating = Column(Text, nullable=False)  # up | down
+    reason = Column(Text, nullable=True)   # wrong_citation | inaccurate | incomplete | other
+    comment = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class SemanticCacheEntry(Base):
+    """Semantic answer cache keyed by tenant, scope, and active index runs."""
+    __tablename__ = "semantic_cache"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    scope_key = Column(Text, nullable=False, index=True)
+    index_version_key = Column(Text, nullable=False, index=True)
+    question = Column(Text, nullable=False)
+    question_embedding = Column(JSONB, nullable=False)
+    answer = Column(Text, nullable=False)
+    citations = Column(JSONB, nullable=False, default=list)
+    route = Column(Text, nullable=True)
+    answer_type = Column(Text, nullable=False, default="generated")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class TenantWebhook(Base):
+    """Tenant webhook subscriptions for sync failures and knowledge-gap alerts."""
+    __tablename__ = "tenant_webhooks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    url = Column(Text, nullable=False)
+    events = Column(JSONB, nullable=False, default=list)
+    secret_hint = Column(Text, nullable=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 # ── Init ──────────────────────────────────────────────────────────────────────
 
 def init_db():
@@ -922,6 +966,7 @@ def init_db():
         "010_phase7_1.sql", "011_phase8_1.sql", "012_auth.sql", "013_tenants_rls.sql",
         "014_spaces_assistants_keys.sql", "015_connectors_vault.sql",
         "016_semantic_layer.sql", "017_chat_threads_rls.sql",
+        "018_product_features.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():

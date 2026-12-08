@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from db import get_db, set_tenant_context, QueryRecord, RetrievalResult, Chunk
+from db import get_db, set_tenant_context, QueryRecord, RetrievalResult, Chunk, QueryFeedback
 from auth.dependencies import AuthContext, get_current_auth
 from auth.scope import Scope
 from retrieval.filters import RetrievalFilters
@@ -462,3 +462,37 @@ def list_queries(
         }
         for q in queries
     ]
+
+
+class WorkspaceFeedbackRequest(BaseModel):
+    rating: str
+    reason: Optional[str] = None
+    comment: Optional[str] = None
+
+
+@router.post("/queries/{query_id}/feedback", summary="Submit workspace feedback on a query answer")
+def submit_workspace_feedback(
+    query_id: int,
+    req: WorkspaceFeedbackRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    if req.rating not in ("up", "down"):
+        raise HTTPException(status_code=400, detail="rating must be 'up' or 'down'")
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+    q = db.query(QueryRecord).filter(QueryRecord.id == query_id, QueryRecord.tenant_id == tenant_id).first()
+    if not q:
+        raise HTTPException(status_code=404, detail=f"Query {query_id} not found.")
+    fb = QueryFeedback(
+        tenant_id=tenant_id,
+        query_id=q.id,
+        assistant_id=q.assistant_id,
+        rating=req.rating,
+        reason=req.reason,
+        comment=req.comment,
+    )
+    db.add(fb)
+    db.commit()
+    db.refresh(fb)
+    return {"id": fb.id, "query_id": q.id, "rating": fb.rating}
