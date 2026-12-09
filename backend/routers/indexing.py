@@ -27,7 +27,7 @@ import logging
 logger = logging.getLogger(__name__)
 from auth.dependencies import AuthContext, get_current_auth, require_role, require_tenant
 from indexing.chunker import chunk_active_source_content
-from indexing.embedder import get_embedder
+from indexing.embedder import get_embedder, release_embedder_model
 
 router = APIRouter()
 
@@ -38,9 +38,77 @@ _PROCESS_STARTED_AT = datetime.utcnow()
 _ACTIVE_RUN_IDS: set = set()
 _ACTIVE_RUNS_LOCK = threading.Lock()
 
-INDEX_BATCH_SIZE = 16
-DOC_STREAM_BATCH = 5
+INDEX_BATCH_SIZE = 8
+DOC_STREAM_BATCH = 2
 REC_STREAM_BATCH = 100
+
+
+def _trim_memory() -> None:
+    """Collect Python garbage and ask Linux glibc to release freed heap pages to the OS."""
+    gc.collect()
+    if os.name == "posix":
+        try:
+            import ctypes
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
+
+
+def _get_process_rss_mb() -> float:
+    """Return current process RSS in MB without requiring external dependencies."""
+    if os.name == "posix":
+        try:
+            with open("/proc/self/status", "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        kb = float(line.split()[1])
+                        return kb / 1024.0
+        except Exception:
+            pass
+    try:
+        import psutil
+        return float(psutil.Process(os.getpid()).memory_info().rss) / (1024.0 * 1024.0)
+    except Exception:
+        pass
+    try:
+        import resource
+        max_rss = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        # Linux reports KB; macOS reports bytes.
+        return max_rss / (1024.0 * 1024.0) if max_rss > 10_000_000 else max_rss / 1024.0
+    except Exception:
+        return 0.0
+
+
+def _flush_log_handlers() -> None:
+    for h in logging.getLogger().handlers:
+        try:
+            h.flush()
+        except Exception:
+            pass
+    for h in logger.handlers:
+        try:
+            h.flush()
+        except Exception:
+            pass
+
+
+def _log_memory(
+    stage: str,
+    *,
+    run_id: int,
+    source_id: int,
+    pages: int = 0,
+    chunks: int = 0,
+    batch: int = 0,
+) -> float:
+    """Emit a flushed structured RSS memory log without document contents or secrets."""
+    rss_mb = _get_process_rss_mb()
+    logger.info(
+        "Indexing memory [stage=%s, run_id=%s, source_id=%s, rss_mb=%.1f, pages=%d, chunks=%d, batch=%d]",
+        stage, run_id, source_id, rss_mb, pages, chunks, batch,
+    )
+    _flush_log_handlers()
+    return rss_mb
 
 
 class IndexRequest(BaseModel):
@@ -132,6 +200,7 @@ def _flush_chunk_batch(
     batch: List[dict],
     total_chunks_so_far: int,
     started: datetime,
+    batch_num: int = 1,
 ) -> None:
     """Embed and persist one bounded batch of chunks, updating run progress."""
     if not batch:
@@ -147,14 +216,17 @@ def _flush_chunk_batch(
         raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
 
     texts = [c["content"] for c in batch]
+    _log_memory("before_embed_batch", run_id=run_id, source_id=source_id, chunks=total_chunks_so_far, batch=batch_num)
     logger.info(
-        "Embedding batch started (run_id=%s, source_id=%s, batch_size=%d, total_after=%d)",
-        run_id, source_id, len(texts), total_chunks_so_far,
+        "Embedding batch started (run_id=%s, source_id=%s, batch=%d, batch_size=%d, total_after=%d)",
+        run_id, source_id, batch_num, len(texts), total_chunks_so_far,
     )
     embeddings = embedder.embed_documents(texts)
+    del texts
+    _log_memory("after_embed_batch", run_id=run_id, source_id=source_id, chunks=total_chunks_so_far, batch=batch_num)
     logger.info(
-        "Embedding batch completed (run_id=%s, source_id=%s, batch_size=%d)",
-        run_id, source_id, len(embeddings),
+        "Embedding batch completed (run_id=%s, source_id=%s, batch=%d, batch_size=%d)",
+        run_id, source_id, batch_num, len(embeddings),
     )
 
     added_chunks = []
@@ -174,6 +246,7 @@ def _flush_chunk_batch(
         )
         db.add(ch)
         added_chunks.append(ch)
+    del embeddings
     db.flush()
     updated = (
         db.query(IndexRun)
@@ -185,15 +258,17 @@ def _flush_chunk_batch(
         raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
     db.commit()
     logger.info(
-        "Database batch commit completed (run_id=%s, source_id=%s, chunk_count=%d)",
-        run_id, source_id, total_chunks_so_far,
+        "Database batch commit completed (run_id=%s, source_id=%s, batch=%d, chunk_count=%d)",
+        run_id, source_id, batch_num, total_chunks_so_far,
     )
     # Expunge only the chunks from this batch so caller session objects (e.g. EvalSuite) stay attached.
     from sqlalchemy import inspect as sa_inspect
     for ch in added_chunks:
         if sa_inspect(ch).session is not None:
             db.expunge(ch)
-    gc.collect()
+    del added_chunks
+    _trim_memory()
+    _log_memory("db_persist", run_id=run_id, source_id=source_id, chunks=total_chunks_so_far, batch=batch_num)
 
 
 def _resolve_pending_pdf_ocr(
@@ -222,6 +297,12 @@ def _resolve_pending_pdf_ocr(
     if not pending_rows:
         return
 
+    # On 512 MB Render instances, unload any previously loaded FastEmbed ONNX model before PDF OCR.
+    if config.IS_RENDER or not config.WARMUP_MODELS:
+        if release_embedder_model():
+            _trim_memory()
+
+    _log_memory("before_pending_pdf_ocr", run_id=run_id, source_id=source_id, pages=len(pending_rows))
     logger.info(
         "Deferred PDF OCR started (run_id=%s, source_id=%s, pending_pages=%d)",
         run_id, source_id, len(pending_rows),
@@ -326,13 +407,14 @@ def _resolve_pending_pdf_ocr(
                 finally:
                     db.expunge_all()
                     fitz.TOOLS.store_shrink(100)
-                    gc.collect()
+                    _trim_memory()
         finally:
             fitz_doc.close()
-            gc.collect()
+            _trim_memory()
     finally:
         if tmp_download is not None:
             tmp_download.unlink(missing_ok=True)
+        _log_memory("after_pending_pdf_ocr", run_id=run_id, source_id=source_id, pages=len(pending_rows))
 
 
 def perform_indexing(
@@ -435,11 +517,18 @@ def perform_indexing(
         # 1b. Resolve any deferred scanned-PDF OCR pages BEFORE loading FastEmbed (~200 MB RSS)
         _resolve_pending_pdf_ocr(db, run_id, source_id, target_version, started)
 
+        _log_memory("before_load_embedder", run_id=run_id, source_id=source_id)
         embedder = get_embedder()
+        if hasattr(embedder, "_ensure_loaded"):
+            embedder._ensure_loaded()
         config.validate_embed_dim(embedder.dimension)
+        _log_memory("after_load_embedder", run_id=run_id, source_id=source_id)
 
+        from sqlalchemy import inspect as sa_inspect
         seen_hashes: set = set()
         total_chunks = 0
+        batch_num = 0
+        processed_pages = 0
         pending_batch: List[dict] = []
 
         # 2. Stream ACTIVE documents in bounded batches (keeps peak RAM flat on 512 MB)
@@ -493,15 +582,25 @@ def perform_indexing(
                 "Chunks generated for document batch (run_id=%s, source_id=%s, doc_count=%d, chunks=%d)",
                 run_id, source_id, len(docs), len(doc_chunks),
             )
+            processed_pages += len(docs)
+            _log_memory("chunk_generation", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks + len(pending_batch), batch=batch_num)
             for c_data in doc_chunks:
                 pending_batch.append(c_data)
                 if len(pending_batch) >= INDEX_BATCH_SIZE:
+                    batch_num += 1
                     total_chunks += len(pending_batch)
                     _flush_chunk_batch(
                         db, embedder, run_id, t_id, source_id,
-                        pending_batch, total_chunks, started,
+                        pending_batch, total_chunks, started, batch_num=batch_num,
                     )
                     pending_batch = []
+            for d in docs:
+                if sa_inspect(d).session is not None:
+                    db.expunge(d)
+            for o in overrides_list:
+                if sa_inspect(o).session is not None:
+                    db.expunge(o)
+            del docs, overrides_list, overrides_map, doc_chunks
 
         # 3. Stream ACTIVE structured records in bounded batches
         last_rec_id = 0
@@ -536,22 +635,29 @@ def perform_indexing(
                 seen_hashes=seen_hashes,
                 start_chunk_index=total_chunks + len(pending_batch),
             )
+            _log_memory("chunk_generation", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks + len(pending_batch), batch=batch_num)
             for c_data in rec_chunks:
                 pending_batch.append(c_data)
                 if len(pending_batch) >= INDEX_BATCH_SIZE:
+                    batch_num += 1
                     total_chunks += len(pending_batch)
                     _flush_chunk_batch(
                         db, embedder, run_id, t_id, source_id,
-                        pending_batch, total_chunks, started,
+                        pending_batch, total_chunks, started, batch_num=batch_num,
                     )
                     pending_batch = []
+            for rec in recs:
+                if sa_inspect(rec).session is not None:
+                    db.expunge(rec)
+            del recs, rec_chunks
 
         # Flush any trailing partial batch (< INDEX_BATCH_SIZE)
         if pending_batch:
+            batch_num += 1
             total_chunks += len(pending_batch)
             _flush_chunk_batch(
                 db, embedder, run_id, t_id, source_id,
-                pending_batch, total_chunks, started,
+                pending_batch, total_chunks, started, batch_num=batch_num,
             )
             pending_batch = []
 
@@ -582,6 +688,7 @@ def perform_indexing(
             "Index run status transition (run_id=%s, source_id=%s, status=running->completed, chunk_count=%d)",
             run_id, source_id, total_chunks,
         )
+        _log_memory("worker_complete", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks, batch=batch_num)
         completed_run = db.query(IndexRun).filter(IndexRun.id == run_id).first()
         return completed_run
 
@@ -590,6 +697,7 @@ def perform_indexing(
         ref = new_error_reference()
         err_cat = describe_exception_safely(e)
         logger.error("Indexing failed (ref=%s, source=%s): %s", ref, source_id, err_cat)
+        _log_memory("worker_failure", run_id=run_id, source_id=source_id)
         try:
             db.rollback()
             # Always drop partial chunks for this run; only flip status if still 'running'
@@ -653,6 +761,7 @@ def _run_indexing_background(
 ) -> None:
     """Background worker entrypoint for async POST /sources/{id}/index."""
     logger.info("Background indexing worker started (run_id=%s, source_id=%s, version=%s)", run_id, source_id, version)
+    _log_memory("worker_start", run_id=run_id, source_id=source_id)
     session_factory = _get_session_factory()
     db = session_factory()
     try:
@@ -672,6 +781,7 @@ def _run_indexing_background(
         ref = new_error_reference()
         err_cat = describe_exception_safely(exc)
         logger.error("Background indexing worker failed (ref=%s, run=%s): %s", ref, run_id, err_cat)
+        _log_memory("worker_failure", run_id=run_id, source_id=source_id)
         try:
             db.rollback()
             db.query(Chunk).filter(Chunk.index_run_id == run_id).delete(synchronize_session=False)

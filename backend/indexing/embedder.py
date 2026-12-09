@@ -57,6 +57,14 @@ class SentenceTransformerEmbedder(Embedder):
             # Fail fast if dimension does not match database column
             config.validate_embed_dim(self._dim)
 
+    def release_loaded_model(self) -> bool:
+        """Release the ONNX TextEmbedding model from memory; returns True if unloaded."""
+        with self._load_lock:
+            if self._model is not None:
+                self._model = None
+                return True
+            return False
+
     @property
     def dimension(self) -> int:
         self._ensure_loaded()
@@ -94,6 +102,14 @@ class FakeEmbedder(Embedder):
 
     def __init__(self, dim: int = 384):
         self._dim = dim
+
+    def release_loaded_model(self) -> bool:
+        """Release the ONNX TextEmbedding model from memory; returns True if unloaded."""
+        with self._load_lock:
+            if self._model is not None:
+                self._model = None
+                return True
+            return False
 
     @property
     def dimension(self) -> int:
@@ -142,6 +158,14 @@ class FastEmbedder(Embedder):
                     sample = next(iter(self._model.embed(["dimension check"])))
                     config.validate_embed_dim(len(sample))
 
+    def release_loaded_model(self) -> bool:
+        """Release the ONNX TextEmbedding model from memory; returns True if unloaded."""
+        with self._load_lock:
+            if self._model is not None:
+                self._model = None
+                return True
+            return False
+
     @property
     def dimension(self) -> int:
         return self._dim
@@ -157,7 +181,7 @@ class FastEmbedder(Embedder):
         if not texts:
             return []
         self._ensure_loaded()
-        return [self._normalize(v) for v in self._model.embed(texts, batch_size=16)]
+        return [self._normalize(v) for v in self._model.embed(texts, batch_size=8)]
 
     def embed_query(self, text: str) -> List[float]:
         self._ensure_loaded()
@@ -196,3 +220,11 @@ def set_embedder(embedder: Embedder) -> None:
     """Override the global embedder (used in tests to inject FakeEmbedder)."""
     global _embedder_instance
     _embedder_instance = embedder
+
+
+def release_embedder_model() -> bool:
+    """Release any loaded heavyweight model on the global embedder singleton."""
+    inst = _embedder_instance
+    if inst is not None and hasattr(inst, "release_loaded_model"):
+        return bool(inst.release_loaded_model())
+    return False

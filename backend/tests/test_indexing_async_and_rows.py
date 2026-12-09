@@ -174,7 +174,7 @@ def test_async_index_pdf_and_multiple_documents(session_factory):
 def test_large_document_uses_bounded_batches(session_factory):
     emb = _RecordingEmbedder()
     set_embedder(emb)
-    # 10 pages * 10 paragraphs = 100 chunks -> 4 batches (32, 32, 32, 4)
+    # 10 pages * 10 paragraphs = 100 chunks -> bounded by INDEX_BATCH_SIZE
     sid = _seed_doc_source(session_factory, 1, "large.pdf", pages=10, paragraphs_per_page=10)
     c = _make_client(session_factory, 1)
 
@@ -183,7 +183,8 @@ def test_large_document_uses_bounded_batches(session_factory):
     final = _poll_until_done(c, r.json()["id"])
     assert final["status"] == "completed"
     assert final["chunk_count"] == 100
-    assert len(emb.batch_sizes) == 7
+    expected_batches = (100 + indexing_router_mod.INDEX_BATCH_SIZE - 1) // indexing_router_mod.INDEX_BATCH_SIZE
+    assert len(emb.batch_sizes) == expected_batches
     assert all(b <= indexing_router_mod.INDEX_BATCH_SIZE for b in emb.batch_sizes)
 
 
@@ -475,4 +476,45 @@ def test_simultaneous_indexing_requests_are_serialized(session_factory):
         assert final["status"] == "completed"
 
     assert state["max_active"] == 1
+
+
+def test_memory_instrumentation_logs_all_stages_without_leaking_content(session_factory, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="routers.indexing")
+
+    secret_phrase = "CONFIDENTIAL_SECRET_DOCUMENT_TEXT_9911"
+    s = session_factory()
+    try:
+        from db import Document, Source
+        src = Source(tenant_id=1, source_type="file", name="mem_probe.txt")
+        s.add(src)
+        s.flush()
+        s.add(Document(tenant_id=1, source_id=src.id, modality="text", title="p1", page_number=1, content=secret_phrase, status="active"))
+        s.commit()
+        sid = src.id
+    finally:
+        s.close()
+
+    c = _make_client(session_factory, 1)
+    r = c.post(f"/sources/{sid}/index", json={"chunk_strategy": "paragraph"})
+    assert r.status_code == 202
+    final = _poll_until_done(c, r.json()["id"])
+    assert final["status"] == "completed"
+
+    mem_logs = [rec.message for rec in caplog.records if "Indexing memory [" in rec.message]
+    stages_seen = {msg.split("stage=")[1].split(",")[0] for msg in mem_logs}
+    for expected in (
+        "worker_start",
+        "before_load_embedder",
+        "after_load_embedder",
+        "chunk_generation",
+        "before_embed_batch",
+        "after_embed_batch",
+        "db_persist",
+        "worker_complete",
+    ):
+        assert expected in stages_seen, f"Missing memory stage {expected} in {stages_seen}"
+    for msg in mem_logs:
+        assert "rss_mb=" in msg
+        assert secret_phrase not in msg
 

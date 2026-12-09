@@ -51,11 +51,18 @@ from sqlalchemy.orm import Session
 
 import config
 
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+        sys.stderr.reconfigure(line_buffering=True)
+    except Exception:
+        pass
+
 if not logging.getLogger().handlers:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-        stream=sys.stdout,
+        stream=sys.stderr,
     )
 
 logger = logging.getLogger(__name__)
