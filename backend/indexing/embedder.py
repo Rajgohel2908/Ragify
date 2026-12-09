@@ -103,14 +103,6 @@ class FakeEmbedder(Embedder):
     def __init__(self, dim: int = 384):
         self._dim = dim
 
-    def release_loaded_model(self) -> bool:
-        """Release the ONNX TextEmbedding model from memory; returns True if unloaded."""
-        with self._load_lock:
-            if self._model is not None:
-                self._model = None
-                return True
-            return False
-
     @property
     def dimension(self) -> int:
         return self._dim
@@ -157,6 +149,14 @@ class FastEmbedder(Embedder):
                     self._model = TextEmbedding(model_name=self.model_name, threads=threads)
                     sample = next(iter(self._model.embed(["dimension check"])))
                     config.validate_embed_dim(len(sample))
+
+    def release_loaded_model(self) -> bool:
+        """Release the ONNX TextEmbedding model from memory; returns True if unloaded."""
+        with self._load_lock:
+            if self._model is not None:
+                self._model = None
+                return True
+            return False
 
     def release_loaded_model(self) -> bool:
         """Release the ONNX TextEmbedding model from memory; returns True if unloaded."""
