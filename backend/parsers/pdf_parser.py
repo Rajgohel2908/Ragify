@@ -57,11 +57,22 @@ def ocr_pdf_page(fitz_doc, page_num: int, seen_page_ocr: Optional[dict] = None) 
         fitz.TOOLS.store_shrink(100)
 
 
+def _page_has_visual_content(page) -> bool:
+    """Return True when a PDF page contains raster images, Form XObjects, or vector drawings."""
+    if page.get_images(full=False):
+        return True
+    if hasattr(page, "get_xobjects") and page.get_xobjects():
+        return True
+    if hasattr(page, "get_drawings") and page.get_drawings():
+        return True
+    return False
+
+
 def parse_pdf(filepath: str, defer_ocr: bool = False) -> dict:
     """
     Open the PDF and extract text from every page.
     - Pages with selectable text use PyMuPDF directly (no OCR API calls).
-    - Scanned pages (embedded image + <20 chars selectable text) either:
+    - Scanned or vector-outlined pages (visual content + <20 chars selectable text) either:
         * when defer_ocr=True: are marked modality='ocr_pending' for async worker OCR, or
         * when defer_ocr=False: fall back to OCR immediately.
     - Identical rendered pages within the same PDF reuse cached OCR output (no duplicate calls).
@@ -78,8 +89,8 @@ def parse_pdf(filepath: str, defer_ocr: bool = False) -> dict:
     try:
         for page_num, page in enumerate(doc, start=1):
             text = page.get_text() or ""
-            has_images = bool(page.get_images(full=False))
-            needs_ocr = has_images and len(text.strip()) < MIN_SELECTABLE_TEXT_CHARS
+            has_visual = _page_has_visual_content(page)
+            needs_ocr = has_visual and len(text.strip()) < MIN_SELECTABLE_TEXT_CHARS
 
             if not needs_ocr:
                 pages.append(text)

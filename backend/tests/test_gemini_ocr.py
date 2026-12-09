@@ -422,3 +422,64 @@ def test_upload_defers_scanned_pdf_ocr_to_async_indexing_worker(tmp_path, monkey
     assert f2["chunk_count"] == 2
     assert calls["n"] == 2
 
+
+def test_vector_outlined_pdf_triggers_deferred_ocr_while_blank_page_skips(
+    tmp_path, monkeypatch, session_factory
+):
+    """
+    PDFs with vector-outlined text (drawings, no raster images, <20 selectable chars)
+    must trigger deferred OCR instead of failing with NoExtractableText, while genuinely
+    blank pages (no text, no images, no drawings) skip OCR.
+    """
+    calls = {"n": 0}
+
+    def ok_handler(**kwargs):
+        calls["n"] += 1
+        return _resp(calls["n"], "Vector-outlined university exam schedule extracted via OCR.")
+
+    _install_fake_gemini(monkeypatch, ok_handler)
+    monkeypatch.setattr(main_mod, "is_supabase_storage_configured", lambda: False)
+
+    pdf_path = tmp_path / "vector_outlined.pdf"
+    doc = fitz.open()
+    # Page 1: vector drawings (no raster image, no selectable text)
+    p1 = doc.new_page(width=400, height=150)
+    shape = p1.new_shape()
+    shape.draw_rect(fitz.Rect(20, 20, 380, 120))
+    shape.finish(color=(0, 0, 0), width=2)
+    shape.commit()
+    # Page 2: genuinely blank page
+    doc.new_page(width=400, height=150)
+    doc.save(str(pdf_path))
+    doc.close()
+
+    s = session_factory()
+    try:
+        resp = main_mod._process_uploaded_file(
+            disk_path=pdf_path,
+            disk_filename=pdf_path.name,
+            cleaned_filename="vector_outlined.pdf",
+            fmt="pdf",
+            content_type="application/pdf",
+            tenant_id=1,
+            db=s,
+            total_size=pdf_path.stat().st_size,
+        )
+        body = json.loads(resp.body.decode("utf-8"))
+        assert body["status"] == "ocr_pending"
+        assert body["ocr_pending_pages"] == 1
+        sid = body["source_id"]
+        docs = s.query(Document).filter(Document.source_id == sid).order_by(Document.page_number).all()
+        assert [d.modality for d in docs] == ["ocr_pending", "text"]
+    finally:
+        s.close()
+
+    c = _make_client(session_factory, 1)
+    r = c.post(f"/sources/{sid}/index", json={"chunk_strategy": "paragraph"})
+    assert r.status_code == 202
+    final = _poll(c, r.json()["id"])
+    assert final["status"] == "completed"
+    assert final["chunk_count"] == 1
+    assert calls["n"] == 1
+
+

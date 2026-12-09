@@ -189,8 +189,9 @@ def _flush_chunk_batch(
         run_id, source_id, total_chunks_so_far,
     )
     # Expunge only the chunks from this batch so caller session objects (e.g. EvalSuite) stay attached.
+    from sqlalchemy import inspect as sa_inspect
     for ch in added_chunks:
-        if ch in db:
+        if sa_inspect(ch).session is not None:
             db.expunge(ch)
     gc.collect()
 
@@ -578,7 +579,8 @@ def perform_indexing(
     except Exception as e:
         # Never persist/return str(e): SQLAlchemy errors embed chunk text (bound parameters).
         ref = new_error_reference()
-        logger.error("Indexing failed (ref=%s, source=%s): %s", ref, source_id, describe_exception_safely(e))
+        err_cat = describe_exception_safely(e)
+        logger.error("Indexing failed (ref=%s, source=%s): %s", ref, source_id, err_cat)
         try:
             db.rollback()
             # Always drop partial chunks for this run; only flip status if still 'running'
@@ -588,7 +590,7 @@ def perform_indexing(
                 db,
                 run_id,
                 status="failed",
-                error=f"Indexing failed. Reference: {ref}",
+                error=f"Indexing failed. Reference: {ref} ({err_cat})",
                 finished_at=datetime.utcnow(),
             )
             db.commit()

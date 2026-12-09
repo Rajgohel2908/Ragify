@@ -35,6 +35,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import tempfile
 import urllib.parse
 import uuid
@@ -49,6 +50,14 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import config
+
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        stream=sys.stdout,
+    )
+
 logger = logging.getLogger(__name__)
 
 # ── Local imports ─────────────────────────────────────────────────────────────
