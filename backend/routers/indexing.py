@@ -144,7 +144,15 @@ def _flush_chunk_batch(
         raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
 
     texts = [c["content"] for c in batch]
+    logger.info(
+        "Embedding batch started (run_id=%s, source_id=%s, batch_size=%d, total_after=%d)",
+        run_id, source_id, len(texts), total_chunks_so_far,
+    )
     embeddings = embedder.embed_documents(texts)
+    logger.info(
+        "Embedding batch completed (run_id=%s, source_id=%s, batch_size=%d)",
+        run_id, source_id, len(embeddings),
+    )
 
     for c_data, emb in zip(batch, embeddings):
         db.add(
@@ -172,6 +180,10 @@ def _flush_chunk_batch(
         db.rollback()
         raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
     db.commit()
+    logger.info(
+        "Database batch commit completed (run_id=%s, source_id=%s, chunk_count=%d)",
+        run_id, source_id, total_chunks_so_far,
+    )
     # Release ORM instances and ONNX/numpy temporaries so RSS stays bounded on 512 MB.
     db.expunge_all()
     gc.collect()
@@ -252,6 +264,31 @@ def perform_indexing(
     started = datetime.utcnow()
 
     try:
+        active_doc_count = (
+            db.query(func.count(Document.id))
+            .filter(
+                Document.source_id == source_id,
+                Document.version_no == target_version,
+                Document.status == "active",
+            )
+            .scalar()
+            or 0
+        )
+        active_rec_count = (
+            db.query(func.count(Record.id))
+            .filter(
+                Record.source_id == source_id,
+                Record.version_no == target_version,
+                Record.status == "active",
+            )
+            .scalar()
+            or 0
+        )
+        logger.info(
+            "Indexing started (run_id=%s, source_id=%s, version=%s, active_docs=%d, active_records=%d)",
+            run_id, source_id, target_version, active_doc_count, active_rec_count,
+        )
+
         seen_hashes: set = set()
         total_chunks = 0
         pending_batch: List[dict] = []
@@ -275,6 +312,12 @@ def perform_indexing(
                 break
             last_doc_id = docs[-1].id
 
+            for d in docs:
+                logger.info(
+                    "Document extraction check (run_id=%s, source_id=%s, doc_id=%s, page=%s, modality=%s, chars=%d)",
+                    run_id, source_id, d.id, d.page_number, d.modality, len(d.content or ""),
+                )
+
             doc_ids = [d.id for d in docs]
             overrides_list = (
                 db.query(DocumentOverride)
@@ -296,6 +339,10 @@ def perform_indexing(
                 chunk_strategy=chunk_strategy or "paragraph",
                 seen_hashes=seen_hashes,
                 start_chunk_index=total_chunks + len(pending_batch),
+            )
+            logger.info(
+                "Chunks generated for document batch (run_id=%s, source_id=%s, doc_count=%d, chunks=%d)",
+                run_id, source_id, len(docs), len(doc_chunks),
             )
             for c_data in doc_chunks:
                 pending_batch.append(c_data)
@@ -359,6 +406,22 @@ def perform_indexing(
             )
             pending_batch = []
 
+        # Never silently mark a run 'completed' with 0 chunks (empty extraction or OCR failure)
+        if total_chunks == 0:
+            ocr_failed_exists = (
+                db.query(Document.id)
+                .filter(
+                    Document.source_id == source_id,
+                    Document.version_no == target_version,
+                    Document.modality == "ocr_failed",
+                )
+                .first()
+                is not None
+            )
+            if ocr_failed_exists:
+                raise RuntimeError("OCR extraction failed for all pages; no indexable text was produced.")
+            raise RuntimeError("No extractable text or active content was found to index.")
+
         # 4. Mark the run completed (compare-and-set)
         if datetime.utcnow() - started > MAX_RUN_DURATION:
             raise IndexRunNoLongerActive(RUN_TOO_LONG_ERROR)
@@ -366,6 +429,10 @@ def perform_indexing(
                                chunk_count=total_chunks, finished_at=datetime.utcnow()):
             raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
         db.commit()
+        logger.info(
+            "Index run status transition (run_id=%s, source_id=%s, status=running->completed, chunk_count=%d)",
+            run_id, source_id, total_chunks,
+        )
         completed_run = db.query(IndexRun).filter(IndexRun.id == run_id).first()
         return completed_run
 
@@ -435,6 +502,7 @@ def _run_indexing_background(
     chunk_strategy: str,
 ) -> None:
     """Background worker entrypoint for async POST /sources/{id}/index."""
+    logger.info("Background indexing worker started (run_id=%s, source_id=%s, version=%s)", run_id, source_id, version)
     session_factory = _get_session_factory()
     db = session_factory()
     try:

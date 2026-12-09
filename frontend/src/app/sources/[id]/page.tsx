@@ -352,10 +352,22 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
       if (currentRun && currentRun.status === "running") {
         setIndexingStep(1);
         const maxPolls = 800; // up to ~20 min at 1.5s interval
+        let transientFailures = 0;
         for (let i = 0; i < maxPolls; i++) {
           await new Promise((r) => setTimeout(r, 1500));
           if (!mountedRef.current) return;
-          currentRun = await api.getIndexRun(currentRun.id);
+          try {
+            currentRun = await api.getIndexRun(currentRun.id);
+            transientFailures = 0;
+          } catch (pollErr: any) {
+            const msg = String(pollErr?.message || "");
+            const isTransient = /\(50[234]\)|Failed to fetch|NetworkError/i.test(msg);
+            transientFailures += 1;
+            if (isTransient && transientFailures < 5) {
+              continue;
+            }
+            throw pollErr;
+          }
           if (!mountedRef.current) return;
           setIndexRuns((prev) =>
             prev.some((r) => r.id === currentRun.id)
@@ -377,11 +389,13 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
       const irList = await api.getIndexRuns(sourceId);
       setIndexRuns(irList);
 
-      if (currentRun?.status === "failed") {
+      if (currentRun?.status === "completed") {
+        if (irList.length > 0) loadChunks(currentRun.id || irList[0].id);
+        notify(`Indexing completed: ${currentRun.chunk_count ?? 0} chunks created.`, "success");
+      } else if (currentRun?.status === "failed") {
         notify(currentRun.error || "Indexing failed.", "error");
       } else {
-        if (irList.length > 0) loadChunks(currentRun?.id || irList[0].id);
-        notify("Indexing completed successfully.", "success");
+        notify("Indexing is still running in the background. Refresh to check progress.", "info");
       }
     } catch (err: any) {
       clearTimeout(t1);

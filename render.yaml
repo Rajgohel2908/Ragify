@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: ragify-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: ENV
+        value: production
+      - key: EMBED_PROVIDER
+        value: fastembed
+      - key: FASTEMBED_THREADS
+        value: "1"
+      - key: WARMUP_MODELS
+        value: "0"
+      - key: ENABLE_LOCAL_RERANKER
+        value: "0"

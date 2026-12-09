@@ -404,6 +404,15 @@ def startup():
         logger.info(msg_rerank)
         print(msg_rerank)
 
+    from parsers.image_parser import get_tesseract_status
+    tess = get_tesseract_status()
+    if tess["available"]:
+        logger.info("[OK] Tesseract OCR v%s available (%s)", tess["version"], tess["path"])
+        print(f"[OK] Tesseract OCR v{tess['version']} available.")
+    else:
+        logger.warning("[WARN] Tesseract OCR engine is not installed or not found on PATH; image/scanned-PDF OCR unavailable.")
+        print("[WARN] Tesseract OCR engine not found; image and scanned-PDF OCR unavailable.")
+
     print("[OK] Ragify ready. DB tables ready. Uploads dir ready.")
 
 
@@ -539,13 +548,40 @@ def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict, *, tena
     """
     Persist PDF content:
       - One sources row
-      - One documents row per page
+      - One documents row per page (preserving extractable pages even if another page failed OCR)
 
     Returns source_id.
     """
     source = Source(tenant_id=tenant_id, source_type="file", name=filename, file_id=file_id)
     db.add(source)
     db.flush()
+
+    page_details = parsed.get("page_details")
+    if page_details:
+        for detail in page_details:
+            page_num = detail.get("page", 1)
+            text = strip_nul(detail.get("text") or "")
+            modality = detail.get("modality") or "text"
+            confidence = detail.get("confidence")
+            ocr_err = detail.get("error")
+            quality = run_all_checks(text)
+            is_ocr_failed = modality == "ocr_failed"
+            doc = Document(
+                tenant_id=tenant_id,
+                source_id=source.id,
+                modality=modality,
+                title=f"{filename} — Page {page_num}",
+                page_number=page_num,
+                content=text,
+                content_hash=compute_content_hash(text),
+                word_count=len(text.split()),
+                extraction_confidence=confidence,
+                status="quarantined" if is_ocr_failed else "active",
+                quality=safe_json(quality),
+                metadata_=safe_json({"ocr_failed": True, "quarantine_reason": ocr_err}) if is_ocr_failed else {},
+            )
+            db.add(doc)
+        return source.id
 
     for page_num, page_text in enumerate(parsed.get("pages", []), start=1):
         text = strip_nul(page_text or "")
@@ -694,6 +730,14 @@ def _process_uploaded_file(
                 raise HTTPException(
                     status_code=400,
                     detail="Uploaded PDF contains zero pages.",
+                )
+            if parsed.get("ocr_failed_pages") and not any((p or "").strip() for p in parsed.get("pages", [])):
+                from parsers.image_parser import TESSERACT_MISSING_MSG, get_tesseract_status
+                if not get_tesseract_status()["available"]:
+                    raise HTTPException(status_code=503, detail=TESSERACT_MISSING_MSG)
+                raise HTTPException(
+                    status_code=422,
+                    detail="OCR failed on all scanned PDF pages; no extractable text found.",
                 )
             quality_report = profile_unstructured(parsed, "pdf")
 
