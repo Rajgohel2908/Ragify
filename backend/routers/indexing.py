@@ -258,7 +258,14 @@ def _resolve_pending_pdf_ocr(
         fitz_doc = fitz.open(pdf_path)
         seen_page_ocr: dict = {}
         try:
-            for doc_id, page_no, _ in pending_rows:
+            for page_idx, (doc_id, page_no, _) in enumerate(pending_rows):
+                if page_idx > 0 and page_idx % 10 == 0:
+                    fitz_doc.close()
+                    fitz.TOOLS.store_shrink(100)
+                    gc.collect()
+                    fitz_doc = fitz.open(pdf_path)
+                if len(seen_page_ocr) >= 8:
+                    seen_page_ocr.clear()
                 if datetime.utcnow() - started > MAX_RUN_DURATION:
                     raise IndexRunNoLongerActive(RUN_TOO_LONG_ERROR)
                 still_running = (
@@ -318,6 +325,8 @@ def _resolve_pending_pdf_ocr(
                     )
                 finally:
                     db.expunge_all()
+                    fitz.TOOLS.store_shrink(100)
+                    gc.collect()
         finally:
             fitz_doc.close()
             gc.collect()
@@ -361,9 +370,6 @@ def perform_indexing(
     c_size = chunk_size if chunk_size is not None else config.CHUNK_SIZE
     c_overlap = chunk_overlap if chunk_overlap is not None else config.CHUNK_OVERLAP
 
-    embedder = get_embedder()
-    config.validate_embed_dim(embedder.dimension)
-
     if existing_run_id is not None:
         run_id = existing_run_id
         run = db.query(IndexRun).filter(IndexRun.id == run_id, IndexRun.source_id == source_id).first()
@@ -378,7 +384,7 @@ def perform_indexing(
             source_id=source_id,
             source_version=target_version,
             embed_model=config.EMBED_MODEL,
-            embed_dim=embedder.dimension,
+            embed_dim=config.EMBED_DIM_COLUMN,
             chunk_size=c_size,
             chunk_overlap=c_overlap,
             chunk_count=0,
@@ -426,8 +432,11 @@ def perform_indexing(
             run_id, source_id, target_version, active_doc_count, active_rec_count,
         )
 
-        # 1b. Resolve any deferred scanned-PDF OCR pages before chunking/embedding
+        # 1b. Resolve any deferred scanned-PDF OCR pages BEFORE loading FastEmbed (~200 MB RSS)
         _resolve_pending_pdf_ocr(db, run_id, source_id, target_version, started)
+
+        embedder = get_embedder()
+        config.validate_embed_dim(embedder.dimension)
 
         seen_hashes: set = set()
         total_chunks = 0
@@ -661,7 +670,8 @@ def _run_indexing_background(
         # Ensure run_id is never left permanently 'running' even if perform_indexing
         # raised before its inner try/except (or on thread cancellation).
         ref = new_error_reference()
-        logger.error("Background indexing worker failed (ref=%s, run=%s): %s", ref, run_id, describe_exception_safely(exc))
+        err_cat = describe_exception_safely(exc)
+        logger.error("Background indexing worker failed (ref=%s, run=%s): %s", ref, run_id, err_cat)
         try:
             db.rollback()
             db.query(Chunk).filter(Chunk.index_run_id == run_id).delete(synchronize_session=False)
@@ -669,7 +679,7 @@ def _run_indexing_background(
                 db,
                 run_id,
                 status="failed",
-                error=f"Indexing failed. Reference: {ref}",
+                error=f"Indexing failed. Reference: {ref} ({err_cat})",
                 finished_at=datetime.utcnow(),
             )
             db.commit()
@@ -722,8 +732,7 @@ def create_index_run(
     c_overlap = req.chunk_overlap if req.chunk_overlap is not None else config.CHUNK_OVERLAP
     c_strategy = req.chunk_strategy or "paragraph"
 
-    embedder = get_embedder()
-    config.validate_embed_dim(embedder.dimension)
+    config.validate_embed_dim(config.EMBED_DIM_COLUMN)
     reap_stale_index_runs(db, source_id)
 
     # Idempotency guard: if a run for this source/version is already running, return it
@@ -747,7 +756,7 @@ def create_index_run(
         source_id=source_id,
         source_version=target_version,
         embed_model=config.EMBED_MODEL,
-        embed_dim=embedder.dimension,
+        embed_dim=config.EMBED_DIM_COLUMN,
         chunk_size=c_size,
         chunk_overlap=c_overlap,
         chunk_count=0,
