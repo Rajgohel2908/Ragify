@@ -26,9 +26,11 @@ import {
   ConfigComparison,
 } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
+import { usePopup } from "@/components/PopupProvider";
 import MermaidRenderer from "@/components/MermaidRenderer";
 
 export default function PipelinePage() {
+  const { notify } = usePopup();
   const [sources, setSources] = useState<SourceItem[]>([]);
   const [selectedSourceIds, setSelectedSourceIds] = useState<number[]>([]);
   const [selectedGoal, setSelectedGoal] = useState<string>("qa");
@@ -84,7 +86,7 @@ export default function PipelinePage() {
   async function handleAnalyze(e: React.FormEvent) {
     e.preventDefault();
     if (selectedSourceIds.length === 0) {
-      alert("Please select at least one source.");
+      notify("Please select at least one source.", "error");
       return;
     }
 
@@ -97,7 +99,7 @@ export default function PipelinePage() {
       const cList = await api.getPipelineConfigs();
       setConfigs(cList);
     } catch (err: any) {
-      alert(err.message || "Failed to generate recommendation.");
+      notify(err.message || "Failed to generate recommendation.", "error");
     } finally {
       setAnalyzing(false);
     }
@@ -110,7 +112,7 @@ export default function PipelinePage() {
       const updated = await api.approveRecommendation(recommendation.id);
       setRecommendation(updated);
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     } finally {
       setActionLoading(false);
     }
@@ -123,7 +125,7 @@ export default function PipelinePage() {
       const updated = await api.rejectRecommendation(recommendation.id);
       setRecommendation(updated);
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     } finally {
       setActionLoading(false);
     }
@@ -144,9 +146,9 @@ export default function PipelinePage() {
         await loadComparison(res.baseline_config.id, res.recommended_config.id);
         await loadGraph(res.recommended_config.id);
       }
-      alert("Applied recommendation and generated dual pipeline configurations!");
+      notify("Applied recommendation and generated dual pipeline configurations!", "success");
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     } finally {
       setActionLoading(false);
     }

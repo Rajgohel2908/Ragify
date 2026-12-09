@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import AppShell from "@/components/AppShell";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { PopupProvider } from "@/components/PopupProvider";
 import { themeInitScript } from "@/lib/theme";
 
 export const metadata: Metadata = {
@@ -80,7 +81,9 @@ export default function RootLayout({
       </head>
       <body className="font-body bg-obsidian text-fg min-h-screen antialiased selection:bg-primary selection:text-primary-foreground">
         <ThemeProvider>
-          <AppShell>{children}</AppShell>
+          <PopupProvider>
+            <AppShell>{children}</AppShell>
+          </PopupProvider>
         </ThemeProvider>
       </body>
     </html>

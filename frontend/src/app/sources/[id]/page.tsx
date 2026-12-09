@@ -33,8 +33,10 @@ import {
   RecordItem,
 } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
+import { usePopup } from "@/components/PopupProvider";
 
 export default function SourceDetailPage({ params }: { params?: { id: string } }) {
+  const { notify } = usePopup();
   const routeParams = useParams();
   const idStr =
     params?.id ||
@@ -222,7 +224,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
       const res = await api.inferRoles(sourceId);
       setRoles(res);
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     } finally {
       setCleaningLoading(false);
     }
@@ -234,7 +236,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
     try {
       await api.updateRoles(sourceId, updated);
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     }
   }
 
@@ -248,7 +250,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
       ).length;
       setPendingCritCount(crits);
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     } finally {
       setCleaningLoading(false);
     }
@@ -261,7 +263,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
         prev.map((p) => (p.id === id ? { ...p, status: "approved" } : p))
       );
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     }
   }
 
@@ -272,7 +274,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
         prev.map((p) => (p.id === id ? { ...p, status: "rejected" } : p))
       );
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     }
   }
 
@@ -282,7 +284,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
       const updated = await api.getProposals(sourceId);
       setProposals(updated);
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     }
   }
 
@@ -291,13 +293,14 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
     try {
       setCleaningLoading(true);
       const res = await api.applyCleaning(sourceId);
-      alert(
-        `Applied proposals successfully!\nNew Version: v${res.version_no}\nActive Rows: ${res.rows_active}\nQuarantined: ${res.rows_quarantined}`
+      notify(
+        `Applied proposals! Version v${res.version_no} · Active: ${res.rows_active} · Quarantined: ${res.rows_quarantined}`,
+        "success"
       );
       await loadSourceData();
       setTab("versions");
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     } finally {
       setCleaningLoading(false);
     }
@@ -316,7 +319,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
       const docList = await api.getDocuments(sourceId);
       setDocuments(docList);
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message, "error");
     }
   }
 
@@ -344,7 +347,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
     } catch (err: any) {
       clearTimeout(t1);
       clearTimeout(t2);
-      alert(err.message || "Failed to trigger indexing run.");
+      notify(err.message || "Failed to trigger indexing run.", "error");
     } finally {
       setIsIndexing(false);
       setIndexingStep(0);

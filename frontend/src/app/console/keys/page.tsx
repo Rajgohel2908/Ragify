@@ -16,6 +16,7 @@ import {
   Lock,
 } from "lucide-react";
 import { authFetch } from "@/lib/auth";
+import { usePopup } from "@/components/PopupProvider";
 
 interface KeyItem {
   id: number;
@@ -32,6 +33,7 @@ interface KeyItem {
 type PageView = "list" | "create" | "revealed";
 
 export default function ApiKeysPage() {
+  const { confirm, notify } = usePopup();
   const [keys, setKeys] = useState<KeyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<PageView>("list");
@@ -118,18 +120,29 @@ export default function ApiKeysPage() {
   };
 
   const handleRevoke = async (keyId: number) => {
-    if (!confirm("Are you sure you want to revoke this API key? This cannot be undone.")) return;
+    const ok = await confirm({
+      title: "Revoke API Key",
+      message: "Are you sure you want to revoke this API key? Any applications using it will lose access immediately.",
+      confirmLabel: "Revoke Key",
+      variant: "danger",
+    });
+    if (!ok) return;
     setError(null);
     try {
       const res = await authFetch(`/api/api-keys/${keyId}`, { method: "DELETE" });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        setError(data.detail || `Failed to revoke API key (${res.status})`);
+        const msg = data.detail || `Failed to revoke API key (${res.status})`;
+        setError(msg);
+        notify(msg, "error");
         return;
       }
+      notify("API key revoked successfully.", "success");
       loadKeys();
     } catch (err: any) {
-      setError(err?.message || "Network error revoking API key");
+      const msg = err?.message || "Network error revoking API key";
+      setError(msg);
+      notify(msg, "error");
     }
   };
 

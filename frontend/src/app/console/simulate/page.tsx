@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { authFetch } from "@/lib/auth";
+import { usePopup } from "@/components/PopupProvider";
 
 interface SimulateResponse {
   resolved_scope: {
@@ -39,6 +40,7 @@ interface SimulateResponse {
 }
 
 export default function SimulatePage() {
+  const { notify } = usePopup();
   const [simType, setSimType] = useState<"anonymous" | "user" | "staff">("user");
   const [userSub, setUserSub] = useState("1");
   const [question, setQuestion] = useState("Mera kul kharcha kitna hai?");
@@ -107,10 +109,10 @@ export default function SimulatePage() {
         setResponse(data);
       } else {
         const err = await res.json();
-        alert("Simulation failed: " + (err.detail || "Server error"));
+        notify("Simulation failed: " + (err.detail || "Server error"), "error");
       }
     } catch (err: any) {
-      alert("Error: " + err.message);
+      notify("Error: " + err.message, "error");
     } finally {
       setRunning(false);
     }

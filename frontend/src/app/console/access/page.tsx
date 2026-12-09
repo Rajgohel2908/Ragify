@@ -17,6 +17,7 @@ import {
   Filter,
 } from "lucide-react";
 import { authFetch } from "@/lib/auth";
+import { usePopup } from "@/components/PopupProvider";
 
 interface SemanticColumn {
   id: number;
@@ -50,6 +51,7 @@ interface Metric {
 }
 
 export default function AccessPage() {
+  const { notify } = usePopup();
   const [tables, setTables] = useState<SemanticTable[]>([]);
   const [metrics, setMetrics] = useState<Metric[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,10 +127,10 @@ export default function AccessPage() {
         fetchData();
       } else {
         const err = await res.json();
-        alert("Update failed: " + (err.detail || "Unknown error"));
+        notify("Update failed: " + (err.detail || "Unknown error"), "error");
       }
     } catch (e: any) {
-      alert("Error: " + e.message);
+      notify("Error: " + e.message, "error");
     }
   };
 
@@ -155,10 +157,10 @@ export default function AccessPage() {
         fetchData();
       } else {
         const err = await res.json();
-        alert("Failed to create metric: " + (err.detail || "Unknown error"));
+        notify("Failed to create metric: " + (err.detail || "Unknown error"), "error");
       }
     } catch (e: any) {
-      alert("Error creating metric: " + e.message);
+      notify("Error creating metric: " + e.message, "error");
     } finally {
       setCreatingMetric(false);
     }
