@@ -17,7 +17,10 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 from sqlalchemy import text, func
 
-from db import Source, Record, SourceVersion, ColumnRole, QualityReport
+from db import (
+    Source, Record, SourceVersion, ColumnRole, QualityReport,
+    tenant_sql_predicate, describe_exception_safely,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +69,8 @@ class KBSchemaContext:
             return set()
 
         dialect = self._db.bind.dialect.name if self._db.bind else "postgresql"
+        # Outside the per-column try: a missing tenant must fail closed, not be swallowed.
+        t_sql, t_params = tenant_sql_predicate(self._db)
 
         for sid, table in self.tables.items():
             if not table.identifier_columns:
@@ -77,14 +82,14 @@ class KBSchemaContext:
                         stmt = text(
                             "SELECT DISTINCT data ->> :col AS val "
                             "FROM records "
-                            "WHERE source_id = :sid "
+                            "WHERE source_id = :sid" + t_sql + " "
                             "  AND version_no = :v "
                             "  AND status = 'active' "
                             "  AND lower(trim(data ->> :col)) = ANY(:tokens)"
                         )
                         rows = self._db.execute(
                             stmt,
-                            {"sid": sid, "v": table.version, "col": id_col, "tokens": clean_tokens}
+                            {"sid": sid, "v": table.version, "col": id_col, "tokens": clean_tokens, **t_params}
                         ).fetchall()
                     else:
                         # SQLite fallback for in-memory unit tests
@@ -93,20 +98,20 @@ class KBSchemaContext:
                         stmt_str = (
                             f"SELECT DISTINCT json_extract(data, '$.\"' || replace(:col, '\"', '\"\"') || '\"') AS val "
                             f"FROM records "
-                            f"WHERE source_id = :sid "
+                            f"WHERE source_id = :sid{t_sql} "
                             f"  AND version_no = :v "
                             f"  AND status = 'active' "
                             f"  AND lower(trim(json_extract(data, '$.\"' || replace(:col, '\"', '\"\"') || '\"'))) IN ({placeholders})"
                         )
                         stmt = text(stmt_str)
-                        params = {"sid": sid, "v": table.version, "col": id_col, **in_params}
+                        params = {"sid": sid, "v": table.version, "col": id_col, **in_params, **t_params}
                         rows = self._db.execute(stmt, params).fetchall()
 
                     for r in rows:
                         if r[0]:
                             hits.add(str(r[0]).lower().strip())
                 except Exception as e:
-                    logger.warning(f"Error resolving identifiers for column {id_col} in source {sid}: {e}")
+                    logger.warning("Error resolving identifiers in source %s: %s", sid, describe_exception_safely(e))
 
         return hits
 
@@ -119,7 +124,13 @@ def build_schema_context(
     """
     Build KBSchemaContext from DB for the specified source_ids and optional version.
     """
+    # Tenant predicate for the raw records queries below; fails closed on PostgreSQL
+    # before anything is read when no tenant is bound to the session.
+    t_sql, t_params = tenant_sql_predicate(db)
+
     q_src = db.query(Source)
+    if t_params:
+        q_src = q_src.filter(Source.tenant_id == t_params["tenant_id"])
     if source_ids is not None:
         if len(source_ids) == 0:
             return KBSchemaContext(tables={})
@@ -231,13 +242,13 @@ def build_schema_context(
                     try:
                         if dialect == "postgresql":
                             sample_rows = db.execute(
-                                text("SELECT data ->> :col FROM records WHERE source_id = :sid AND version_no = :v AND status = 'active' AND data ->> :col IS NOT NULL LIMIT 10"),
-                                {"sid": s.id, "v": v_no, "col": c}
+                                text("SELECT data ->> :col FROM records WHERE source_id = :sid" + t_sql + " AND version_no = :v AND status = 'active' AND data ->> :col IS NOT NULL LIMIT 10"),
+                                {"sid": s.id, "v": v_no, "col": c, **t_params}
                             ).fetchall()
                         else:
                             sample_rows = db.execute(
-                                text("SELECT json_extract(data, '$.' || :col) FROM records WHERE source_id = :sid AND version_no = :v AND status = 'active' AND json_extract(data, '$.' || :col) IS NOT NULL LIMIT 10"),
-                                {"sid": s.id, "v": v_no, "col": c}
+                                text("SELECT json_extract(data, '$.' || :col) FROM records WHERE source_id = :sid" + t_sql + " AND version_no = :v AND status = 'active' AND json_extract(data, '$.' || :col) IS NOT NULL LIMIT 10"),
+                                {"sid": s.id, "v": v_no, "col": c, **t_params}
                             ).fetchall()
                         if sample_rows:
                             numeric_samples = sum(1 for r in sample_rows if r[0] and num_pattern.match(str(r[0])))
@@ -267,29 +278,29 @@ def build_schema_context(
                     stmt = text(
                         "SELECT DISTINCT trim(data ->> :col) AS val "
                         "FROM records "
-                        "WHERE source_id = :sid "
+                        "WHERE source_id = :sid" + t_sql + " "
                         "  AND version_no = :v "
                         "  AND status = 'active' "
                         "  AND data ->> :col IS NOT NULL "
                         "  AND trim(data ->> :col) != '' "
                         "LIMIT 200"
                     )
-                    vals = [r[0] for r in db.execute(stmt, {"sid": s.id, "v": v_no, "col": c}).fetchall() if r[0]]
+                    vals = [r[0] for r in db.execute(stmt, {"sid": s.id, "v": v_no, "col": c, **t_params}).fetchall() if r[0]]
                 else:
                     stmt = text(
                         "SELECT DISTINCT trim(json_extract(data, '$.' || :col)) AS val "
                         "FROM records "
-                        "WHERE source_id = :sid "
+                        "WHERE source_id = :sid" + t_sql + " "
                         "  AND version_no = :v "
                         "  AND status = 'active' "
                         "  AND json_extract(data, '$.' || :col) IS NOT NULL "
                         "  AND trim(json_extract(data, '$.' || :col)) != '' "
                         "LIMIT 200"
                     )
-                    vals = [r[0] for r in db.execute(stmt, {"sid": s.id, "v": v_no, "col": c}).fetchall() if r[0]]
+                    vals = [r[0] for r in db.execute(stmt, {"sid": s.id, "v": v_no, "col": c, **t_params}).fetchall() if r[0]]
                 category_values[c] = vals
             except Exception as e:
-                logger.warning(f"Could not load category values for column {c} in source {s.id}: {e}")
+                logger.warning("Could not load category values in source %s: %s", s.id, describe_exception_safely(e))
                 category_values[c] = []
 
         tables[s.id] = StructuredTableSchema(
@@ -304,7 +315,9 @@ def build_schema_context(
             numeric_columns=numeric_cols,
         )
 
-    all_sids = [s.id for s in sources] if sources else (source_ids or [])
+    # With a tenant bound, never echo back caller-supplied ids that were not found
+    # in the tenant's sources.
+    all_sids = [s.id for s in sources] if (sources or t_params) else (source_ids or [])
     return KBSchemaContext(
         tables=tables,
         all_source_ids=all_sids,

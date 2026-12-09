@@ -20,6 +20,7 @@ from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
 
 from db import Base, Source, Document, Record, IndexRun, Chunk, DocumentOverride, QueryRecord
+from db import set_tenant_context
 from indexing.chunker import chunk_active_source_content, compute_content_hash
 from indexing.embedder import FakeEmbedder
 from retrieval.filters import RetrievalFilters, resolve_allowed_chunk_ids
@@ -67,6 +68,7 @@ def db_session():
     Base.metadata.create_all(bind=engine)
     Session = sessionmaker(bind=engine)
     session = Session()
+    set_tenant_context(session, 1)  # bound like an authenticated request (default workspace); raw-SQL paths fail closed without it
 
     initial_source_ids = {s.id for s in session.query(Source.id).all()}
     try:
@@ -402,6 +404,7 @@ def test_api_override_endpoints_and_validation():
     # 1. Create a dummy source and document via upload or direct DB
     from db import SessionLocal
     db = SessionLocal()
+    set_tenant_context(db, 1)
     src = Source(source_type="file", name="override_test.txt")
     db.add(src)
     db.commit()
@@ -457,6 +460,7 @@ def test_api_override_endpoints_and_validation():
         assert r_get_after.status_code == 404
     finally:
         db = SessionLocal()
+        set_tenant_context(db, 1)
         db.query(Source).filter(Source.id == src_id).delete()
         db.commit()
         db.close()

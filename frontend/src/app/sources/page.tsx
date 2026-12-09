@@ -52,14 +52,16 @@ export default function SourcesPage() {
     type: "success" | "error";
   } | null>(null);
 
-  async function loadSources() {
+  async function loadSources(): Promise<SourceItem[] | null> {
     try {
       setLoading(true);
       setError(null);
       const data = await api.getSources();
       setSources(data);
+      return data;
     } catch (err: any) {
       setError(err.message || "Failed to load sources");
+      return null;
     } finally {
       setLoading(false);
     }
@@ -127,11 +129,28 @@ export default function SourcesPage() {
     try {
       setBatchIndexing(true);
       const res = await api.indexUnindexedSources();
-      await loadSources();
-      if (res.indexed_count > 0) {
+      const fresh = await loadSources();
+      const completed = res.indexed_count ?? 0;
+      const failed = res.failed_count ?? res.errors?.length ?? 0;
+      const pending = fresh ? fresh.filter((s) => !s.is_indexed).length : null;
+      const pendingText = pending === null ? "" : ` ${pending} still pending.`;
+      if (failed > 0) {
+        const firstError = res.errors?.[0]?.error;
         setToast({
-          message: `Successfully indexed ${res.indexed_count} unindexed document(s) into vector space!`,
+          message:
+            `Indexing finished with errors: ${completed} completed, ${failed} failed.${pendingText}` +
+            (firstError ? ` ${firstError}` : ""),
+          type: "error",
+        });
+      } else if (completed > 0) {
+        setToast({
+          message: `Indexed ${completed} document(s): ${completed} completed, 0 failed.${pendingText}`,
           type: "success",
+        });
+      } else if (pending) {
+        setToast({
+          message: `No documents were indexed.${pendingText}`,
+          type: "error",
         });
       } else {
         setToast({

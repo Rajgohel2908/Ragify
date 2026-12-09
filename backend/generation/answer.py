@@ -636,10 +636,14 @@ def execute_query(
                         }
 
                     except Exception as e:
-                        logger.warning(f"Structured execution failed ({e}), falling back to RAG.")
-                        fallback_msg = f"structured_execution_failed: {str(e)}"
+                        # ValueError carries executor-authored schema messages; anything else
+                        # (DB errors embed bound parameters) is reduced to a content-free summary.
+                        from db import describe_exception_safely
+                        err_desc = str(e) if type(e) is ValueError else describe_exception_safely(e)
+                        logger.warning("Structured execution failed (%s), falling back to RAG.", err_desc)
+                        fallback_msg = f"structured_execution_failed: {err_desc}"
                         features.mappable = False
-                        features.mappable_reason = f"execution_error: {str(e)}"
+                        features.mappable_reason = f"execution_error: {err_desc}"
                         decision = decide_route(features, availability={"cross_encoder_available": cross_encoder_ok})
                         decision.fallbacks.append(fallback_msg)
 

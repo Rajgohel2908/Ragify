@@ -571,20 +571,25 @@ def submit_public_feedback(
     req: FeedbackRequest,
     db: Session = Depends(get_db),
 ):
-    tenant_id = 1
-    assistant_id = None
+    # The tenant comes only from a public assistant; there is no default workspace.
+    asst = None
     if req.assistant_slug:
         asst = db.query(Assistant).filter(Assistant.slug == req.assistant_slug, Assistant.is_public == True).first()
-        if asst:
-            tenant_id = asst.tenant_id
-            assistant_id = asst.id
+    if asst is None:
+        raise HTTPException(status_code=404, detail="Assistant not found.")
+    tenant_id = asst.tenant_id
+    assistant_id = asst.id
     set_tenant_context(db, tenant_id)
     if req.query_id is not None:
-        q = db.query(QueryRecord).filter(QueryRecord.id == req.query_id).first()
-        if q:
-            tenant_id = q.tenant_id
-            assistant_id = assistant_id or q.assistant_id
-            set_tenant_context(db, tenant_id)
+        # Tenant-scoped lookup (guard + explicit predicate): another workspace's query id
+        # is indistinguishable from a missing one.
+        q = (
+            db.query(QueryRecord)
+            .filter(QueryRecord.id == req.query_id, QueryRecord.tenant_id == tenant_id)
+            .first()
+        )
+        if q is None:
+            raise HTTPException(status_code=404, detail="Query not found.")
 
     fb = QueryFeedback(
         tenant_id=tenant_id,

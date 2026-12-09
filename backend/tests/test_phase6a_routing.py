@@ -28,6 +28,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from db import Base, Source, Record
+from db import set_tenant_context
 from routing.context import KBSchemaContext, StructuredTableSchema, build_schema_context
 from routing.features import extract_features
 from routing.router import decide_route, ROUTER_RULES_VERSION
@@ -367,6 +368,7 @@ def test_schema_context_against_pg():
     engine = create_engine(db_url)
     Session = sessionmaker(bind=engine)
     session = Session()
+    set_tenant_context(session, 1)  # bound like an authenticated request (default workspace); raw-SQL paths fail closed without it
 
     try:
         # Create a test structured source and active records

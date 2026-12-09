@@ -151,10 +151,13 @@ class MatrixRunRequest(BaseModel):
 
 def run_evaluation_background(
     run_id: int,
-    tenant_id: int = 1,
+    tenant_id: int,
     max_llm_calls: Optional[int] = None,
 ):
     """Background worker for asynchronous evaluation execution with tenant RLS & budget enforcement."""
+    if tenant_id is None or int(tenant_id) <= 0:
+        # Fail closed: a background run must never fall back to a default tenant.
+        raise ValueError("run_evaluation_background requires a tenant_id.")
     with SessionLocal() as db:
         set_tenant_context(db, tenant_id)
         tracker = CallBudgetTracker(max_calls=max_llm_calls) if max_llm_calls is not None else None

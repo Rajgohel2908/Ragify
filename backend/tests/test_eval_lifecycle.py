@@ -23,6 +23,7 @@ from sqlalchemy.orm import sessionmaker
 
 from main import app
 from db import Base, get_db, EvalSuite, EvalItem, EvalRun, EvalResult, Source, Document, IndexRun, Chunk
+from db import set_tenant_context
 from indexing.embedder import FakeEmbedder, set_embedder
 from retrieval.rerank import FakeReranker, set_reranker
 from evaluation.judge import CallBudgetTracker, FakeJudgeClient
@@ -67,6 +68,7 @@ def db_session():
     engine = create_engine(DATABASE_URL)
     Session = sessionmaker(bind=engine)
     session = Session()
+    set_tenant_context(session, 1)  # bound like an authenticated request (default workspace); raw-SQL paths fail closed without it
 
     # Seed minimal source and documents for testing
     src = Source(source_type="file", name="test_hr_eval_lifecycle", origin=None, file_id=None)

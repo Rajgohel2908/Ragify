@@ -175,38 +175,48 @@ def index_unindexed_sources(
     else:
         query = query.filter((Source.tenant_id == 1) | (Source.tenant_id.is_(None)) | (Source.id.in_(space_source_ids)))
 
-    sources = query.all()
+    # Plain values: ORM instances expire on rollback, and refreshing a source that
+    # was deleted meanwhile would raise outside the per-source error handling.
+    targets = [(s.id, s.name) for s in query.all()]
     indexed_sources = []
     errors = []
+    already_indexed = 0
 
-    from db import set_tenant_context
     from routers.indexing import perform_indexing
     set_tenant_context(db, tenant_id)
 
-    for s in sources:
-        completed_run = db.query(IndexRun).filter(
-            IndexRun.source_id == s.id,
-            IndexRun.status == "completed"
-        ).first()
+    for source_id, source_name in targets:
+        try:
+            completed_run = db.query(IndexRun).filter(
+                IndexRun.source_id == source_id,
+                IndexRun.status == "completed",
+                IndexRun.chunk_count > 0,
+            ).first()
+            if completed_run:
+                already_indexed += 1
+                continue
 
-        if not completed_run or (completed_run.chunk_count or 0) == 0:
-            try:
-                run = perform_indexing(db, source_id=s.id, version=None)
-                indexed_sources.append({
-                    "source_id": s.id,
-                    "name": s.name,
-                    "chunks_count": run.chunk_count,
-                    "status": run.status,
-                })
-            except Exception as e:
-                errors.append({
-                    "source_id": s.id,
-                    "name": s.name,
-                    "error": _safe_index_error(e),
-                })
+            run = perform_indexing(db, source_id=source_id, version=None)
+            indexed_sources.append({
+                "source_id": source_id,
+                "name": source_name,
+                "chunks_count": run.chunk_count,
+                "status": run.status,
+            })
+        except Exception as e:
+            # A failed flush/statement leaves the transaction unusable; roll back so the
+            # next source starts clean (after_begin re-applies the tenant context).
+            db.rollback()
+            errors.append({
+                "source_id": source_id,
+                "name": source_name,
+                "error": _safe_index_error(e),
+            })
 
     return {
         "indexed_count": len(indexed_sources),
+        "failed_count": len(errors),
+        "already_indexed_count": already_indexed,
         "indexed_sources": indexed_sources,
         "errors": errors,
     }

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from auth.dependencies import AuthContext, get_current_auth, require_role
+from auth.dependencies import AuthContext, get_current_auth, require_role, require_tenant
 from db import Connector, ConnectorAudit, get_db, set_tenant_context, SyncRun, Source, Chunk, SourceVersion
 from vault.keys import compute_fingerprint, compute_last4, encrypt_secret
 from connectors.base import ConnectionTestResult, CatalogDiscoveryResult
@@ -41,6 +41,28 @@ class ConnectorTestRequest(BaseModel):
     config: Dict[str, Any] = Field(default_factory=dict)
     secret: Optional[str] = None
     connection_string: Optional[str] = None
+
+
+def _safe_config_error(exc: Exception) -> str:
+    """
+    Client-facing config error text. Pydantic's str() echoes input values and other
+    exceptions may embed the connection string, so only field locations / messages or
+    our own fixed ValueError texts are returned.
+    """
+    from pydantic import ValidationError
+    if isinstance(exc, ValidationError):
+        parts = []
+        for err in exc.errors():
+            loc = ".".join(str(x) for x in err.get("loc", ()) if x != "__root__")
+            parts.append(f"{loc}: {err.get('msg', 'invalid')}" if loc else str(err.get("msg", "invalid")))
+        return "; ".join(parts) or "invalid configuration"
+    if type(exc) is ValueError:
+        msg = str(exc)
+        # Never reflect anything that looks like it carries a URL or credentials.
+        if "://" in msg or "@" in msg or "password" in msg.lower():
+            return "invalid connection settings"
+        return msg
+    return "invalid connection settings"
 
 
 def _resolve_config_and_secret(
@@ -112,8 +134,8 @@ def list_connectors(
     db: Session = Depends(get_db),
 ):
     """List all connectors for the active tenant."""
-    set_tenant_context(db, auth.tenant.id if auth.tenant else 1)
-    tenant_id = auth.tenant.id if auth.tenant else 1
+    set_tenant_context(db, require_tenant(auth))
+    tenant_id = require_tenant(auth)
     connectors = db.query(Connector).filter(
         Connector.tenant_id == tenant_id
     ).order_by(Connector.created_at.desc()).all()
@@ -127,7 +149,7 @@ def create_connector(
     db: Session = Depends(get_db),
 ):
     """Create a new data connector with credentials encrypted in the vault."""
-    tenant_id = auth.tenant.id if auth.tenant else 1
+    tenant_id = require_tenant(auth)
     user_id = auth.user.id if auth.user else None
     set_tenant_context(db, tenant_id)
 
@@ -148,7 +170,7 @@ def create_connector(
         validated_cfg = connector_impl.validate_config(resolved_cfg)
         resolved_cfg = validated_cfg.model_dump()
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid config: {e}")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid config: {_safe_config_error(e)}")
 
     # Preliminary DB record to acquire ID
     conn_row = Connector(
@@ -204,7 +226,7 @@ def get_connector(
     db: Session = Depends(get_db),
 ):
     """Retrieve details and synced table sources for a single connector."""
-    tenant_id = auth.tenant.id if auth.tenant else 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     connector = db.query(Connector).filter(
         Connector.id == connector_id,
@@ -261,7 +283,7 @@ def update_connector(
     db: Session = Depends(get_db),
 ):
     """Update connector name, config, schedule, enabled state, or credentials."""
-    tenant_id = auth.tenant.id if auth.tenant else 1
+    tenant_id = require_tenant(auth)
     user_id = auth.user.id if auth.user else None
     set_tenant_context(db, tenant_id)
     connector = db.query(Connector).filter(
@@ -333,7 +355,7 @@ def delete_connector(
     db: Session = Depends(get_db),
 ):
     """Delete a connector."""
-    tenant_id = auth.tenant.id if auth.tenant else 1
+    tenant_id = require_tenant(auth)
     user_id = auth.user.id if auth.user else None
     set_tenant_context(db, tenant_id)
     connector = db.query(Connector).filter(
@@ -363,7 +385,7 @@ def test_existing_connector(
     db: Session = Depends(get_db),
 ):
     """Test reachability and privilege compliance for an existing saved connector."""
-    tenant_id = auth.tenant.id if auth.tenant else 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     connector = db.query(Connector).filter(
         Connector.id == connector_id,
@@ -402,7 +424,7 @@ def test_ephemeral_config(
     except Exception as e:
         return ConnectionTestResult(
             success=False,
-            message=str(e),
+            message=_safe_config_error(e),
             refusal_reason="INVALID_CONNECTION_STRING",
         )
     return impl.test_connection(resolved_cfg, {"password": resolved_secret})
@@ -415,7 +437,7 @@ def discover_catalog(
     db: Session = Depends(get_db),
 ):
     """Discover tables, columns, and exclusions for a saved connector."""
-    tenant_id = auth.tenant.id if auth.tenant else 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     connector = db.query(Connector).filter(
         Connector.id == connector_id,
@@ -446,7 +468,7 @@ def trigger_manual_sync(
     db: Session = Depends(get_db),
 ):
     """Trigger a manual sync run protected by advisory lock."""
-    tenant_id = auth.tenant.id if auth.tenant else 1
+    tenant_id = require_tenant(auth)
     user_id = auth.user.id if auth.user else None
     set_tenant_context(db, tenant_id)
     connector = db.query(Connector).filter(
@@ -472,7 +494,7 @@ def list_sync_runs(
     db: Session = Depends(get_db),
 ):
     """List recent synchronization runs for a connector."""
-    tenant_id = auth.tenant.id if auth.tenant else 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     connector = db.query(Connector).filter(
         Connector.id == connector_id,

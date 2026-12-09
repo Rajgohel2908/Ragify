@@ -10,7 +10,7 @@ import numpy as np
 from sqlalchemy.orm import Session
 from sqlalchemy import text, func
 
-from db import Chunk, IndexRun
+from db import Chunk, IndexRun, owned_index_run_ids, tenant_sql_predicate
 from indexing.embedder import Embedder, get_embedder
 
 
@@ -81,6 +81,9 @@ def retrieve_dense(
         run_ids = list(index_run_ids)
     else:
         run_ids = resolve_index_run_ids(db, source_ids=source_ids, index_run_id=index_run_id)
+    # Caller-supplied run ids are never trusted: keep only runs owned by the
+    # session's tenant (fails closed on PostgreSQL when no tenant is bound).
+    run_ids = owned_index_run_ids(db, run_ids)
     if not run_ids:
         return [], [], []
 
@@ -108,11 +111,13 @@ def retrieve_dense(
         vec_literal = "[" + ",".join(str(x) for x in query_vec) + "]"
 
         # Build query with optional allowed_chunk_ids filter
-        where_clauses = ["index_run_id = ANY(:run_ids)"]
+        tenant_sql, tenant_params = tenant_sql_predicate(db)
+        where_clauses = ["index_run_id = ANY(:run_ids)" + tenant_sql]
         params = {
             "vec_literal": vec_literal,
             "run_ids": run_ids,
             "top_k": top_k,
+            **tenant_params,
         }
 
         if allowed_chunk_ids is not None:

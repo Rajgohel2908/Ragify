@@ -19,7 +19,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
-from db import Connector, ConnectorAudit, Record, Source, SourceVersion, SpaceSource, SyncRun
+from db import (
+    Connector, ConnectorAudit, Record, Source, SourceVersion, SpaceSource, SyncRun,
+    describe_exception_safely, new_error_reference,
+)
 from vault.keys import decrypt_secret
 from .base import CanonicalRow, SyncDiffStats
 from .postgres.connector import PostgresConnector
@@ -68,8 +71,10 @@ def run_connector_sync(
             nonce=bytes(connector.secret_nonce),
         )
     except Exception as e:
-        error_msg = f"Credentials decryption failed: {e}"
-        logger.error("Sync run %s failed: %s", sync_run.id, error_msg)
+        logger.error(
+            "Sync run %s failed: credentials decryption failed (%s)",
+            sync_run.id, describe_exception_safely(e),
+        )
         sync_run.status = "failed"
         sync_run.error = "Credentials decryption failed (vault authentication error)"
         sync_run.finished_at = datetime.now(timezone.utc)
@@ -269,7 +274,10 @@ def run_connector_sync(
                         col_specs = [{"name": k} for k in (first_rec[0].keys() if first_rec and first_rec[0] else [])]
                         auto_register_source_table(db, tenant_id, source.id, clean_name, columns=col_specs)
                 except Exception as e:
-                    logger.warning(f"Failed to auto-register semantic table {clean_name}: {e}")
+                    logger.warning(
+                        "Failed to auto-register semantic table %s: %s",
+                        clean_name, describe_exception_safely(e),
+                    )
 
                 # 9. Auto-index synced rows into pgvector so Workspace Chat & Assistants can search immediately
                 try:
@@ -282,8 +290,12 @@ def run_connector_sync(
                         version=next_version_no,
                     )
                 except Exception as idx_err:
-                    logger.warning("Auto-indexing synced table %s failed: %s", clean_name, idx_err, exc_info=True)
-                    print(f"[WARN] Auto-indexing synced table {clean_name} failed: {idx_err}")
+                    # No exc_info / str(): SQLAlchemy messages embed bound row content.
+                    idx_ref = new_error_reference()
+                    logger.warning(
+                        "Auto-indexing synced table %s failed [ref=%s]: %s",
+                        clean_name, idx_ref, describe_exception_safely(idx_err),
+                    )
 
                 logger.info(
                     "Synced table %s (connector=%s, db_user=%s): rows=%s added=%s changed=%s",
@@ -298,9 +310,14 @@ def run_connector_sync(
 
             except Exception as table_err:
                 db.rollback()
-                msg = f"{clean_name}: {table_err}"
-                logger.warning("Skipping table %s during sync for connector %s: %s", clean_name, connector_id, table_err)
-                table_errors.append(msg)
+                # Stored on the sync run, sent to webhooks and returned by the API:
+                # never the raw exception text (client-DB values, bound parameters).
+                tbl_ref = new_error_reference()
+                logger.warning(
+                    "Skipping table %s during sync for connector %s [ref=%s]: %s",
+                    clean_name, connector_id, tbl_ref, describe_exception_safely(table_err),
+                )
+                table_errors.append(f"{clean_name}: sync failed (reference {tbl_ref})")
                 continue
 
         if table_errors and len(table_errors) == len(selected_tables):
@@ -329,20 +346,23 @@ def run_connector_sync(
         )
         db.add(audit)
         db.commit()
-        try:
-            from routers.tenants import dispatch_tenant_webhooks
-            dispatch_tenant_webhooks(db, tenant_id, "sync_failed", {"connector_id": connector.id, "error": str(e)})
-        except Exception:
-            pass
-        db.commit()
 
         return sync_run, total_stats
 
     except Exception as e:
         db.rollback()
-        logger.error("Sync failed for connector %s: %s", connector.id, e)
+        ref = new_error_reference()
+        # RuntimeError raised above already carries only sanitized per-table summaries.
+        safe_error = (
+            str(e) if (isinstance(e, RuntimeError) and table_errors and str(e) == "; ".join(table_errors))
+            else f"Sync failed. Reference: {ref}"
+        )
+        logger.error(
+            "Sync failed for connector %s [ref=%s]: %s",
+            connector.id, ref, describe_exception_safely(e),
+        )
         sync_run.status = "failed"
-        sync_run.error = str(e)
+        sync_run.error = safe_error
         sync_run.finished_at = datetime.now(timezone.utc)
         db.commit()
 
@@ -351,13 +371,16 @@ def run_connector_sync(
             connector_id=connector.id,
             event="sync_failed",
             actor_user_id=actor_user_id,
-            details={"sync_run_id": sync_run.id, "error": str(e)},
+            details={"sync_run_id": sync_run.id, "error": safe_error, "error_ref": ref},
         )
         db.add(audit)
         db.commit()
         try:
             from routers.tenants import dispatch_tenant_webhooks
-            dispatch_tenant_webhooks(db, tenant_id, "sync_failed", {"connector_id": connector.id, "error": str(e)})
+            dispatch_tenant_webhooks(
+                db, tenant_id, "sync_failed",
+                {"connector_id": connector.id, "error": safe_error, "error_ref": ref},
+            )
         except Exception:
             pass
         db.commit()

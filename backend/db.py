@@ -1068,9 +1068,9 @@ def set_tenant_context(session: Session, tenant_id: Optional[int] = None) -> Non
       application-level tenant guard below enforces it on SELECT / UPDATE / DELETE /
       INSERT for every RLS-protected model, independently of the database role
       (production runs with ALLOW_SUPERUSER_DB=1, which bypasses PostgreSQL RLS).
-    - Sets PostgreSQL locus.tenant_id for RLS. It is re-applied at the start of every
-      transaction (see _reapply_tenant_guc) because pooled connections can change
-      after a commit.
+    - Sets PostgreSQL locus.tenant_id for RLS, transaction-locally. It is re-applied
+      at the start of every transaction (see _reapply_tenant_guc) because pooled
+      connections can change after a commit.
     If tenant_id is None/<=0, the sentinel -1 is used to fail closed.
     """
     tid_int = int(tenant_id) if (tenant_id is not None and int(tenant_id) > 0) else -1
@@ -1078,7 +1078,9 @@ def set_tenant_context(session: Session, tenant_id: Optional[int] = None) -> Non
     if session.bind is not None and session.bind.dialect.name != "postgresql":
         return
     try:
-        session.execute(text("SELECT set_config('locus.tenant_id', :tid, false)"), {"tid": str(tid_int)})
+        # is_local=true: transaction-scoped, so the value can never outlive the
+        # transaction on a pooled connection (re-applied by _reapply_tenant_guc).
+        session.execute(text("SELECT set_config('locus.tenant_id', :tid, true)"), {"tid": str(tid_int)})
     except Exception as exc:
         import logging
         logging.getLogger(__name__).warning(
@@ -1180,11 +1182,16 @@ def _guard_tenant_writes(session, flush_context, instances) -> None:
 
 @_sa_event.listens_for(Session, "after_begin")
 def _reapply_tenant_guc(session, transaction, connection) -> None:
-    """Re-apply locus.tenant_id on every new transaction (pooled connection may differ)."""
+    """
+    Apply locus.tenant_id at the start of every transaction. The setting is
+    transaction-local, so a pooled connection returned by one tenant's session never
+    carries that tenant into the next checkout (sessions without a bound tenant then
+    see the unset value, i.e. no rows under RLS).
+    """
     tid = _bound_tenant(session)
     if tid is None or connection.dialect.name != "postgresql":
         return
-    connection.execute(text("SELECT set_config('locus.tenant_id', :tid, false)"), {"tid": str(tid)})
+    connection.execute(text("SELECT set_config('locus.tenant_id', :tid, true)"), {"tid": str(tid)})
 
 
 
@@ -1215,6 +1222,62 @@ def describe_exception_safely(exc: BaseException) -> str:
         if val:
             parts.append(f"{attr}={val}")
     return " ".join(parts)
+
+
+# ── Raw SQL tenant enforcement ────────────────────────────────────────────────
+# The ORM guard above does not see text() statements. Every raw query against a
+# tenant-owned table must obtain its tenant from raw_sql_tenant() and put it in the
+# SQL itself. On PostgreSQL (every deployed environment) a missing / sentinel tenant
+# fails closed. SQLite exists only for in-memory unit tests: there the predicate is
+# added when a tenant is bound and omitted otherwise.
+
+def raw_sql_tenant(session) -> Optional[int]:
+    tid = _bound_tenant(session)
+    if tid is not None and tid > 0:
+        return int(tid)
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        raise TenantIsolationError("Tenant context is required for this query.")
+    return None
+
+
+def tenant_sql_predicate(session, column: str = "tenant_id", param: str = "tenant_id"):
+    """Return (sql_fragment, params) such as (" AND tenant_id = :tenant_id", {...})."""
+    tid = raw_sql_tenant(session)
+    if tid is None:
+        return "", {}
+    return f" AND {column} = :{param}", {param: tid}
+
+
+def assert_source_owned(session, source_id: int) -> None:
+    """Fail closed unless source_id belongs to the session's tenant (checked in SQL)."""
+    tid = raw_sql_tenant(session)
+    if tid is None:
+        return
+    owned = (
+        session.query(Source.id)
+        .filter(Source.id == int(source_id), Source.tenant_id == tid)
+        .first()
+    )
+    if not owned:
+        raise TenantIsolationError("Source not found in this workspace.")
+
+
+def owned_index_run_ids(session, run_ids) -> list:
+    """Keep only index runs owned by the session's tenant (checked in SQL)."""
+    ids = [int(r) for r in (run_ids or [])]
+    if not ids:
+        return []
+    tid = raw_sql_tenant(session)
+    if tid is None:
+        return ids
+    rows = (
+        session.query(IndexRun.id)
+        .filter(IndexRun.id.in_(ids), IndexRun.tenant_id == tid)
+        .all()
+    )
+    owned = {r[0] for r in rows}
+    return [i for i in ids if i in owned]
 
 
 def get_db():

@@ -7,7 +7,7 @@ GET  /index-runs/{id}/chunks     — Preview chunks with metadata (no embeddings
 """
 
 from typing import Optional, List
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -30,6 +30,39 @@ class IndexRequest(BaseModel):
     chunk_size: Optional[int] = None
     chunk_overlap: Optional[int] = None
     chunk_strategy: Optional[str] = "paragraph"
+
+
+# Indexing runs synchronously inside one HTTP request, and Render ends any request
+# after 100 minutes. A run still 'running' after this long belongs to a process that
+# was killed (restart, OOM, deploy) before its failure handler could execute.
+STALE_RUN_AFTER = timedelta(hours=2)
+INTERRUPTED_RUN_ERROR = "Indexing was interrupted before completion."
+
+
+def reap_stale_index_runs(db: Session, source_id: int) -> int:
+    """Mark a source's abandoned 'running' runs as failed and drop their chunks."""
+    cutoff = datetime.utcnow() - STALE_RUN_AFTER
+    stale = (
+        db.query(IndexRun)
+        .filter(
+            IndexRun.source_id == source_id,
+            IndexRun.status == "running",
+            IndexRun.created_at < cutoff,
+        )
+        .all()
+    )
+    if not stale:
+        return 0
+    stale_ids = [r.id for r in stale]
+    db.query(Chunk).filter(Chunk.index_run_id.in_(stale_ids)).delete(synchronize_session=False)
+    now = datetime.utcnow()
+    for r in stale:
+        r.status = "failed"
+        r.error = INTERRUPTED_RUN_ERROR
+        r.finished_at = now
+    db.commit()
+    logger.warning("Marked %d interrupted index run(s) failed for source %s", len(stale_ids), source_id)
+    return len(stale_ids)
 
 
 def perform_indexing(
@@ -64,6 +97,8 @@ def perform_indexing(
     embedder = get_embedder()
     config.validate_embed_dim(embedder.dimension)
 
+    reap_stale_index_runs(db, source_id)
+
     # 1. Create index_runs row in 'running' status
     t_id = source.tenant_id   # verified parent source (NOT NULL)
     run = IndexRun(
@@ -79,8 +114,17 @@ def perform_indexing(
         error=None,
     )
     db.add(run)
-    db.commit()
-    db.refresh(run)
+    try:
+        db.commit()
+        db.refresh(run)
+    except Exception:
+        # Nothing was persisted. Roll back so the pending run cannot be flushed by a
+        # later commit (leaving it 'running' forever) and the session stays usable.
+        db.rollback()
+        raise
+    # Captured now: a failed flush expires `run`, and reading run.id before rollback()
+    # would raise PendingRollbackError.
+    run_id = run.id
 
     try:
         # 2. Fetch only ACTIVE documents and records for the target version
@@ -158,15 +202,23 @@ def perform_indexing(
         return run
 
     except Exception as e:
-        db.rollback()
-        db.query(Chunk).filter(Chunk.index_run_id == run.id).delete()
         # Never persist/return str(e): SQLAlchemy errors embed chunk text (bound parameters).
         ref = new_error_reference()
         logger.error("Indexing failed (ref=%s, source=%s): %s", ref, source_id, describe_exception_safely(e))
-        run.status = "failed"
-        run.error = f"Indexing failed. Reference: {ref}"
-        run.finished_at = datetime.utcnow()
-        db.commit()
+        try:
+            db.rollback()
+            db.query(Chunk).filter(Chunk.index_run_id == run_id).delete(synchronize_session=False)
+            run.status = "failed"
+            run.error = f"Indexing failed. Reference: {ref}"
+            run.finished_at = datetime.utcnow()
+            db.commit()
+        except Exception as cleanup_exc:
+            # The run stays 'running'; reap_stale_index_runs() fails it on a later attempt.
+            db.rollback()
+            logger.error(
+                "Could not mark index run %s failed (ref=%s): %s",
+                run_id, ref, describe_exception_safely(cleanup_exc),
+            )
         raise
 
 

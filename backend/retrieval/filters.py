@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 import logging
 
-from db import Chunk
+from db import Chunk, raw_sql_tenant
 
 logger = logging.getLogger(__name__)
 
@@ -67,13 +67,21 @@ class RetrievalFilters(BaseModel):
         )
 
 
-def build_filter_sql(run_ids: List[int], filters: RetrievalFilters) -> Tuple[str, Dict[str, Any]]:
+def build_filter_sql(
+    run_ids: List[int],
+    filters: RetrievalFilters,
+    tenant_id: Optional[int] = None,
+) -> Tuple[str, Dict[str, Any]]:
     """
     Pure SQL builder that generates parameterized PostgreSQL query with bound parameters only.
-    Guaranteed zero string interpolation of user values.
+    Guaranteed zero string interpolation of user values. When tenant_id is given the
+    query is restricted to that tenant's chunks.
     """
     clauses = ["index_run_id = ANY(:run_ids)"]
     params: Dict[str, Any] = {"run_ids": run_ids}
+    if tenant_id is not None:
+        clauses.append("tenant_id = :tenant_id")
+        params["tenant_id"] = int(tenant_id)
 
     if filters.modality is not None:
         clauses.append("metadata->>'modality' = ANY(:modalities)")
@@ -149,7 +157,8 @@ def resolve_allowed_chunk_ids(
     is_postgres = (bind_engine.dialect.name == "postgresql")
 
     if is_postgres:
-        sql_query, params = build_filter_sql(run_ids, filters)
+        # raw_sql_tenant fails closed on PostgreSQL when no tenant is bound
+        sql_query, params = build_filter_sql(run_ids, filters, tenant_id=raw_sql_tenant(db))
         rows = db.execute(text(sql_query), params).fetchall()
         return {r[0] for r in rows}
     else:

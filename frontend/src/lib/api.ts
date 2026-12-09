@@ -15,6 +15,15 @@ export interface SourceItem {
   [key: string]: any;
 }
 
+export interface IndexUnindexedResult {
+  indexed_count: number;
+  /** Absent on backends that predate the field; derive from errors.length. */
+  failed_count?: number;
+  already_indexed_count?: number;
+  indexed_sources: { source_id: number; name: string; chunks_count: number; status: string }[];
+  errors: { source_id: number; name: string; error: string }[];
+}
+
 export type QualityReport = any;
 
 export interface CleaningProposal {
@@ -192,7 +201,7 @@ export const api = {
   deleteSource: (id: number) =>
     requestJson(`/api/sources/${id}`, { method: "DELETE" }),
   indexUnindexedSources: () =>
-    requestJson("/api/sources/index-unindexed", { method: "POST" }),
+    requestJson<IndexUnindexedResult>("/api/sources/index-unindexed", { method: "POST" }),
   uploadFile: async (file: File) => {
     const CHUNK_THRESHOLD_BYTES = 2 * 1024 * 1024; // 2 MB
     if (file.size <= CHUNK_THRESHOLD_BYTES) {

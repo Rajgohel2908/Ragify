@@ -20,7 +20,10 @@ from typing import List, Dict, Any, Optional, Tuple, Set
 from sqlalchemy.orm import Session
 from sqlalchemy import text, func
 
-from db import Record, Source, SourceVersion, CleaningProposal, QualityReport
+from db import (
+    Record, Source, SourceVersion, CleaningProposal, QualityReport,
+    assert_source_owned, tenant_sql_predicate, describe_exception_safely,
+)
 from routing.context import StructuredTableSchema
 
 logger = logging.getLogger(__name__)
@@ -168,6 +171,12 @@ def execute_aggregation(
 
     dialect = db.bind.dialect.name if db.bind else "postgresql"
 
+    # 1b. Tenant ownership: table_schema may be caller-built, so the source must be
+    # proven to belong to the session's tenant, and every raw query below carries the
+    # tenant predicate. Both fail closed on PostgreSQL when no tenant is bound.
+    assert_source_owned(db, source_id)
+    t_sql, t_params = tenant_sql_predicate(db)
+
     # 2. Deduplicate filter values by normalized form (lower/trim)
     # Map (column, norm_val) -> list of original raw values
     norm_filters_map: Dict[Tuple[str, str], List[str]] = {}
@@ -185,19 +194,19 @@ def execute_aggregation(
                 sql_canon = text(
                     "SELECT trim(data ->> :fcol) AS raw_spelling, COUNT(*) AS cnt "
                     "FROM records "
-                    "WHERE source_id = :sid AND version_no = :v AND status = 'active' "
+                    "WHERE source_id = :sid" + t_sql + " AND version_no = :v AND status = 'active' "
                     "  AND lower(trim(data ->> :fcol)) = :nval "
                     "GROUP BY raw_spelling ORDER BY cnt DESC, raw_spelling ASC"
                 )
                 res_c = db.execute(
                     sql_canon,
-                    {"sid": source_id, "v": v_no, "fcol": f_col, "nval": norm_val}
+                    {"sid": source_id, "v": v_no, "fcol": f_col, "nval": norm_val, **t_params}
                 ).fetchall()
                 if res_c:
                     canonical_val = res_c[0][0]
                     variants = [r[0] for r in res_c]
             except Exception as e:
-                logger.debug(f"Canonical spelling query failed ({e}), using default.")
+                logger.debug("Canonical spelling query failed (%s), using default.", describe_exception_safely(e))
         else:
             recs = db.query(Record).filter(
                 Record.source_id == source_id,
@@ -262,6 +271,7 @@ def execute_aggregation(
                 "sid": source_id,
                 "v": v_no,
                 "status": "active",
+                **t_params,
             }
             f_clauses = []
             for i, f in enumerate(deduped_filters):
@@ -271,7 +281,7 @@ def execute_aggregation(
             where_f = (" AND " + " AND ".join(f_clauses)) if f_clauses else ""
             sql_records = text(
                 f"SELECT id, data, metadata FROM records "
-                f"WHERE source_id = :sid AND version_no = :v AND status = :status {where_f}"
+                f"WHERE source_id = :sid{t_sql} AND version_no = :v AND status = :status {where_f}"
             )
             raw_records = db.execute(sql_records, params).fetchall()
             for r_id, r_data, r_meta in raw_records:
@@ -446,6 +456,7 @@ def execute_aggregation(
             "source_id": source_id,
             "version_no": v_no,
             "status": "active",
+            **t_params,
         }
         filter_clauses = []
         for i, (f_col, f_val) in enumerate(active_filters):
@@ -478,7 +489,7 @@ def execute_aggregation(
                 {select_grp}
                 1 AS row_marker
             FROM records
-            WHERE source_id = :source_id
+            WHERE source_id = :source_id{t_sql}
               AND version_no = :version_no
               AND status = :status
               {filter_sql}
@@ -594,7 +605,7 @@ def execute_aggregation(
         if column and rows_used > 0:
             sql_col_rows = text(
                 f"SELECT data ->> :col_target AS val_raw, metadata FROM records "
-                f"WHERE source_id = :source_id AND version_no = :version_no AND status = :status {filter_sql}"
+                f"WHERE source_id = :source_id{t_sql} AND version_no = :version_no AND status = :status {filter_sql}"
             )
             raw_col_rows = db.execute(sql_col_rows, params).fetchall()
             for val_raw, meta in raw_col_rows:
@@ -799,16 +810,17 @@ def _build_data_quality_notes(
         outlier_count = 0
         try:
             if dialect == "postgresql":
+                o_sql, o_params = tenant_sql_predicate(db)
                 sql_outliers = text(
                     "SELECT COUNT(*) FROM records "
-                    "WHERE source_id = :sid AND version_no = :v AND status = 'active' "
+                    "WHERE source_id = :sid" + o_sql + " AND version_no = :v AND status = 'active' "
                     "  AND metadata -> 'outlier_flags' IS NOT NULL "
                     "  AND EXISTS ( "
                     "    SELECT 1 FROM jsonb_array_elements(metadata -> 'outlier_flags') elem "
                     "    WHERE elem ->> 'column' = :col "
                     "  )"
                 )
-                outlier_count = db.execute(sql_outliers, {"sid": source_id, "v": v_no, "col": column}).scalar() or 0
+                outlier_count = db.execute(sql_outliers, {"sid": source_id, "v": v_no, "col": column, **o_params}).scalar() or 0
             else:
                 all_v_recs = db.query(Record).filter(
                     Record.source_id == source_id, Record.version_no == v_no, Record.status == "active"
@@ -819,7 +831,7 @@ def _build_data_quality_notes(
                     if any(isinstance(o, dict) and o.get("column") == column for o in oflags):
                         outlier_count += 1
         except Exception as e:
-            logger.debug(f"Outlier count check error: {e}")
+            logger.debug("Outlier count check error: %s", describe_exception_safely(e))
 
         if outlier_count > 0:
             data_quality_notes.append(f"{outlier_count} values in '{column}' are flagged as outliers (included in result)")

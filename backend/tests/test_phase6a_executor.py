@@ -36,6 +36,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from db import Base, Source, Record, SourceVersion
+from db import set_tenant_context
 from routing.context import StructuredTableSchema
 from structured.executor import execute_aggregation, NUMERIC_REGEX
 from structured.render import render_answer
@@ -58,6 +59,7 @@ def test_db():
     Base.metadata.create_all(bind=engine)
     Session = sessionmaker(bind=engine)
     session = Session()
+    set_tenant_context(session, 1)  # bound like an authenticated request (default workspace); raw-SQL paths fail closed without it
     try:
         yield session
     finally:

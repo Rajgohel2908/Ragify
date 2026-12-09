@@ -162,7 +162,8 @@ def _apply_structured(
     new_version: int,
     proposals: List,
     db: Session,
-    tenant_id: int = 1,
+    *,
+    tenant_id: int,
 ) -> Dict:
     """Copy base rows to new_version, apply transforms, log, re-profile."""
 
@@ -430,7 +431,8 @@ def _apply_unstructured(
     new_version: int,
     proposals: List,
     db: Session,
-    tenant_id: int = 1,
+    *,
+    tenant_id: int,
 ) -> Dict:
     """Copy base documents to new_version, apply transforms, log, re-profile."""
 
