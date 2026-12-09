@@ -128,7 +128,9 @@ def require_test_database_url(environ: Optional[Mapping[str, str]] = None) -> st
 
 # ── Credential scrubbing for test processes ──────────────────────────────────
 # Tests must never hold production credentials, whatever the developer's shell or
-# backend/.env contains. Matching variables are REMOVED from the environment.
+# backend/.env contains. Matching variables are set to "" rather than deleted: python-
+# dotenv never overrides an existing variable, so a stray load_dotenv() anywhere in the
+# process cannot repopulate them (the original conftest relied on the same rule).
 
 import re as _re
 
@@ -155,10 +157,18 @@ def is_credential_var(name: str) -> bool:
     )
 
 
+# Always blanked, even when absent, so they can never be filled in later.
+ALWAYS_BLANKED_VARS = (
+    "SUPABASE_URL", "SUPABASE_SECRET_KEY", "SUPABASE_BUCKET", "SUPABASE_JWKS_URL",
+    "SUPABASE_PUBLISHABLE_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "LOCUS_MASTER_KEYS", "RAGIFY_MFA_ENCRYPTION_KEY",
+)
+
+
 def scrub_test_environment(environ=None) -> list:
-    """Remove credential variables from `environ` (default os.environ). Returns their names."""
+    """Blank every credential variable in `environ` (default os.environ). Returns their names."""
     env = os.environ if environ is None else environ
-    removed = sorted(k for k in list(env) if is_credential_var(k))
-    for key in removed:
-        del env[key]
-    return removed
+    names = sorted({k for k in list(env) if is_credential_var(k)} | set(ALWAYS_BLANKED_VARS))
+    for key in names:
+        env[key] = ""
+    return names

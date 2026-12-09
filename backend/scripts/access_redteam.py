@@ -18,13 +18,14 @@ sys.path.insert(0, str(backend_dir))
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
-from dotenv import load_dotenv
 
-_env_path = backend_dir / ".env"
-if _env_path.exists():
-    load_dotenv(dotenv_path=_env_path)
-else:
-    load_dotenv()
+_backend_dir = Path(__file__).resolve().parent.parent
+if str(_backend_dir) not in sys.path:
+    sys.path.insert(0, str(_backend_dir))
+from env_loading import load_app_dotenv  # noqa: E402
+
+# backend/.env, else the nearest parent .env; never under pytest (env_loading.py)
+load_app_dotenv()
 
 from db import Base, Tenant, User, Source, Record, SemanticTable, SemanticColumn, Metric, set_tenant_context
 from access.scope import Scope, ScopeType

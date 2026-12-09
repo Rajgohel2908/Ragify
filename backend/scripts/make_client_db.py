@@ -21,17 +21,18 @@ import urllib.parse
 from pathlib import Path
 import psycopg2
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
-from dotenv import load_dotenv
 
 backend_dir = Path(__file__).resolve().parent.parent
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
-env_path = backend_dir / ".env"
-if env_path.exists():
-    load_dotenv(dotenv_path=env_path)
-else:
-    load_dotenv()
+_backend_dir = Path(__file__).resolve().parent.parent
+if str(_backend_dir) not in sys.path:
+    sys.path.insert(0, str(_backend_dir))
+from env_loading import load_app_dotenv  # noqa: E402
+
+# backend/.env, else the nearest parent .env; never under pytest (env_loading.py)
+load_app_dotenv()
 
 
 def get_postgres_admin_conn():

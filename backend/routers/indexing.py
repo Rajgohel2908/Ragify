@@ -32,37 +32,56 @@ class IndexRequest(BaseModel):
     chunk_strategy: Optional[str] = "paragraph"
 
 
-# Indexing runs synchronously inside one HTTP request, and Render ends any request
-# after 100 minutes. A run still 'running' after this long belongs to a process that
-# was killed (restart, OOM, deploy) before its failure handler could execute.
-STALE_RUN_AFTER = timedelta(hours=2)
+# Run lifecycle guarantees (no schema change needed):
+#   * A run's chunks are inserted in the SAME transaction that flips it to 'completed',
+#     so a killed process can never leave visible partial chunks.
+#   * Every status change out of 'running' is a compare-and-set (UPDATE ... WHERE
+#     status = 'running'): a run is completed OR failed exactly once, and a late
+#     completion can never overwrite a failure (or vice versa).
+#   * A run refuses to complete after MAX_RUN_DURATION. Only runs older than
+#     STALE_RUN_AFTER (> MAX_RUN_DURATION) are reaped, so the reaper only ever fails
+#     runs that could no longer complete anyway: it cannot cut short a live job.
+MAX_RUN_DURATION = timedelta(hours=6)
+STALE_RUN_AFTER = MAX_RUN_DURATION + timedelta(minutes=30)
 INTERRUPTED_RUN_ERROR = "Indexing was interrupted before completion."
+RUN_TOO_LONG_ERROR = "Indexing exceeded the maximum run duration."
+
+
+class IndexRunNoLongerActive(RuntimeError):
+    """The run left 'running' (reaped or failed elsewhere) before this job completed it."""
+
+
+def _transition_run(db: Session, run_id: int, **values) -> bool:
+    """Compare-and-set a run out of 'running'. Returns True if this call changed it."""
+    updated = (
+        db.query(IndexRun)
+        .filter(IndexRun.id == run_id, IndexRun.status == "running")
+        .update(values, synchronize_session=False)
+    )
+    return updated == 1
 
 
 def reap_stale_index_runs(db: Session, source_id: int) -> int:
-    """Mark a source's abandoned 'running' runs as failed and drop their chunks."""
+    """Fail a source's abandoned 'running' runs (older than STALE_RUN_AFTER) and drop their chunks."""
     cutoff = datetime.utcnow() - STALE_RUN_AFTER
-    stale = (
-        db.query(IndexRun)
-        .filter(
+    candidates = [
+        r[0] for r in db.query(IndexRun.id).filter(
             IndexRun.source_id == source_id,
             IndexRun.status == "running",
             IndexRun.created_at < cutoff,
-        )
-        .all()
-    )
-    if not stale:
-        return 0
-    stale_ids = [r.id for r in stale]
-    db.query(Chunk).filter(Chunk.index_run_id.in_(stale_ids)).delete(synchronize_session=False)
+        ).all()
+    ]
+    reaped = []
     now = datetime.utcnow()
-    for r in stale:
-        r.status = "failed"
-        r.error = INTERRUPTED_RUN_ERROR
-        r.finished_at = now
+    for run_id in candidates:
+        if _transition_run(db, run_id, status="failed", error=INTERRUPTED_RUN_ERROR, finished_at=now):
+            reaped.append(run_id)
+    if reaped:
+        db.query(Chunk).filter(Chunk.index_run_id.in_(reaped)).delete(synchronize_session=False)
     db.commit()
-    logger.warning("Marked %d interrupted index run(s) failed for source %s", len(stale_ids), source_id)
-    return len(stale_ids)
+    if reaped:
+        logger.warning("Marked %d interrupted index run(s) failed for source %s", len(reaped), source_id)
+    return len(reaped)
 
 
 def perform_indexing(
@@ -125,6 +144,7 @@ def perform_indexing(
     # Captured now: a failed flush expires `run`, and reading run.id before rollback()
     # would raise PendingRollbackError.
     run_id = run.id
+    started = datetime.utcnow()
 
     try:
         # 2. Fetch only ACTIVE documents and records for the target version
@@ -193,10 +213,13 @@ def perform_indexing(
                 )
                 db.add(chunk_record)
 
-        # 5. Mark index run as completed
-        run.chunk_count = len(chunks_data)
-        run.status = "completed"
-        run.finished_at = datetime.utcnow()
+        # 5. Insert chunks and mark the run completed in ONE transaction (compare-and-set)
+        if datetime.utcnow() - started > MAX_RUN_DURATION:
+            raise IndexRunNoLongerActive(RUN_TOO_LONG_ERROR)
+        db.flush()
+        if not _transition_run(db, run_id, status="completed",
+                               chunk_count=len(chunks_data), finished_at=datetime.utcnow()):
+            raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
         db.commit()
         db.refresh(run)
         return run
@@ -207,10 +230,11 @@ def perform_indexing(
         logger.error("Indexing failed (ref=%s, source=%s): %s", ref, source_id, describe_exception_safely(e))
         try:
             db.rollback()
-            db.query(Chunk).filter(Chunk.index_run_id == run_id).delete(synchronize_session=False)
-            run.status = "failed"
-            run.error = f"Indexing failed. Reference: {ref}"
-            run.finished_at = datetime.utcnow()
+            # Only if still 'running': a reaped run keeps its "interrupted" error.
+            if _transition_run(db, run_id, status="failed",
+                               error=f"Indexing failed. Reference: {ref}",
+                               finished_at=datetime.utcnow()):
+                db.query(Chunk).filter(Chunk.index_run_id == run_id).delete(synchronize_session=False)
             db.commit()
         except Exception as cleanup_exc:
             # The run stays 'running'; reap_stale_index_runs() fails it on a later attempt.

@@ -319,3 +319,32 @@ def test_retry_after_interrupted_indexing(app_sessions, owner_engine, tenants, f
     assert status == "failed" and error == INTERRUPTED_RUN_ERROR
     assert _chunk_count(owner_engine, "index_run_id = :r", {"r": stale_id}) == 0
     assert [r.status for r in _runs(owner_engine, [tenants.a])].count("completed") == 1
+
+
+def test_run_reaped_mid_job_cannot_complete_pg(app_sessions, owner_engine, tenants):
+    """Another connection fails the run while the job embeds: the job's compare-and-set
+    completion matches no row, its chunks roll back, and the run keeps the reaper's status."""
+    sid = _seed(owner_engine, tenants.a, "one.txt", pages=2)
+
+    class _ReapDuringEmbed(emb.FakeEmbedder):
+        def embed_documents(self, texts):
+            with owner_engine.begin() as c:
+                c.execute(text(
+                    "UPDATE index_runs SET status = 'failed', error = :e "
+                    "WHERE source_id = :s AND status = 'running'"),
+                    {"e": INTERRUPTED_RUN_ERROR, "s": sid})
+            return super().embed_documents(texts)
+
+    previous = emb._embedder_instance
+    emb.set_embedder(_ReapDuringEmbed(384))
+    try:
+        result = _index(app_sessions, tenants.a)
+    finally:
+        emb._embedder_instance = previous
+
+    assert result["indexed_count"] == 0 and result["failed_count"] == 1, result
+    with owner_engine.connect() as c:
+        rows = c.execute(text("SELECT status, error FROM index_runs WHERE source_id = :s"),
+                         {"s": sid}).fetchall()
+    assert [(r.status, r.error) for r in rows] == [("failed", INTERRUPTED_RUN_ERROR)]
+    assert _chunk_count(owner_engine, "source_id = :s", {"s": sid}) == 0

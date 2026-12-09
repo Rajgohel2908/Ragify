@@ -228,21 +228,23 @@ def test_run_insert_failure_leaves_no_running_record(session_factory):
     assert a not in {sid for sid, *_ in _runs(session_factory)}
 
 
-def test_failure_marking_failure_still_returns_200(session_factory):
+def test_failure_marking_failure_still_returns_200(session_factory, monkeypatch):
     """Chunk insert fails, then marking the run failed also fails: no 500, next source indexes."""
+    import routers.indexing as ri
+
     a = _seed(session_factory, 1, "one.txt")
     b = _seed(session_factory, 1, "two.txt")
+    real_transition = ri._transition_run
+    failures = {"left": 1}
 
-    class _FailChunkThenStatus(_FailInsert):
-        def __call__(self, session, flush_context, instances):
-            if self.left > 0 and (
-                any(isinstance(o, Chunk) for o in session.new)
-                or any(isinstance(o, IndexRun) and o.status == "failed" for o in session.dirty)
-            ):
-                self.left -= 1
-                raise RuntimeError("simulated persistence failure")
+    def flaky_transition(db, run_id, **values):
+        if values.get("status") == "failed" and failures["left"]:
+            failures["left"] -= 1
+            raise RuntimeError("simulated persistence failure")
+        return real_transition(db, run_id, **values)
 
-    with _FailChunkThenStatus(None, times=2):
+    monkeypatch.setattr(ri, "_transition_run", flaky_transition)
+    with _FailInsert(Chunk, times=1):
         r = _client(session_factory, 1).post("/sources/index-unindexed")
 
     assert r.status_code == 200
@@ -255,6 +257,58 @@ def test_failure_marking_failure_still_returns_200(session_factory):
         assert s.query(Chunk).filter(Chunk.source_id == a).count() == 0
     finally:
         s.close()
+
+
+def test_run_reaped_mid_job_cannot_complete(session_factory):
+    """If the run leaves 'running' while embedding (e.g. reaped elsewhere), the job must not
+    flip it to completed or leave chunks: completion is a compare-and-set."""
+    sid = _seed(session_factory, 1, "one.txt")
+
+    class _ReapDuringEmbed(FakeEmbedder):
+        def embed_documents(self, texts):
+            s = session_factory()
+            try:
+                run = s.query(IndexRun).filter(IndexRun.source_id == sid, IndexRun.status == "running").one()
+                run.status, run.error = "failed", INTERRUPTED_RUN_ERROR
+                s.commit()
+            finally:
+                s.close()
+            return super().embed_documents(texts)
+
+    set_embedder(_ReapDuringEmbed(384))
+    r = _client(session_factory, 1).post("/sources/index-unindexed")
+
+    assert r.status_code == 200
+    assert r.json()["indexed_count"] == 0 and r.json()["failed_count"] == 1
+    s = session_factory()
+    try:
+        runs = s.query(IndexRun).filter(IndexRun.source_id == sid).all()
+        assert [(x.status, x.error) for x in runs] == [("failed", INTERRUPTED_RUN_ERROR)]
+        assert s.query(Chunk).filter(Chunk.source_id == sid).count() == 0
+    finally:
+        s.close()
+
+
+def test_run_over_max_duration_refuses_to_complete(session_factory, monkeypatch):
+    import routers.indexing as ri
+
+    sid = _seed(session_factory, 1, "one.txt")
+    monkeypatch.setattr(ri, "MAX_RUN_DURATION", timedelta(seconds=-1))
+    r = _client(session_factory, 1).post("/sources/index-unindexed")
+
+    assert r.status_code == 200 and r.json()["failed_count"] == 1
+    assert [st for s_id, _, st, _ in _runs(session_factory) if s_id == sid] == ["failed"]
+    s = session_factory()
+    try:
+        assert s.query(Chunk).filter(Chunk.source_id == sid).count() == 0
+    finally:
+        s.close()
+
+
+def test_stale_cutoff_exceeds_max_run_duration():
+    """The reaper may only touch runs that can no longer complete."""
+    import routers.indexing as ri
+    assert ri.STALE_RUN_AFTER > ri.MAX_RUN_DURATION
 
 
 def test_stale_running_run_is_reaped_on_retry(session_factory):

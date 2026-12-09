@@ -159,8 +159,14 @@ export default function SourcesPage() {
         });
       }
     } catch (err: any) {
+      // The request itself failed (e.g. 502/504 from the proxy): report it as a failure
+      // and show what is still unindexed according to the server, never as success.
+      const fresh = await loadSources();
+      const pending = fresh ? fresh.filter((s) => !s.is_indexed).length : null;
       setToast({
-        message: err.message || "Batch indexing failed.",
+        message:
+          `Indexing request failed: ${err.message || "unknown error"}.` +
+          (pending === null ? "" : ` ${pending} document(s) still unindexed.`),
         type: "error",
       });
     } finally {

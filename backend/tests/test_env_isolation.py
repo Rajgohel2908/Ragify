@@ -48,7 +48,7 @@ def test_dotenv_loading_is_disabled_in_this_process():
 
 
 def test_no_credentials_in_test_process():
-    leaked = sorted(k for k in os.environ if is_credential_var(k))
+    leaked = sorted(k for k, v in os.environ.items() if is_credential_var(k) and v)
     assert leaked == [], f"credential variables present in the test process: {leaked}"
     for name in ("SUPABASE_URL", "SUPABASE_SECRET_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY",
                  "ANTHROPIC_API_KEY", "LOCUS_MASTER_KEYS", "RAGIFY_MFA_ENCRYPTION_KEY"):
@@ -168,6 +168,55 @@ def test_scrub_removes_credentials_and_keeps_test_settings():
         "PG_PASS": "p", "DB_PASSWORD": "p",
         "PATH": "/usr/bin", "ENV": "development", "EMBED_MODEL": "m", "WARMUP_MODELS": "0",
     }
-    removed = scrub_test_environment(env)
-    assert set(env) == {"TEST_DATABASE_URL", "DATABASE_URL", "PATH", "ENV", "EMBED_MODEL", "WARMUP_MODELS"}
-    assert "GEMINI_API_KEY" in removed and "SUPABASE_URL" in removed
+    scrubbed = scrub_test_environment(env)
+    assert {k for k, v in env.items() if v} == {
+        "TEST_DATABASE_URL", "DATABASE_URL", "PATH", "ENV", "EMBED_MODEL", "WARMUP_MODELS"}
+    assert "GEMINI_API_KEY" in scrubbed and "SUPABASE_URL" in scrubbed
+
+
+def test_scrubbed_variables_cannot_be_repopulated_by_dotenv(tmp_path):
+    """A stray load_dotenv() after scrubbing must not bring credentials back."""
+    from dotenv import load_dotenv
+    env_file = tmp_path / ".env"
+    env_file.write_text("SUPABASE_URL=https://leak.example\nGEMINI_API_KEY=leak\n")
+    assert os.environ["SUPABASE_URL"] == "" and os.environ["GEMINI_API_KEY"] == ""
+    load_dotenv(dotenv_path=env_file)  # override=False, as every loader in the codebase
+    assert os.environ["SUPABASE_URL"] == "" and os.environ["GEMINI_API_KEY"] == ""
+
+
+# ── No module loads .env on its own ───────────────────────────────────────────
+# Regression: scripts/make_client_db.py (imported by test_postgres_connector.py) called
+# a bare load_dotenv() at import time, so collecting the suite loaded the root .env
+# into the whole pytest process after the conftest had scrubbed it.
+
+_DOTENV_CALL_ALLOWED = {
+    "env_loading.py",            # the single gate (disabled under pytest)
+    "conftest.py",               # loads ONLY backend/.env, then scrubs credentials
+    "scripts/setup_test_db.py",  # loads ONLY backend/.env (explicit path, no search)
+}
+
+
+def test_no_module_calls_load_dotenv_directly():
+    import ast
+
+    offenders = []
+    for path in BACKEND.rglob("*.py"):
+        rel = path.relative_to(BACKEND).as_posix()
+        if rel.startswith(("tests/", "security_tests/")) or "/__pycache__/" in rel or rel.startswith("venv/"):
+            continue
+        if rel in _DOTENV_CALL_ALLOWED:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                fn = node.func
+                name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", None)
+                if name in ("load_dotenv", "dotenv_values"):
+                    offenders.append(f"{rel}:{node.lineno}")
+    assert offenders == [], f"use env_loading.load_app_dotenv() instead: {offenders}"
+
+
+def test_config_holds_no_credentials():
+    import config
+    assert not getattr(config, "GEMINI_API_KEY", "")
+    assert config.SUPABASE_URL == "" and not config.SUPABASE_SECRET_KEY
