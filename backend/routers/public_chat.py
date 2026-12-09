@@ -167,21 +167,21 @@ def _resolve_session_or_key(
     if not token_str:
         raise HTTPException(
             status_code=401,
-            detail="Missing authentication credentials. Provide a session token or secret key (locus_sk_)."
+            detail="Missing authentication credentials. Provide a session token or secret key (ragify_sk_)."
         )
 
-    # 1. If it's a secret key (locus_sk_)
-    if token_str.startswith("locus_sk_"):
+    # 1. If it's a secret key (ragify_sk_ / legacy locus_sk_)
+    if token_str.startswith(("ragify_sk_", "locus_sk_")):
         key_record = validate_api_key(db, token_str, expected_kind="sk")
         if check_limit:
             check_rate_limit(db, f"api_key:{key_record.id}", key_record.rate_limit_rpm)
         return key_record.tenant_id, key_record.id, None
 
     # 2. Block publishable key on /v1/chat
-    if token_str.startswith("locus_pk_"):
+    if token_str.startswith(("ragify_pk_", "locus_pk_")):
         raise HTTPException(
             status_code=403,
-            detail="Publishable API keys (locus_pk_) cannot call /v1/chat directly. Exchange for a session token at POST /v1/session first."
+            detail="Publishable API keys (ragify_pk_) cannot call /v1/chat directly. Exchange for a session token at POST /v1/session first."
         )
 
     # 3. Otherwise, treat as chat session token
@@ -215,8 +215,8 @@ def create_chat_session(
     Validates Origin against the publishable key's allowed_origins.
     """
     raw_pk = _get_auth_header(request, body.publishable_key if body else None)
-    if not raw_pk or not raw_pk.startswith("locus_pk_"):
-        raise HTTPException(status_code=401, detail="Valid publishable key (locus_pk_) required")
+    if not raw_pk or not raw_pk.startswith(("ragify_pk_", "locus_pk_")):
+        raise HTTPException(status_code=401, detail="Valid publishable key (ragify_pk_) required")
 
     origin = request.headers.get("Origin") or request.headers.get("Referer")
     key_record = validate_api_key(db, raw_pk, expected_kind="pk", origin=origin)
@@ -225,7 +225,7 @@ def create_chat_session(
     limit_info = check_rate_limit(db, f"api_key:{key_record.id}", key_record.rate_limit_rpm)
 
     # Generate session token
-    raw_token = f"locus_cs_{secrets.token_urlsafe(32)}"
+    raw_token = f"ragify_cs_{secrets.token_urlsafe(32)}"
     t_hash = hash_key(raw_token)
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=config.LOCUS_CHAT_SESSION_LIFETIME_SECS)
 

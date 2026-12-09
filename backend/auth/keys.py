@@ -2,13 +2,14 @@
 keys.py — API key issuance, hashing, and validation for Ragify.
 
 Key formats:
-- Publishable: locus_pk_<base62> (client-side, restricted to allowed_origins)
-- Secret:      locus_sk_<base62> (server-side, bearer auth)
+- Publishable: ragify_pk_<base62> (client-side, restricted to allowed_origins)
+- Secret:      ragify_sk_<base62> (server-side, bearer auth)
+  (Legacy locus_pk_ / locus_sk_ prefixes are also accepted on validation.)
 
 Security:
 - Raw keys are generated with secrets.token_urlsafe(32) and NEVER stored.
 - Only the SHA-256 hash is stored in api_keys.key_hash.
-- Masked prefix locus_pk_*** or locus_sk_*** is preserved for UI identification.
+- Masked prefix ragify_pk_*** or ragify_sk_*** is preserved for UI identification.
 """
 
 import secrets
@@ -51,10 +52,10 @@ def generate_api_key(
     if kind not in ("pk", "sk"):
         raise ValueError("API key kind must be 'pk' or 'sk'")
 
-    prefix = f"locus_{kind}"
+    prefix = f"ragify_{kind}"
     raw_key = _generate_secret_token(prefix, length=36)
     k_hash = hash_key(raw_key)
-    k_prefix = raw_key[:12]  # e.g. locus_pk_abc
+    k_prefix = raw_key[:13]  # e.g. ragify_pk_abc
 
     key_record = ApiKey(
         tenant_id=tenant_id,
@@ -83,7 +84,7 @@ def validate_api_key(
     Validate raw API key against stored hash, expiry, revocation, and origin restrictions.
     Throws HTTPException(401 or 403) on any failure.
     """
-    if not raw_key or not (raw_key.startswith("locus_pk_") or raw_key.startswith("locus_sk_")):
+    if not raw_key or not raw_key.startswith(("ragify_pk_", "ragify_sk_", "locus_pk_", "locus_sk_")):
         raise HTTPException(status_code=401, detail="Invalid API key format")
 
     k_hash = hash_key(raw_key)
@@ -107,7 +108,7 @@ def validate_api_key(
         if expected_kind == "sk" and key_record.kind == "pk":
             raise HTTPException(
                 status_code=403,
-                detail="Publishable API keys (locus_pk_) cannot access server endpoints. Use a secret key (locus_sk_)."
+                detail="Publishable API keys (ragify_pk_) cannot access server endpoints. Use a secret key (ragify_sk_)."
             )
         raise HTTPException(status_code=403, detail=f"API key must be of kind '{expected_kind}'")
 

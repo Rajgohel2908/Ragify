@@ -155,8 +155,8 @@ def test_api_key_issuance_and_hashing(stage3_setup):
         raw_pk = setup["raw_pk"]
         raw_sk = setup["raw_sk"]
 
-        assert raw_pk.startswith("locus_pk_")
-        assert raw_sk.startswith("locus_sk_")
+        assert raw_pk.startswith("ragify_pk_")
+        assert raw_sk.startswith("ragify_sk_")
 
         # Check DB records
         pk_db = db.query(ApiKey).filter(ApiKey.id == setup["pk_rec_id"]).first()
@@ -211,7 +211,7 @@ def test_origin_validation_and_spoofing_rejected(stage3_client, stage3_setup):
     assert good_res.status_code == 200
     data = good_res.json()
     assert "session_token" in data
-    assert data["session_token"].startswith("locus_cs_")
+    assert data["session_token"].startswith("ragify_cs_")
 
 
 def test_secret_key_accepted_on_chat(stage3_client, stage3_setup):
