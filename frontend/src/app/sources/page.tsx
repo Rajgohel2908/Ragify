@@ -224,21 +224,58 @@ export default function SourcesPage() {
     }
   }
 
-  // Handle single source indexing
+  // Handle single source indexing (async 202 + polling)
   async function handleIndexSingle(sourceId: number, sourceName: string) {
     try {
       setIndexingSourceId(sourceId);
-      await api.startIndexRun(sourceId, {
+      let currentRun = await api.startIndexRun(sourceId, {
         version: 1,
         chunk_size: 800,
         chunk_overlap: 120,
       });
+
+      if (currentRun && currentRun.status === "running") {
+        let transientFailures = 0;
+        const maxPolls = 800;
+        for (let i = 0; i < maxPolls; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          try {
+            currentRun = await api.getIndexRun(currentRun.id);
+            transientFailures = 0;
+          } catch (pollErr: any) {
+            const msg = String(pollErr?.message || "");
+            const isTransient = /\(50[234]\)|Failed to fetch|NetworkError/i.test(msg);
+            transientFailures += 1;
+            if (isTransient && transientFailures < 5) {
+              continue;
+            }
+            throw pollErr;
+          }
+          if (currentRun.status === "completed" || currentRun.status === "failed") {
+            break;
+          }
+        }
+      }
+
       await loadSources();
-      setToast({
-        message: `Indexed "${sourceName}" successfully!`,
-        type: "success",
-      });
+      if (currentRun?.status === "completed") {
+        setToast({
+          message: `Indexed "${sourceName}" (${currentRun.chunk_count ?? 0} chunks).`,
+          type: "success",
+        });
+      } else if (currentRun?.status === "failed") {
+        setToast({
+          message: currentRun.error || `Indexing "${sourceName}" failed.`,
+          type: "error",
+        });
+      } else {
+        setToast({
+          message: `Indexing "${sourceName}" is still running in the background.`,
+          type: "error",
+        });
+      }
     } catch (err: any) {
+      await loadSources().catch(() => {});
       setToast({
         message: err.message || "Indexing failed.",
         type: "error",
