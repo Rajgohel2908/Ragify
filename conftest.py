@@ -11,13 +11,20 @@ backend_dir = Path(__file__).resolve().parent / "backend"
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
+# Application modules never load .env files under pytest (see backend/env_loading.py).
+os.environ["RAGIFY_DISABLE_DOTENV"] = "1"
+
 # Load ONLY backend/.env, never the repository-root .env (production credentials).
 env_file = backend_dir / ".env"
 if env_file.exists():
     load_dotenv(dotenv_path=env_file)
 
 import pytest  # noqa: E402
-from db_test_guard import TestDatabaseConfigError, require_test_database_url  # noqa: E402
+from db_test_guard import (  # noqa: E402
+    TestDatabaseConfigError,
+    require_test_database_url,
+    scrub_test_environment,
+)
 
 try:
     test_db_url = require_test_database_url()
@@ -27,8 +34,7 @@ except TestDatabaseConfigError as _exc:
 os.environ["DATABASE_URL"] = test_db_url
 os.environ["TEST_DATABASE_URL"] = test_db_url
 os.environ["WARMUP_MODELS"] = "0"
-for _key in ("SUPABASE_URL", "SUPABASE_SECRET_KEY", "SUPABASE_BUCKET"):
-    os.environ[_key] = ""
+scrub_test_environment()  # no Supabase / API / vault credentials in tests
 
 from sqlalchemy import create_engine, text
 

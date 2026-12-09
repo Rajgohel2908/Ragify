@@ -124,3 +124,41 @@ def require_test_database_url(environ: Optional[Mapping[str, str]] = None) -> st
     """Read TEST_DATABASE_URL from the environment and validate it."""
     env = os.environ if environ is None else environ
     return validate_test_database_url(env.get("TEST_DATABASE_URL"), env)
+
+
+# ── Credential scrubbing for test processes ──────────────────────────────────
+# Tests must never hold production credentials, whatever the developer's shell or
+# backend/.env contains. Matching variables are REMOVED from the environment.
+
+import re as _re
+
+# Any name containing one of these words is treated as a credential.
+_SECRET_NAME = _re.compile(r"(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE)", _re.IGNORECASE)
+# Credential-bearing names that do not match the pattern above.
+EXPLICIT_CREDENTIAL_VARS = frozenset({
+    "SUPABASE_URL", "SUPABASE_BUCKET",
+    "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OLLAMA_BASE_URL",
+    "DEMO_DATABASE_URL", "PG_PASS", "PGPASS", "PGPASSFILE",
+})
+# Needed by the test run itself; validated separately.
+TEST_ENV_ALLOWLIST = frozenset({"TEST_DATABASE_URL", "DATABASE_URL"})
+
+
+def is_credential_var(name: str) -> bool:
+    upper = name.upper()
+    if upper in TEST_ENV_ALLOWLIST:
+        return False
+    return (
+        upper in EXPLICIT_CREDENTIAL_VARS
+        or upper.startswith("SUPABASE_")
+        or bool(_SECRET_NAME.search(upper))
+    )
+
+
+def scrub_test_environment(environ=None) -> list:
+    """Remove credential variables from `environ` (default os.environ). Returns their names."""
+    env = os.environ if environ is None else environ
+    removed = sorted(k for k in list(env) if is_credential_var(k))
+    for key in removed:
+        del env[key]
+    return removed

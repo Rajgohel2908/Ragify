@@ -8,14 +8,10 @@ Supports split deployment (Vercel frontend + Render backend + Supabase PostgreSQ
 import os
 from pathlib import Path
 from typing import List, Optional
-from dotenv import load_dotenv
+from env_loading import load_app_dotenv
 
-# Load .env from backend directory if present
-env_path = Path(__file__).parent / ".env"
-if env_path.exists():
-    load_dotenv(dotenv_path=env_path)
-else:
-    load_dotenv()
+# backend/.env, else the nearest parent .env; never under pytest (see env_loading.py)
+load_app_dotenv()
 
 
 def _env_bool(name: str, default: bool = False, legacy_name: Optional[str] = None) -> bool:

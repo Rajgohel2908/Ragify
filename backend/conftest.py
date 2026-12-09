@@ -13,8 +13,12 @@ from dotenv import load_dotenv
 backend_dir = Path(__file__).resolve().parent
 sys.path.insert(0, str(backend_dir))
 
-# Load ONLY backend/.env. Never walk up to the repository-root .env, which holds
-# production credentials.
+# Application modules never load .env files under pytest (env_loading.py); this also
+# covers subprocesses that tests start.
+os.environ["RAGIFY_DISABLE_DOTENV"] = "1"
+
+# Load ONLY backend/.env (local test settings such as TEST_DATABASE_URL). Never the
+# repository-root .env, which holds production credentials.
 env_file = backend_dir / ".env"
 if env_file.exists():
     load_dotenv(dotenv_path=env_file)
@@ -22,7 +26,11 @@ if env_file.exists():
 # ── Database Isolation (fail closed) ──────────────────────────────────────────
 # TEST_DATABASE_URL must be set explicitly and point to a local ragstudio_test.
 # There is intentionally no fallback derived from DATABASE_URL.
-from db_test_guard import TestDatabaseConfigError, require_test_database_url  # noqa: E402
+from db_test_guard import (  # noqa: E402
+    TestDatabaseConfigError,
+    require_test_database_url,
+    scrub_test_environment,
+)
 
 try:
     test_db_url = require_test_database_url()
@@ -30,14 +38,11 @@ except TestDatabaseConfigError as _exc:
     raise pytest.UsageError(f"Refusing to run tests: {_exc}") from None
 
 # Force application code to point exclusively to the isolated test database.
-# Set BEFORE any application module is imported: db.py calls load_dotenv(), which
-# would otherwise pick up the root .env, but load_dotenv never overrides existing keys.
 os.environ["DATABASE_URL"] = test_db_url
 
-# Never let tests reach production object storage. Empty (not deleted) values
-# stop load_dotenv from re-populating them from the root .env.
-for _key in ("SUPABASE_URL", "SUPABASE_SECRET_KEY", "SUPABASE_BUCKET"):
-    os.environ[_key] = ""
+# No credentials in the test process, wherever they came from (shell, backend/.env):
+# Supabase storage, LLM / embedding API keys, vault master keys, tokens, passwords.
+scrub_test_environment()
 
 
 @pytest.fixture

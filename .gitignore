@@ -20,7 +20,7 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-
+docs/
 # Virtual environments
 venv/
 env/

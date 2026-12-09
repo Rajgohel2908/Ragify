@@ -32,14 +32,10 @@ class JSONB(TypeDecorator):
         return dialect.type_descriptor(JSON())
 
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
-from dotenv import load_dotenv
+from env_loading import load_app_dotenv
 
-# Load .env from backend directory or project root if present
-_env_path = Path(__file__).parent / ".env"
-if _env_path.exists():
-    load_dotenv(dotenv_path=_env_path)
-else:
-    load_dotenv()
+# backend/.env, else the nearest parent .env; never under pytest (see env_loading.py)
+load_app_dotenv()
 
 # ── Connection ──────────────────────────────────────────────────────────────
 DATABASE_URL = os.getenv("DATABASE_URL")
