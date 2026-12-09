@@ -129,11 +129,11 @@ def apply_proposals(source_id: int, db: Session) -> Dict:
     try:
         if _has_records(source_id, base_version, db):
             result = _apply_structured(
-                source_id, base_version, new_version, proposals, db, tenant_id=source.tenant_id or 1
+                source_id, base_version, new_version, proposals, db, tenant_id=source.tenant_id
             )
         else:
             result = _apply_unstructured(
-                source_id, base_version, new_version, proposals, db, tenant_id=source.tenant_id or 1
+                source_id, base_version, new_version, proposals, db, tenant_id=source.tenant_id
             )
         db.commit()
     except Exception:
@@ -220,6 +220,7 @@ def _apply_structured(
     new_records = []
     for w in working:
         rec = Record(
+            tenant_id  = tenant_id,
             source_id  = source_id,
             row_index  = w["_row_index"],
             data       = safe_json(w["data"]),
@@ -492,6 +493,7 @@ def _apply_unstructured(
         new_meta.update(w["_meta"])   # overlay any flags added by transforms
 
         doc = Document(
+            tenant_id             = tenant_id,
             source_id             = source_id,
             modality              = orig.modality,
             title                 = orig.title,

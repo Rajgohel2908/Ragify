@@ -27,6 +27,9 @@ from auth.scope import Scope
 
 # Disable deliverability check for test speed
 import email_validator
+
+# Uses the local ragstudio_test PostgreSQL database (TEST_DATABASE_URL, guarded in conftest).
+pytestmark = pytest.mark.pg
 email_validator.CHECK_DELIVERABILITY = False
 os.environ["WARMUP_MODELS"] = "0"
 

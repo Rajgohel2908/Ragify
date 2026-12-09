@@ -59,12 +59,13 @@ from db import (
     SourceVersion,
     safe_json,
 )
-from auth.dependencies import AuthContext, get_current_auth, require_role
+from auth.dependencies import AuthContext, get_current_auth, require_role, require_tenant
 
 from parsers.csv_parser   import parse_csv, parse_xlsx
 from parsers.pdf_parser   import parse_pdf
 from parsers.docx_parser  import parse_docx
 from parsers.image_parser import parse_image
+from parsers.txt_parser   import parse_txt, strip_nul, strip_nul_deep
 
 from profiler.structured_profiler   import profile_structured
 from profiler.unstructured_profiler import profile_unstructured
@@ -427,6 +428,7 @@ def _backfill_source_versions():
             )
             if not exists:
                 sv = SourceVersion(
+                    tenant_id      = s.tenant_id,
                     source_id      = s.id,
                     version_no     = 1,
                     parent_version = None,
@@ -488,7 +490,7 @@ def detect_format(filename: str) -> str:
 
 # ── Phase 2 persistence helpers ───────────────────────────────────────────────
 
-def _persist_structured(db: Session, file_id: int, filename: str, df, tenant_id: int = 1) -> int:
+def _persist_structured(db: Session, file_id: int, filename: str, df, *, tenant_id: int) -> int:
     """
     Persist CSV/XLSX data:
       - One sources row (source_type='file')
@@ -502,6 +504,7 @@ def _persist_structured(db: Session, file_id: int, filename: str, df, tenant_id:
 
     # Phase 3: create version 1 for this source
     db.add(SourceVersion(
+        tenant_id=tenant_id,
         source_id=source.id, version_no=1,
         parent_version=None, note="initial version",
     ))
@@ -520,6 +523,7 @@ def _persist_structured(db: Session, file_id: int, filename: str, df, tenant_id:
                 row_dict[col] = str(val)
 
         record = Record(
+            tenant_id=tenant_id,
             source_id=source.id,
             row_index=int(idx),
             data=safe_json(row_dict),
@@ -531,7 +535,7 @@ def _persist_structured(db: Session, file_id: int, filename: str, df, tenant_id:
     return source.id
 
 
-def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict, tenant_id: int = 1) -> int:
+def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict, *, tenant_id: int) -> int:
     """
     Persist PDF content:
       - One sources row
@@ -544,9 +548,10 @@ def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict, tenant_
     db.flush()
 
     for page_num, page_text in enumerate(parsed.get("pages", []), start=1):
-        text = page_text or ""
+        text = strip_nul(page_text or "")
         quality = run_all_checks(text)
         doc = Document(
+            tenant_id=tenant_id,
             source_id=source.id,
             modality="text",
             title=f"{filename} — Page {page_num}",
@@ -561,7 +566,7 @@ def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict, tenant_
     return source.id
 
 
-def _persist_docx(db: Session, file_id: int, filename: str, parsed: dict, tenant_id: int = 1) -> int:
+def _persist_docx(db: Session, file_id: int, filename: str, parsed: dict, *, tenant_id: int) -> int:
     """
     Persist DOCX content as one documents row.
     Returns source_id.
@@ -570,10 +575,11 @@ def _persist_docx(db: Session, file_id: int, filename: str, parsed: dict, tenant
     db.add(source)
     db.flush()
 
-    text = parsed.get("full_text", "") or ""
+    text = strip_nul(parsed.get("full_text", "") or "")
     quality = run_all_checks(text)
 
     doc = Document(
+        tenant_id=tenant_id,
         source_id=source.id,
         modality="text",
         title=filename,
@@ -587,7 +593,7 @@ def _persist_docx(db: Session, file_id: int, filename: str, parsed: dict, tenant
     return source.id
 
 
-def _persist_image(db: Session, file_id: int, filename: str, parsed: dict, tenant_id: int = 1) -> int:
+def _persist_image(db: Session, file_id: int, filename: str, parsed: dict, *, tenant_id: int) -> int:
     """
     Persist image OCR content as one documents row.
     Returns source_id.
@@ -596,12 +602,13 @@ def _persist_image(db: Session, file_id: int, filename: str, parsed: dict, tenan
     db.add(source)
     db.flush()
 
-    text = parsed.get("text", "") or ""
+    text = strip_nul(parsed.get("text", "") or "")
     modality = parsed.get("modality", "ocr")
     confidence = parsed.get("confidence")
     quality = run_all_checks(text)
 
     doc = Document(
+        tenant_id=tenant_id,
         source_id=source.id,
         modality=modality,
         title=filename,
@@ -614,6 +621,23 @@ def _persist_image(db: Session, file_id: int, filename: str, parsed: dict, tenan
     db.add(doc)
 
     return source.id
+
+
+def _strip_nul_dataframe(df):
+    """Remove NUL characters from string cells and column names (PostgreSQL rejects them)."""
+    if df is None:
+        return df
+    df = df.rename(columns=lambda c: strip_nul(c) if isinstance(c, str) else c)
+    for col in df.columns:
+        if df[col].dtype == object:
+            df[col] = df[col].map(lambda v: strip_nul(v) if isinstance(v, str) else v)
+    return df
+
+
+def _describe_persist_error(exc: Exception) -> str:
+    """Content-free description of a persistence failure (see db.describe_exception_safely)."""
+    from db import describe_exception_safely
+    return describe_exception_safely(exc)
 
 
 # ── Phase 1 Endpoints (unchanged contract, source_id added to response) ───────
@@ -647,7 +671,7 @@ def _process_uploaded_file(
     try:
         # ── 4. Parse ─────────────────────────────────────────────────────────
         if fmt == "csv":
-            df = parse_csv(tmp_path)
+            df = _strip_nul_dataframe(parse_csv(tmp_path))
             if df.empty or len(df.columns) == 0 or len(df) == 0:
                 raise HTTPException(
                     status_code=400,
@@ -656,7 +680,7 @@ def _process_uploaded_file(
             quality_report = profile_structured(df)
 
         elif fmt == "xlsx":
-            df = parse_xlsx(tmp_path)
+            df = _strip_nul_dataframe(parse_xlsx(tmp_path))
             if df.empty or len(df.columns) == 0 or len(df) == 0:
                 raise HTTPException(
                     status_code=400,
@@ -665,7 +689,7 @@ def _process_uploaded_file(
             quality_report = profile_structured(df)
 
         elif fmt == "pdf":
-            parsed = parse_pdf(tmp_path)
+            parsed = strip_nul_deep(parse_pdf(tmp_path))
             if parsed.get("page_count", 0) == 0:
                 raise HTTPException(
                     status_code=400,
@@ -674,21 +698,16 @@ def _process_uploaded_file(
             quality_report = profile_unstructured(parsed, "pdf")
 
         elif fmt == "docx":
-            parsed = parse_docx(tmp_path)
+            parsed = strip_nul_deep(parse_docx(tmp_path))
             quality_report = profile_unstructured(parsed, "docx")
 
         elif fmt == "txt":
-            with open(tmp_path, "r", encoding="utf-8", errors="replace") as f:
-                raw_text = f.read()
-            paragraphs = [p for p in raw_text.split("\n") if p.strip()]
-            parsed = {
-                "paragraph_count": len(paragraphs),
-                "full_text": raw_text,
-            }
+            # BOM-aware decoding (UTF-8 / UTF-8 BOM / UTF-16 LE / UTF-16 BE); NULs removed.
+            parsed = parse_txt(tmp_path)
             quality_report = profile_unstructured(parsed, "txt")
 
         elif fmt == "image":
-            parsed = parse_image(tmp_path)
+            parsed = strip_nul_deep(parse_image(tmp_path))
             quality_report = profile_unstructured(parsed, "image")
 
     except HTTPException:
@@ -702,10 +721,13 @@ def _process_uploaded_file(
         )
     except Exception as e:
         disk_path.unlink(missing_ok=True)
-        logger.warning("Failed to parse uploaded file %s: %s", cleaned_filename, e)
+        error_id = uuid.uuid4().hex[:12]
+        # Exception text from parsers can quote file content: log the type only.
+        logger.warning("Failed to parse uploaded file (error_id=%s, format=%s): %s",
+                       error_id, fmt, type(e).__name__)
         raise HTTPException(
             status_code=400,
-            detail="Failed to parse uploaded file: corrupt or invalid file format.",
+            detail=f"Failed to parse uploaded file: corrupt or invalid file format. Reference: {error_id}",
         )
 
     # ── 4b. Upload to Supabase Storage when configured (remove local temp file) ─
@@ -734,7 +756,14 @@ def _process_uploaded_file(
             )
         disk_path.unlink(missing_ok=True)
 
-    # ── 5. Save to DB (Phase 1) ───────────────────────────────────────────────
+    # ── 5/6. Persist file, report and content atomically ─────────────────────
+    # All-or-nothing: any failure rolls back every row, removes the stored object
+    # and the local file, and returns an error. Success always carries a source_id.
+    persisters = {
+        "csv": _persist_structured, "xlsx": _persist_structured,
+        "pdf": _persist_pdf, "docx": _persist_docx, "txt": _persist_docx,
+        "image": _persist_image,
+    }
     try:
         file_record = FileRecord(tenant_id=tenant_id, filename=cleaned_filename, format=fmt)
         db.add(file_record)
@@ -745,41 +774,39 @@ def _process_uploaded_file(
         db.add(report_record)
         db.flush()
 
-        # ── 6. Persist content (Phase 2 backfill) ─────────────────────────────
-        source_id = None
-        try:
-            with db.begin_nested():
-                if fmt in ("csv", "xlsx"):
-                    source_id = _persist_structured(db, file_record.id, cleaned_filename, df, tenant_id=tenant_id)
-                elif fmt == "pdf":
-                    source_id = _persist_pdf(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
-                elif fmt in ("docx", "txt"):
-                    source_id = _persist_docx(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
-                elif fmt == "image":
-                    source_id = _persist_image(db, file_record.id, cleaned_filename, parsed, tenant_id=tenant_id)
+        content = df if fmt in ("csv", "xlsx") else parsed
+        source_id = persisters[fmt](db, file_record.id, cleaned_filename, content, tenant_id=tenant_id)
+        if not source_id:
+            raise RuntimeError("content persistence returned no source_id")
+        db.flush()  # surface constraint / RLS / encoding errors before linking
 
-                if source_id:
-                    from db import Space, SpaceSource
-                    space = db.query(Space).filter(Space.tenant_id == tenant_id).first()
-                    if space:
-                        existing_ss = db.query(SpaceSource).filter(
-                            SpaceSource.tenant_id == tenant_id,
-                            SpaceSource.space_id == space.id,
-                            SpaceSource.source_id == source_id,
-                        ).first()
-                        if not existing_ss:
-                            db.add(SpaceSource(tenant_id=tenant_id, space_id=space.id, source_id=source_id))
-        except Exception as e:
-            # Phase 2 persistence failure must NOT break the Phase 1 response
-            print(f"[WARN] Phase 2 content persistence failed: {e}")
+        from db import Space, SpaceSource
+        space = db.query(Space).filter(Space.tenant_id == tenant_id).first()
+        if space:
+            existing_ss = db.query(SpaceSource).filter(
+                SpaceSource.tenant_id == tenant_id,
+                SpaceSource.space_id == space.id,
+                SpaceSource.source_id == source_id,
+            ).first()
+            if not existing_ss:
+                db.add(SpaceSource(tenant_id=tenant_id, space_id=space.id, source_id=source_id))
 
         db.commit()
         db.refresh(file_record)
-    except Exception:
+    except Exception as exc:
         db.rollback()
         if storage_key:
             delete_from_supabase(storage_key)
-        raise
+        disk_path.unlink(missing_ok=True)
+        error_id = uuid.uuid4().hex[:12]
+        logger.error(
+            "Upload persistence failed (error_id=%s, tenant=%s, format=%s): %s",
+            error_id, tenant_id, fmt, _describe_persist_error(exc),
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to save uploaded document. No data was stored. Reference: {error_id}",
+        ) from None
     finally:
         df = None
         parsed = None
@@ -807,7 +834,7 @@ async def upload_file(
     Accept a CSV, XLSX, PDF, DOCX, or image file.
     Streams the incoming file to disk in chunks to keep memory usage bounded.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
 
     cleaned_filename = sanitize_filename(file.filename)
@@ -878,7 +905,7 @@ def init_chunked_upload(
     body: ChunkedUploadInitRequest,
     auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
 ):
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     cleaned_filename = sanitize_filename(body.filename)
     fmt = detect_format(cleaned_filename)
 
@@ -917,7 +944,7 @@ async def upload_chunk(
     index: Optional[int] = Form(None),
     auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
 ):
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     meta_path, part_path = _chunk_paths(upload_id)
     meta = _load_chunk_meta(meta_path, part_path, tenant_id)
 
@@ -951,7 +978,7 @@ def complete_chunked_upload(
     auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
     db: Session = Depends(get_db),
 ):
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
 
     meta_path, part_path = _chunk_paths(upload_id)
@@ -985,7 +1012,7 @@ def abort_chunked_upload(
     upload_id: str,
     auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
 ):
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     meta_path, part_path = _chunk_paths(upload_id)
     if meta_path.exists() and part_path.exists():
         _load_chunk_meta(meta_path, part_path, tenant_id)
@@ -1001,7 +1028,7 @@ def get_report(
     db: Session = Depends(get_db),
 ):
     """Return the saved quality report for the given file_id."""
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     report = (
         db.query(QualityReport)
@@ -1030,7 +1057,7 @@ def list_reports(
     """
     Return all uploaded files for the active tenant, each with a one-line summary of the quality report.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     files = db.query(FileRecord).filter(FileRecord.tenant_id == tenant_id).order_by(FileRecord.id.desc()).all()
 

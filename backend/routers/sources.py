@@ -26,7 +26,7 @@ from db import (
     SourceVersion,
     safe_json,
 )
-from auth.dependencies import get_current_auth, require_role, AuthContext
+from auth.dependencies import get_current_auth, require_role, AuthContext, require_tenant
 from profiler.text_quality import (
     check_exact_duplicate,
     check_near_duplicate,
@@ -49,7 +49,7 @@ def list_sources(
     """
     Return all sources for the active tenant/workspace, each with a count of associated documents and records.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
 
     from db import SpaceSource
@@ -142,6 +142,18 @@ def get_source(
     }
 
 
+def _safe_index_error(exc: Exception) -> str:
+    """Client-facing indexing error: intentional HTTP messages pass through; anything
+    else becomes a generic message with a reference id (never raw DB/document text)."""
+    if isinstance(exc, HTTPException):
+        return str(exc.detail)
+    import logging
+    from db import describe_exception_safely, new_error_reference
+    ref = new_error_reference()
+    logging.getLogger(__name__).error("Batch indexing failed (ref=%s): %s", ref, describe_exception_safely(exc))
+    return f"Indexing failed. Reference: {ref}"
+
+
 @router.post("/sources/index-unindexed", summary="Index all sources that have not been indexed yet")
 def index_unindexed_sources(
     auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
@@ -151,7 +163,7 @@ def index_unindexed_sources(
     Finds all sources for the current tenant that do not have a completed IndexRun,
     and runs perform_indexing on them.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
 
     from db import SpaceSource
@@ -190,7 +202,7 @@ def index_unindexed_sources(
                 errors.append({
                     "source_id": s.id,
                     "name": s.name,
-                    "error": str(e),
+                    "error": _safe_index_error(e),
                 })
 
     return {
@@ -217,7 +229,7 @@ def list_documents(
     Return document metadata for a source.
     The full content field is omitted — use GET /documents/{id} for that.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:
@@ -274,7 +286,7 @@ def source_quality(
 
     All quality signals are heuristics — labeled as such in the output.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:
@@ -542,7 +554,7 @@ def activate_source_version(
     db: Session = Depends(get_db),
 ):
     """Clone records/documents from `version_no` into a new immutable latest version."""
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:
@@ -638,7 +650,7 @@ def refresh_url_source(
     db: Session = Depends(get_db),
 ):
     """Re-fetch a web URL source conditionally and create a new version only if content changed."""
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:
@@ -724,7 +736,7 @@ def diff_check_source(
     from db import QueryRecord
     from retrieval.pipeline import execute_pipeline
 
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:

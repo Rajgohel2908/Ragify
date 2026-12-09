@@ -17,20 +17,22 @@ from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 from dotenv import load_dotenv
 
 # Load backend/.env
+# Load ONLY backend/.env (never the repository-root .env with production credentials).
 _env_path = Path(__file__).resolve().parent.parent / ".env"
 if _env_path.exists():
     load_dotenv(dotenv_path=_env_path)
-else:
-    load_dotenv()
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from db_test_guard import TestDatabaseConfigError, require_test_database_url, validate_test_database_url  # noqa: E402
 
 
 def get_test_db_url() -> str:
-    test_url = os.getenv("TEST_DATABASE_URL")
-    if not test_url:
-        dev_url = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres@localhost:8887/ragstudio")
-        parsed = urllib.parse.urlparse(dev_url)
-        test_url = urllib.parse.urlunparse(parsed._replace(path="/ragstudio_test"))
-    return test_url
+    """Return the explicitly configured local ragstudio_test URL (no DATABASE_URL fallback)."""
+    try:
+        return require_test_database_url()
+    except TestDatabaseConfigError as exc:
+        print(f"[ERROR] {exc}")
+        sys.exit(1)
 
 
 def split_sql(sql: str) -> list:
@@ -51,16 +53,17 @@ def split_sql(sql: str) -> list:
 
 def ensure_test_database(test_url: str = None) -> str:
     url = test_url or get_test_db_url()
+    try:
+        validate_test_database_url(url)
+    except TestDatabaseConfigError as exc:
+        print(f"[ERROR] {exc}")
+        sys.exit(1)
 
     parsed = urllib.parse.urlparse(url)
     db_name = parsed.path.lstrip("/")
 
-    if not db_name.endswith("_test"):
-        print(f"[ERROR] Safety check failed: Test database name must end with '_test', got '{db_name}'. Refusing to initialize.")
-        sys.exit(1)
-
     host = parsed.hostname or "localhost"
-    port = parsed.port or 8887
+    port = parsed.port or 5432
     user = parsed.username or "postgres"
     password = parsed.password or ""
 
@@ -130,25 +133,87 @@ def ensure_test_database(test_url: str = None) -> str:
     test_cur = test_conn.cursor()
 
     migrations_dir = backend_dir / "migrations"
-    migration_files = ["002_phase2.sql", "003_phase3.sql", "004_phase4.sql", "005_phase5.sql", "006_phase6.sql", "007_phase6b.sql", "008_phase7_eval.sql", "009_phase7_doctor.sql", "010_phase7_1.sql", "011_phase8_1.sql", "012_auth.sql", "013_tenants_rls.sql", "014_spaces_assistants_keys.sql", "015_connectors_vault.sql", "016_semantic_layer.sql"]
+    # Apply EVERY numbered migration in order (previously a hard-coded list that stopped at 016).
+    migration_files = sorted(p.name for p in migrations_dir.glob("[0-9][0-9][0-9]_*.sql"))
 
+    warnings_by_file = {}
     for fname in migration_files:
-        mpath = migrations_dir / fname
-        if mpath.exists():
-            sql = mpath.read_text(encoding="utf-8-sig")
-            for stmt in split_sql(sql):
-                if stmt.strip():
-                    try:
-                        test_cur.execute(stmt)
-                    except Exception as e:
-                        print(f"[WARN] Statement in {fname}: {e}")
-            print(f"[SETUP_TEST_DB] Migration {fname} verified.")
+        sql = (migrations_dir / fname).read_text(encoding="utf-8-sig")
+        for stmt in split_sql(sql):
+            if stmt.strip():
+                try:
+                    test_cur.execute(stmt)
+                except Exception as e:
+                    warnings_by_file[fname] = warnings_by_file.get(fname, 0) + 1
+                    # Only the first line of the server message; never statement parameters.
+                    print(f"[WARN] Statement in {fname}: {str(e).splitlines()[0][:200]}")
+        print(f"[SETUP_TEST_DB] Migration {fname} applied.")
 
     test_cur.close()
     test_conn.close()
 
-    print(f"[OK] Test database '{db_name}' ready.")
+    problems = verify_schema(url)
+    latest = migration_files[-1] if migration_files else "<none>"
+    print(f"[SETUP_TEST_DB] Latest migration applied: {latest} ({len(migration_files)} files, "
+          f"{sum(warnings_by_file.values())} statement warnings)")
+    if problems:
+        for p in problems:
+            print(f"[ERROR] Schema verification: {p}")
+        sys.exit(2)
+
+    print(f"[OK] Test database '{db_name}' ready; schema verified through {latest}.")
     return url
+
+
+# Objects whose presence proves each late migration was applied. There is no
+# schema_migrations table in this project, so verification is by catalog inspection.
+REQUIRED_RLS_TABLES = (
+    "files", "quality_reports", "sources", "documents", "records", "source_versions",  # 013
+    "spaces", "space_sources", "api_keys",                                             # 014
+    "chat_threads", "chat_messages",                                                   # 017
+    "query_feedback", "semantic_cache", "tenant_webhooks",                             # 018
+)
+
+
+def verify_schema(url: str) -> list:
+    """Return a list of human-readable problems; empty list means the schema is complete."""
+    parsed = urllib.parse.urlparse(url)
+    conn = psycopg2.connect(
+        host=parsed.hostname or "localhost", port=parsed.port or 5432,
+        user=parsed.username or "postgres", password=parsed.password or "",
+        dbname=parsed.path.lstrip("/"),
+    )
+    problems = []
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT current_database()")
+        if cur.fetchone()[0] != "ragstudio_test":
+            problems.append("connected database is not ragstudio_test")
+        cur.execute(
+            "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = ANY(%s)",
+            (list(REQUIRED_RLS_TABLES),),
+        )
+        found = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+        for t in REQUIRED_RLS_TABLES:
+            if t not in found:
+                problems.append(f"table '{t}' missing")
+            elif not found[t][0]:
+                problems.append(f"row level security not enabled on '{t}'")
+        cur.execute("SELECT rolbypassrls FROM pg_roles WHERE rolname = 'locus_app'")
+        row = cur.fetchone()
+        if row is None:
+            problems.append("role 'locus_app' missing (required for RLS isolation tests)")
+        elif row[0]:
+            problems.append("role 'locus_app' has BYPASSRLS")
+        if row is not None:
+            cur.execute("SELECT has_table_privilege('locus_app', 'documents', 'SELECT')")
+            if not cur.fetchone()[0]:
+                problems.append("role 'locus_app' lacks SELECT on documents")
+    finally:
+        conn.close()
+    return problems
 
 
 if __name__ == "__main__":

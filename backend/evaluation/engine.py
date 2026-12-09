@@ -29,6 +29,7 @@ from sqlalchemy import func
 from fastapi import HTTPException
 
 import config
+import logging
 from db import (
     get_db,
     EvalSuite,
@@ -112,8 +113,11 @@ def create_eval_suite(
     name: str,
     source_ids: List[int],
     description: Optional[str] = None,
+    *,
+    tenant_id: int,
 ) -> EvalSuite:
     suite = EvalSuite(
+        tenant_id=tenant_id,   # from the authenticated request
         name=name,
         description=description,
         source_ids=source_ids,
@@ -150,6 +154,7 @@ def import_suite_items(
 
     for i, it in enumerate(items_data):
         item = EvalItem(
+            tenant_id=suite.tenant_id,   # inherited from the verified (tenant-scoped) parent suite
             suite_id=suite_id,
             position=it.get("position", start_pos + i + 1),
             question=it["question"].strip(),
@@ -291,6 +296,7 @@ def clone_eval_suite(db: Session, suite_id: int, new_name: str) -> EvalSuite:
         raise HTTPException(status_code=404, detail=f"Suite {suite_id} not found.")
 
     new_suite = EvalSuite(
+        tenant_id=src_suite.tenant_id,   # verified parent suite
         name=new_name,
         description=f"Cloned from suite {suite_id} ({src_suite.name})",
         source_ids=list(src_suite.source_ids or []),
@@ -303,6 +309,7 @@ def clone_eval_suite(db: Session, suite_id: int, new_name: str) -> EvalSuite:
     items = db.query(EvalItem).filter(EvalItem.suite_id == suite_id).all()
     for item in items:
         new_item = EvalItem(
+            tenant_id=new_suite.tenant_id,
             suite_id=new_suite.id,
             position=item.position,
             question=item.question,
@@ -436,6 +443,7 @@ def create_suite_item(
     )
 
     item = EvalItem(
+        tenant_id=suite.tenant_id,   # verified parent suite
         suite_id=suite_id,
         position=item_data.get("position", start_pos + 1),
         question=item_data["question"].strip(),
@@ -1173,6 +1181,7 @@ def execute_eval_run(
 
             # Persist EvalResult
             eval_res = EvalResult(
+                tenant_id=run.tenant_id,   # verified parent run
                 run_id=run.id,
                 item_id=item.id,
                 query_id=None,
@@ -1216,8 +1225,13 @@ def execute_eval_run(
         db.commit()
     except Exception as e:
         db.rollback()
+        from db import describe_exception_safely, new_error_reference
+        ref = new_error_reference()
+        logging.getLogger(__name__).error(
+            "Eval run %s failed (ref=%s): %s", run.id, ref, describe_exception_safely(e)
+        )
         run.status = "failed"
-        run.error = str(e)
+        run.error = f"Evaluation run failed. Reference: {ref}"
         run.finished_at = datetime.utcnow()
         db.commit()
 

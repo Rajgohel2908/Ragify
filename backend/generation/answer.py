@@ -333,6 +333,16 @@ def parse_and_validate_citations(
     }
 
 
+
+def _query_tenant_id(scope, db):
+    """Tenant for QueryRecord rows: the access scope's tenant, else the tenant bound to the
+    session by the authenticated request. Never an implicit default (was `or 1`)."""
+    tid = getattr(scope, "tenant_id", None)
+    if tid:
+        return tid
+    bound = getattr(db, "info", {}).get("tenant_id") if db is not None else None
+    return bound if bound and bound > 0 else None
+
 def execute_query(
     db: Session,
     question: str,
@@ -366,7 +376,7 @@ def execute_query(
        - Exact Phase 5 retrieval pipeline (router bypassed).
     """
     t_start = time.perf_counter()
-    q_tenant_id = getattr(scope, "tenant_id", None) or 1
+    q_tenant_id = _query_tenant_id(scope, db)
 
     # Enforce scope source_ids boundary BEFORE any schema context or routing
     if scope is not None and hasattr(scope, "resolve_allowed_source_ids"):
@@ -588,7 +598,7 @@ def execute_query(
                             }
                         }
 
-                        q_tenant_id = getattr(scope, "tenant_id", None) or 1
+                        q_tenant_id = _query_tenant_id(scope, db)
                         q_record = QueryRecord(
                             tenant_id=q_tenant_id,
                             question=question,
@@ -987,7 +997,7 @@ def execute_query(
 
     # 5. Persist to database
     filter_dict = filters.model_dump() if filters else {}
-    q_tenant_id = getattr(scope, "tenant_id", None) or 1
+    q_tenant_id = _query_tenant_id(scope, db)
     q_record = QueryRecord(
         tenant_id=q_tenant_id,
         question=question,
@@ -1217,7 +1227,7 @@ def execute_query_stream(
     Yields {"type": "delta", "delta": str} events followed by {"type": "done", "result": dict}.
     """
     t_start = time.perf_counter()
-    q_tenant_id = getattr(scope, "tenant_id", None) or 1
+    q_tenant_id = _query_tenant_id(scope, db)
     if scope is not None and hasattr(scope, "resolve_allowed_source_ids"):
         allowed_sids = set(scope.resolve_allowed_source_ids(db))
         source_ids = [sid for sid in source_ids if sid in allowed_sids] if source_ids else sorted(allowed_sids)

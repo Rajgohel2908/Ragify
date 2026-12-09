@@ -24,6 +24,9 @@ from vault.keys import (
     VaultDecryptionError,
 )
 
+# Uses the local ragstudio_test PostgreSQL database (TEST_DATABASE_URL, guarded in conftest).
+pytestmark = pytest.mark.pg
+
 @pytest.fixture
 def db_session():
     session = SessionLocal()

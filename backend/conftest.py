@@ -5,41 +5,39 @@
 
 import os
 import sys
-import urllib.parse
 from pathlib import Path
 import pytest
 from dotenv import load_dotenv
 
-# Ensure backend directory is on sys.path and load environment variables from backend/.env
+# Ensure backend directory is on sys.path
 backend_dir = Path(__file__).resolve().parent
 sys.path.insert(0, str(backend_dir))
 
+# Load ONLY backend/.env. Never walk up to the repository-root .env, which holds
+# production credentials.
 env_file = backend_dir / ".env"
 if env_file.exists():
     load_dotenv(dotenv_path=env_file)
-else:
-    load_dotenv()
 
-# ── Database Isolation ────────────────────────────────────────────────────────
-# Default test database URL derived from configured DATABASE_URL
-test_db_url = os.getenv("TEST_DATABASE_URL")
-if not test_db_url:
-    dev_url = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres@localhost:8887/ragstudio")
-    parsed = urllib.parse.urlparse(dev_url)
-    test_db_url = urllib.parse.urlunparse(parsed._replace(path="/ragstudio_test"))
-    os.environ["TEST_DATABASE_URL"] = test_db_url
+# ── Database Isolation (fail closed) ──────────────────────────────────────────
+# TEST_DATABASE_URL must be set explicitly and point to a local ragstudio_test.
+# There is intentionally no fallback derived from DATABASE_URL.
+from db_test_guard import TestDatabaseConfigError, require_test_database_url  # noqa: E402
 
-# Verify safety rule: test database must end with _test
-parsed_test = urllib.parse.urlparse(test_db_url)
-test_dbname = parsed_test.path.lstrip("/")
-if not test_dbname.endswith("_test"):
-    raise RuntimeError(
-        f"Safety violation: TEST_DATABASE_URL database name '{test_dbname}' does not end with '_test'. "
-        "Pytest refused to run against non-test database."
-    )
+try:
+    test_db_url = require_test_database_url()
+except TestDatabaseConfigError as _exc:
+    raise pytest.UsageError(f"Refusing to run tests: {_exc}") from None
 
-# Force application code to point exclusively to the isolated test database during tests
+# Force application code to point exclusively to the isolated test database.
+# Set BEFORE any application module is imported: db.py calls load_dotenv(), which
+# would otherwise pick up the root .env, but load_dotenv never overrides existing keys.
 os.environ["DATABASE_URL"] = test_db_url
+
+# Never let tests reach production object storage. Empty (not deleted) values
+# stop load_dotenv from re-populating them from the root .env.
+for _key in ("SUPABASE_URL", "SUPABASE_SECRET_KEY", "SUPABASE_BUCKET"):
+    os.environ[_key] = ""
 
 
 @pytest.fixture

@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from db import get_db, set_tenant_context, QueryRecord, RetrievalResult, Chunk, QueryFeedback
-from auth.dependencies import AuthContext, get_current_auth
+from auth.dependencies import AuthContext, get_current_auth, require_tenant
 from auth.scope import Scope
 from retrieval.filters import RetrievalFilters
 from retrieval.pipeline import execute_pipeline
@@ -65,7 +65,7 @@ def route_query_endpoint(
     if not req.question or not req.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     scope = Scope(tenant_id=tenant_id)
     allowed_sids = scope.resolve_allowed_source_ids(db)
@@ -129,7 +129,7 @@ def query_endpoint(
             detail=f"Invalid strategy '{strategy}'. Must be one of {valid_strategies}.",
         )
 
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     scope = Scope(tenant_id=tenant_id)
 
@@ -169,7 +169,7 @@ def compare_retrieval_strategies(
     if not req.source_ids and req.index_run_id is None:
         raise HTTPException(status_code=400, detail="Must provide at least one source_id or index_run_id.")
 
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
 
     strategies_to_run = req.strategies or ["dense", "lexical", "hybrid", "hybrid_rerank"]
@@ -282,7 +282,7 @@ def get_query_trace(
     - For computed answers: template, SQL-level description (bound placeholders, no raw values), rows_used, and data_quality_notes
     - For retrieval answers: candidates with explainability signals, evidence gate outcome, valid/dropped citations
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     q = db.query(QueryRecord).filter(QueryRecord.id == query_id, QueryRecord.tenant_id == tenant_id).first()
     if not q:
@@ -378,7 +378,7 @@ def get_query_details(
     db: Session = Depends(get_db),
 ):
     """Retrieve details of a past query including retrieved chunks, scores, signals, route, and citation status."""
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     q = db.query(QueryRecord).filter(QueryRecord.id == query_id, QueryRecord.tenant_id == tenant_id).first()
     if not q:
@@ -433,7 +433,7 @@ def list_queries(
     db: Session = Depends(get_db),
 ):
     """List recent search queries."""
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     queries = (
         db.query(QueryRecord)
@@ -479,7 +479,7 @@ def submit_workspace_feedback(
 ):
     if req.rating not in ("up", "down"):
         raise HTTPException(status_code=400, detail="rating must be 'up' or 'down'")
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     q = db.query(QueryRecord).filter(QueryRecord.id == query_id, QueryRecord.tenant_id == tenant_id).first()
     if not q:

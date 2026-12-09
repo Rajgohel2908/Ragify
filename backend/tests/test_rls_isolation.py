@@ -29,6 +29,9 @@ from db import (
 )
 from scripts.setup_test_db import get_test_db_url
 
+# Uses the local ragstudio_test PostgreSQL database (TEST_DATABASE_URL, guarded in conftest).
+pytestmark = pytest.mark.pg
+
 test_engine = create_engine(get_test_db_url(), pool_pre_ping=True)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 
@@ -236,13 +239,19 @@ def test_insert_mismatched_tenant_fails_with_check(rls_session):
     )
     rls_session.add(mismatched_source)
 
-    with pytest.raises(Exception) as exc_info:
+    try:
+        # Layer 1: the application tenant guard refuses before SQL is sent.
+        from db import TenantIsolationError
+        with pytest.raises(TenantIsolationError):
+            rls_session.flush()
+
+        # Layer 2: with the app guard disengaged, PostgreSQL RLS (WITH CHECK) must still refuse.
+        rls_session.info.pop("tenant_id", None)
+        with pytest.raises(Exception) as exc_info:
+            rls_session.commit()
+        err_str = str(exc_info.value).lower()
+        assert "row-level security" in err_str or "policy" in err_str or "violates" in err_str
+    finally:
+        rls_session.rollback()
+        rls_session.execute(text("RESET ROLE;"))
         rls_session.commit()
-
-    # Must fail with Row Level Security check violation
-    err_str = str(exc_info.value).lower()
-    assert "row-level security" in err_str or "policy" in err_str or "violates" in err_str
-
-    rls_session.rollback()
-    rls_session.execute(text("RESET ROLE;"))
-    rls_session.commit()

@@ -93,6 +93,7 @@ def _make_auth_client(app):
     return TestClient(app)
 
 
+@pytest.mark.pg  # persists uploads through the real get_db (local ragstudio_test)
 def test_sec_p1_05_path_traversal_and_absolute_paths():
     """Verify ../../x.csv and absolute paths are sanitized to basename only."""
     from main import app
@@ -118,6 +119,7 @@ def test_sec_p1_05_path_traversal_and_absolute_paths():
         app.dependency_overrides.clear()
 
 
+@pytest.mark.pg  # persists uploads through the real get_db (local ragstudio_test)
 def test_sec_p1_05_null_bytes_and_unicode_and_long_names():
     """Verify null bytes stripped, unicode preserved, and length capped at 255."""
     from main import app
@@ -147,6 +149,7 @@ def test_sec_p1_05_null_bytes_and_unicode_and_long_names():
         app.dependency_overrides.clear()
 
 
+@pytest.mark.pg  # persists uploads through the real get_db (local ragstudio_test)
 def test_sec_p1_05_disk_storage_uuid_no_overwrite():
     """Two uploads with the exact same name must use unique server UUID names and never overwrite."""
     from main import app, UPLOAD_DIR

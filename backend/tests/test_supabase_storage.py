@@ -55,7 +55,11 @@ def test_storage_configuration_flags(monkeypatch):
 def test_upload_uses_supabase_storage_when_configured(monkeypatch, tmp_path):
     import main as main_mod
 
-    monkeypatch.setattr(main_mod, "UPLOAD_DIR", tmp_path)
+    # Dedicated directory: the autouse _isolate_upload_dir fixture creates tmp_path/"uploads",
+    # which previously made the "directory is empty" assertion fail.
+    store = tmp_path / "store"
+    store.mkdir()
+    monkeypatch.setattr(main_mod, "UPLOAD_DIR", store)
     monkeypatch.setattr(main_mod, "set_tenant_context", lambda db, tid: None)
     monkeypatch.setattr(config, "SUPABASE_URL", "https://proj.supabase.co")
     monkeypatch.setattr(config, "SUPABASE_SECRET_KEY", "sb_secret_test")
@@ -85,7 +89,7 @@ def test_upload_uses_supabase_storage_when_configured(monkeypatch, tmp_path):
         assert posted["headers"]["Authorization"] == "Bearer sb_secret_test"
         assert posted["headers"]["apikey"] == "sb_secret_test"
         # Local temp file should be cleaned up once stored in Supabase Storage
-        assert list(tmp_path.glob("*")) == []
+        assert list(store.iterdir()) == []
     finally:
         main_mod.app.dependency_overrides.clear()
 
@@ -93,7 +97,11 @@ def test_upload_uses_supabase_storage_when_configured(monkeypatch, tmp_path):
 def test_upload_supabase_failure_returns_502_and_cleans_temp(monkeypatch, tmp_path):
     import main as main_mod
 
-    monkeypatch.setattr(main_mod, "UPLOAD_DIR", tmp_path)
+    # Dedicated directory: the autouse _isolate_upload_dir fixture creates tmp_path/"uploads",
+    # which previously made the "directory is empty" assertion fail.
+    store = tmp_path / "store"
+    store.mkdir()
+    monkeypatch.setattr(main_mod, "UPLOAD_DIR", store)
     monkeypatch.setattr(main_mod, "set_tenant_context", lambda db, tid: None)
     monkeypatch.setattr(config, "SUPABASE_URL", "https://proj.supabase.co")
     monkeypatch.setattr(config, "SUPABASE_SECRET_KEY", "sb_secret_test")
@@ -111,6 +119,6 @@ def test_upload_supabase_failure_returns_502_and_cleans_temp(monkeypatch, tmp_pa
     try:
         resp = client.post("/upload", files={"file": ("report.csv", b"id,name\n1,alice\n", "text/csv")})
         assert resp.status_code == 502
-        assert list(tmp_path.glob("*")) == []
+        assert list(store.iterdir()) == []
     finally:
         main_mod.app.dependency_overrides.clear()

@@ -1,9 +1,9 @@
 # Root conftest.py for Ragify
-# Ensures all test runs point DATABASE_URL exclusively to TEST_DATABASE_URL (ragstudio_test)
+# Ensures all test runs point DATABASE_URL exclusively to an explicitly configured,
+# LOCAL ragstudio_test database. There is no fallback derived from DATABASE_URL.
 
 import os
 import sys
-import urllib.parse
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -11,24 +11,32 @@ backend_dir = Path(__file__).resolve().parent / "backend"
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
+# Load ONLY backend/.env, never the repository-root .env (production credentials).
 env_file = backend_dir / ".env"
 if env_file.exists():
     load_dotenv(dotenv_path=env_file)
 
-dev_url = os.getenv("DATABASE_URL", "")
-parsed = urllib.parse.urlparse(dev_url)
-test_db_url = os.getenv("TEST_DATABASE_URL", urllib.parse.urlunparse(parsed._replace(path="/ragstudio_test")))
+import pytest  # noqa: E402
+from db_test_guard import TestDatabaseConfigError, require_test_database_url  # noqa: E402
+
+try:
+    test_db_url = require_test_database_url()
+except TestDatabaseConfigError as _exc:
+    raise pytest.UsageError(f"Refusing to run tests: {_exc}") from None
 
 os.environ["DATABASE_URL"] = test_db_url
 os.environ["TEST_DATABASE_URL"] = test_db_url
 os.environ["WARMUP_MODELS"] = "0"
+for _key in ("SUPABASE_URL", "SUPABASE_SECRET_KEY", "SUPABASE_BUCKET"):
+    os.environ[_key] = ""
 
-import pytest
 from sqlalchemy import create_engine, text
 
 @pytest.fixture(scope="session", autouse=True)
-def ensure_default_tenant():
-    """Ensure default tenant id=1 exists in test database for all test fixtures."""
+def ensure_default_tenant(request):
+    """Ensure default tenant id=1 exists in the test database when PostgreSQL tests run."""
+    if not any(item.get_closest_marker("pg") for item in request.session.items):
+        return  # no @pytest.mark.pg tests selected: do not open a database connection
     engine = create_engine(test_db_url)
     with engine.connect() as conn:
         conn.execute(text("INSERT INTO tenants (id, name, slug, plan, status, limits, created_at) VALUES (1, 'Default Workspace', 'default-workspace', 'free', 'active', '{}'::jsonb, NOW()) ON CONFLICT (id) DO NOTHING;"))

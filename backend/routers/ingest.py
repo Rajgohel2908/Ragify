@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from db import get_db, set_tenant_context, Source, Document, SourceVersion, safe_json
-from auth.dependencies import AuthContext, require_role
+from auth.dependencies import AuthContext, require_role, require_tenant
 from crawler.ssrf_guard import validate_url
 from crawler.robots_cache import RobotsCache
 from crawler.sitemap_parser import collect_urls
@@ -162,7 +162,7 @@ def ingest_url(
             })
 
     # ── 5. Persist to DB ──────────────────────────────────────────────────────
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
 
     try:

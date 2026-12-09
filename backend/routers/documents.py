@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from db import get_db, set_tenant_context, Document, DocumentOverride
-from auth.dependencies import AuthContext, get_current_auth, require_role
+from auth.dependencies import AuthContext, get_current_auth, require_role, require_tenant
 
 router = APIRouter()
 
@@ -34,7 +34,7 @@ def get_document(
     Return a single document by ID, including its full text content.
     For a list without content, use GET /sources/{source_id}/documents.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     doc = db.query(Document).filter(Document.id == doc_id, Document.tenant_id == tenant_id).first()
     if not doc:
@@ -71,7 +71,7 @@ def set_document_override(
     - Rejects unparsable dates and dates more than 1 day in the future.
     - Overrides take effect only for a NEW index run.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     doc = db.query(Document).filter(Document.id == doc_id, Document.tenant_id == tenant_id).first()
     if not doc:
@@ -114,6 +114,7 @@ def set_document_override(
     override = db.query(DocumentOverride).filter(DocumentOverride.document_id == doc_id).first()
     if not override:
         override = DocumentOverride(
+            tenant_id=doc.tenant_id,   # verified parent document (tenant-filtered above)
             document_id=doc_id,
             published_at=parsed_date,
             title=req.title,
@@ -145,7 +146,7 @@ def get_document_override(
     db: Session = Depends(get_db),
 ):
     """Retrieve the current metadata overrides for a document."""
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     doc = db.query(Document).filter(Document.id == doc_id, Document.tenant_id == tenant_id).first()
     if not doc:
@@ -172,7 +173,7 @@ def delete_document_override(
     db: Session = Depends(get_db),
 ):
     """Delete metadata overrides for a document. Original document remains unchanged."""
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     doc = db.query(Document).filter(Document.id == doc_id, Document.tenant_id == tenant_id).first()
     if not doc:

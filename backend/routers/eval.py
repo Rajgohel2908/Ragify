@@ -42,7 +42,7 @@ from db import (
     Record,
     safe_json,
 )
-from auth.dependencies import AuthContext, get_current_auth, require_role
+from auth.dependencies import AuthContext, get_current_auth, require_role, require_tenant
 from evaluation.engine import (
     create_eval_suite,
     import_suite_items,
@@ -67,7 +67,7 @@ def _require_eval_auth(
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> AuthContext:
-    set_tenant_context(db, auth.tenant_id or 1)
+    set_tenant_context(db, require_tenant(auth))
     return auth
 
 
@@ -169,18 +169,15 @@ def create_suite_endpoint(
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     suite = create_eval_suite(
         db=db,
         name=req.name,
         source_ids=req.source_ids,
         description=req.description,
+        tenant_id=tenant_id,
     )
-    if getattr(suite, "tenant_id", None) != tenant_id:
-        suite.tenant_id = tenant_id
-        db.commit()
-        db.refresh(suite)
     return {
         "id": suite.id,
         "name": suite.name,
@@ -484,7 +481,7 @@ def create_run_endpoint(
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     suite = db.query(EvalSuite).filter(EvalSuite.id == req.suite_id, EvalSuite.tenant_id == tenant_id).first()
     if not suite:
@@ -702,7 +699,7 @@ def matrix_sweep_endpoint(
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     runs = generate_matrix_runs(
         db=db,
@@ -821,7 +818,7 @@ def draft_eval_suite_items(
     db: Session = Depends(get_db),
 ):
     """Generate draft unreviewed EvalItem rows from indexed chunks of the suite's sources."""
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     suite = db.query(EvalSuite).filter(EvalSuite.id == suite_id, EvalSuite.tenant_id == tenant_id).first()
     if not suite:

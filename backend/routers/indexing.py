@@ -14,8 +14,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 import config
-from db import get_db, set_tenant_context, Source, Document, Record, SourceVersion, IndexRun, Chunk, DocumentOverride, safe_json
-from auth.dependencies import AuthContext, get_current_auth, require_role
+from db import get_db, set_tenant_context, Source, Document, Record, SourceVersion, IndexRun, Chunk, DocumentOverride, safe_json, new_error_reference, describe_exception_safely
+import logging
+
+logger = logging.getLogger(__name__)
+from auth.dependencies import AuthContext, get_current_auth, require_role, require_tenant
 from indexing.chunker import chunk_active_source_content
 from indexing.embedder import get_embedder
 
@@ -62,7 +65,7 @@ def perform_indexing(
     config.validate_embed_dim(embedder.dimension)
 
     # 1. Create index_runs row in 'running' status
-    t_id = getattr(source, "tenant_id", None) or 1
+    t_id = source.tenant_id   # verified parent source (NOT NULL)
     run = IndexRun(
         tenant_id=t_id,
         source_id=source_id,
@@ -157,8 +160,11 @@ def perform_indexing(
     except Exception as e:
         db.rollback()
         db.query(Chunk).filter(Chunk.index_run_id == run.id).delete()
+        # Never persist/return str(e): SQLAlchemy errors embed chunk text (bound parameters).
+        ref = new_error_reference()
+        logger.error("Indexing failed (ref=%s, source=%s): %s", ref, source_id, describe_exception_safely(e))
         run.status = "failed"
-        run.error = str(e)
+        run.error = f"Indexing failed. Reference: {ref}"
         run.finished_at = datetime.utcnow()
         db.commit()
         raise
@@ -177,7 +183,7 @@ def create_index_run(
     - Re-indexing creates a new index run (older runs are preserved for comparison).
     - Fails fast if the embedding model dimension does not match the database column.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:
@@ -213,7 +219,7 @@ def list_index_runs(
     db: Session = Depends(get_db),
 ):
     """Return all index runs for a source ordered by most recent first."""
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
     if not source:
@@ -257,7 +263,7 @@ def get_index_run_chunks(
     Return content preview and metadata for chunks of an index run.
     Embedding vectors are intentionally excluded from responses.
     """
-    tenant_id = auth.tenant_id or 1
+    tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
     run = db.query(IndexRun).filter(IndexRun.id == index_run_id, IndexRun.tenant_id == tenant_id).first()
     if not run:

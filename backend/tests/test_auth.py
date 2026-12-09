@@ -21,6 +21,9 @@ import pytest
 import email_validator
 from fastapi.testclient import TestClient
 
+# Uses the local ragstudio_test PostgreSQL database (TEST_DATABASE_URL, guarded in conftest).
+pytestmark = pytest.mark.pg
+
 # Disable model warmup and DNS check in tests
 os.environ["WARMUP_MODELS"] = "0"
 email_validator.CHECK_DELIVERABILITY = False

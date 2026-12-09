@@ -9,6 +9,7 @@ Phase 3: source_versions, column_roles, cleaning_proposals, transform_log
 
 import json
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -52,6 +53,14 @@ if not DATABASE_URL:
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
 
+# Defence in depth: under pytest the engine may only target the local ragstudio_test,
+# even if the conftest guard was bypassed (e.g. `pytest --noconftest`), in which case
+# load_dotenv() above may have picked up the production URL from the root .env.
+# Production processes never import pytest, so this is a no-op there.
+if "pytest" in sys.modules or "_pytest" in sys.modules:
+    from db_test_guard import validate_test_database_url
+    validate_test_database_url(DATABASE_URL)
+
 _engine_kwargs = {"echo": False}
 if not DATABASE_URL.startswith("sqlite"):
     _engine_kwargs.update({
@@ -65,8 +74,46 @@ if not DATABASE_URL.startswith("sqlite"):
         _engine_kwargs["connect_args"] = {"sslmode": "require"}
 
 engine = create_engine(DATABASE_URL, **_engine_kwargs)
+
+
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
+
+
+_legacy_default_warned: set = set()
+
+
+def _legacy_default_tenant(context) -> int:
+    """
+    Column default kept ONLY for sessions with no tenant bound (tests, scripts, startup
+    jobs). Authenticated request paths never reach it: the before_flush guard fills
+    tenant_id from the bound tenant, or refuses the insert under the -1 sentinel.
+    Logged so any remaining implicit-ownership path is visible.
+    """
+    table = getattr(getattr(context, "compiled", None), "statement", None)
+    name = getattr(getattr(table, "table", None), "name", "?")
+    if name not in _legacy_default_warned:
+        _legacy_default_warned.add(name)
+        import logging
+        logging.getLogger(__name__).warning(
+            "tenant_id defaulted to 1 for %s (no tenant bound to the session)", name
+        )
+    return 1
+
+
+def _tenant_from_parent_source(context):
+    """
+    Column default for child rows (documents, records, source_versions) created
+    without an explicit tenant_id: inherit the parent source's tenant instead of a
+    hard-coded 1. If the source is not visible (missing, or hidden by RLS), returns
+    None so the NOT NULL constraint fails closed rather than assigning a wrong tenant.
+    """
+    source_id = context.get_current_parameters().get("source_id")
+    if source_id is None:
+        return None
+    return context.connection.execute(
+        text("SELECT tenant_id FROM sources WHERE id = :sid"), {"sid": source_id}
+    ).scalar()
 
 
 # ── Phase 1 Table Models ──────────────────────────────────────────────────────
@@ -76,7 +123,7 @@ class FileRecord(Base):
     __tablename__ = "files"
 
     id          = Column(Integer, primary_key=True, index=True)
-    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     filename    = Column(Text, nullable=False)
     format      = Column(String(20), nullable=False)   # csv / xlsx / pdf / docx / image
     uploaded_at = Column(DateTime, default=datetime.utcnow)
@@ -87,7 +134,7 @@ class QualityReport(Base):
     __tablename__ = "quality_reports"
 
     id          = Column(Integer, primary_key=True, index=True)
-    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     file_id     = Column(Integer, ForeignKey("files.id"), nullable=False)
     report      = Column(JSONB, nullable=False)          # full profiler output
     created_at  = Column(DateTime, default=datetime.utcnow)
@@ -104,7 +151,7 @@ class Source(Base):
     __tablename__ = "sources"
 
     id          = Column(Integer, primary_key=True, index=True)
-    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     source_type = Column(Text, nullable=False)   # 'file' | 'web'
     name        = Column(Text)                   # filename or seed URL label
     origin      = Column(Text)                   # base URL for web; NULL for file
@@ -123,7 +170,7 @@ class Document(Base):
     __tablename__ = "documents"
 
     id                    = Column(Integer, primary_key=True, index=True)
-    tenant_id             = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id             = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_tenant_from_parent_source)
     source_id             = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     modality              = Column(Text)          # 'text' | 'ocr' | 'ocr_low_confidence' | 'web'
     title                 = Column(Text)
@@ -150,7 +197,7 @@ class Record(Base):
     __tablename__ = "records"
 
     id         = Column(Integer, primary_key=True, index=True)
-    tenant_id  = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id  = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_tenant_from_parent_source)
     source_id  = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     row_index  = Column(Integer)
     data       = Column(JSONB)
@@ -172,7 +219,7 @@ class SourceVersion(Base):
     __table_args__ = (UniqueConstraint("source_id", "version_no", name="uq_source_version"),)
 
     id             = Column(Integer, primary_key=True, index=True)
-    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_tenant_from_parent_source)
     source_id      = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     version_no     = Column(Integer, nullable=False)
     parent_version = Column(Integer, nullable=True)  # NULL for version 1
@@ -190,7 +237,7 @@ class ColumnRole(Base):
     __table_args__ = (UniqueConstraint("source_id", "column_name", name="uq_column_role"),)
 
     id          = Column(Integer, primary_key=True, index=True)
-    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     source_id   = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     column_name = Column(Text, nullable=False)
     role        = Column(Text, nullable=False)   # see CHECK constraint in SQL
@@ -206,7 +253,7 @@ class CleaningProposal(Base):
     __tablename__ = "cleaning_proposals"
 
     id           = Column(Integer, primary_key=True, index=True)
-    tenant_id    = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id    = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     source_id    = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     base_version = Column(Integer, nullable=False)
     kind         = Column(Text, nullable=False)
@@ -227,7 +274,7 @@ class TransformLog(Base):
     __tablename__ = "transform_log"
 
     id            = Column(Integer, primary_key=True, index=True)
-    tenant_id     = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id     = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     proposal_id   = Column(Integer, ForeignKey("cleaning_proposals.id"), nullable=False)
     version_from  = Column(Integer, nullable=False)
     version_to    = Column(Integer, nullable=False)
@@ -286,7 +333,7 @@ class IndexRun(Base):
     __tablename__ = "index_runs"
 
     id             = Column(Integer, primary_key=True, index=True)
-    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     source_id      = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
     source_version = Column(Integer, nullable=False)
     embed_model    = Column(Text, nullable=False)
@@ -307,7 +354,7 @@ class Chunk(Base):
     __tablename__ = "chunks"
 
     id             = Column(Integer, primary_key=True, index=True)
-    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     index_run_id   = Column(Integer, ForeignKey("index_runs.id", ondelete="CASCADE"), nullable=False, index=True)
     source_id      = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True)
     document_id    = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=True)
@@ -327,7 +374,7 @@ class QueryRecord(Base):
     __tablename__ = "queries"
 
     id             = Column(Integer, primary_key=True, index=True)
-    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     question       = Column(Text, nullable=False)
     source_ids     = Column(IntArray, nullable=False)
     index_run_ids  = Column(IntArray, nullable=False)
@@ -355,7 +402,7 @@ class RetrievalResult(Base):
     __tablename__ = "retrieval_results"
 
     id             = Column(Integer, primary_key=True, index=True)
-    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id      = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     query_id       = Column(Integer, ForeignKey("queries.id", ondelete="CASCADE"), nullable=False, index=True)
     chunk_id       = Column(Integer, ForeignKey("chunks.id", ondelete="CASCADE"), nullable=False)
     rank           = Column(Integer, nullable=False)
@@ -376,7 +423,7 @@ class DocumentOverride(Base):
     __tablename__ = "document_overrides"
 
     id           = Column(Integer, primary_key=True, index=True)
-    tenant_id    = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id    = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     document_id  = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
     published_at = Column(DateTime, nullable=True)
     title        = Column(Text, nullable=True)
@@ -393,7 +440,7 @@ class Recommendation(Base):
     __tablename__ = "recommendations"
 
     id              = Column(Integer, primary_key=True, index=True)
-    tenant_id       = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id       = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     source_ids      = Column(IntArray, nullable=False)
     goal            = Column(Text, nullable=False)
     rules_version   = Column(Text, nullable=False)
@@ -415,7 +462,7 @@ class PipelineConfig(Base):
     __tablename__ = "pipeline_configs"
 
     id                = Column(Integer, primary_key=True, index=True)
-    tenant_id         = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id         = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     name              = Column(Text, nullable=False)
     kind              = Column(Text, nullable=False)  # baseline | recommended
     source_ids        = Column(IntArray, nullable=False)
@@ -433,7 +480,7 @@ class EvalSuite(Base):
     __tablename__ = "eval_suites"
 
     id          = Column(Integer, primary_key=True, index=True)
-    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     name        = Column(Text, nullable=False)
     description = Column(Text, nullable=True)
     source_ids  = Column(IntArray, nullable=False)
@@ -446,7 +493,7 @@ class EvalItem(Base):
     __tablename__ = "eval_items"
 
     id                = Column(Integer, primary_key=True, index=True)
-    tenant_id         = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id         = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     suite_id          = Column(Integer, ForeignKey("eval_suites.id", ondelete="CASCADE"), nullable=False, index=True)
     position          = Column(Integer, nullable=False, default=0)
     question          = Column(Text, nullable=False)
@@ -468,7 +515,7 @@ class EvalRun(Base):
     __tablename__ = "eval_runs"
 
     id                 = Column(Integer, primary_key=True, index=True)
-    tenant_id          = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id          = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     suite_id           = Column(Integer, ForeignKey("eval_suites.id", ondelete="CASCADE"), nullable=False, index=True)
     name               = Column(Text, nullable=False)
     variant            = Column(JSONB, nullable=False)
@@ -497,7 +544,7 @@ class EvalResult(Base):
     )
 
     id          = Column(Integer, primary_key=True, index=True)
-    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id   = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     run_id      = Column(Integer, ForeignKey("eval_runs.id", ondelete="CASCADE"), nullable=False, index=True)
     item_id     = Column(Integer, ForeignKey("eval_items.id", ondelete="CASCADE"), nullable=False)
     query_id    = Column(Integer, ForeignKey("queries.id", ondelete="SET NULL"), nullable=True)
@@ -522,7 +569,7 @@ class DoctorReport(Base):
     __tablename__ = "doctor_reports"
 
     id         = Column(Integer, primary_key=True, index=True)
-    tenant_id  = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id  = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     run_ids    = Column(IntArray, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     summary    = Column(JSONB, nullable=False, default=dict)
@@ -533,7 +580,7 @@ class DoctorFinding(Base):
     __tablename__ = "doctor_findings"
 
     id                  = Column(Integer, primary_key=True, index=True)
-    tenant_id           = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id           = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     report_id           = Column(Integer, ForeignKey("doctor_reports.id", ondelete="CASCADE"), nullable=False, index=True)
     rule_id             = Column(Text, nullable=False)
     severity            = Column(Text, nullable=False)      # critical / warning / info
@@ -847,7 +894,7 @@ class SemanticTable(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "table_name", name="uq_semantic_tables_tenant_name"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     source_id = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=True, index=True)
     table_name = Column(Text, nullable=False)
     access_class = Column(Text, nullable=False, default="private")  # 'public', 'user_scoped', 'private'
@@ -863,7 +910,7 @@ class SemanticColumn(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     table_id = Column(Integer, ForeignKey("semantic_tables.id", ondelete="CASCADE"), nullable=False, index=True)
-    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     column_name = Column(Text, nullable=False)
     data_type = Column(Text, nullable=False)
     description = Column(Text, nullable=True)
@@ -879,7 +926,7 @@ class Metric(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_metrics_tenant_name"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     name = Column(Text, nullable=False)
     description = Column(Text, nullable=True)
     formula = Column(Text, nullable=False)
@@ -894,7 +941,7 @@ class QueryFeedback(Base):
     __tablename__ = "query_feedback"
 
     id = Column(Integer, primary_key=True, index=True)
-    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     query_id = Column(Integer, ForeignKey("queries.id", ondelete="SET NULL"), nullable=True, index=True)
     assistant_id = Column(Integer, ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True, index=True)
     rating = Column(Text, nullable=False)  # up | down
@@ -908,7 +955,7 @@ class SemanticCacheEntry(Base):
     __tablename__ = "semantic_cache"
 
     id = Column(Integer, primary_key=True, index=True)
-    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     scope_key = Column(Text, nullable=False, index=True)
     index_version_key = Column(Text, nullable=False, index=True)
     question = Column(Text, nullable=False)
@@ -925,7 +972,7 @@ class TenantWebhook(Base):
     __tablename__ = "tenant_webhooks"
 
     id = Column(Integer, primary_key=True, index=True)
-    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=1)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     url = Column(Text, nullable=False)
     events = Column(JSONB, nullable=False, default=list)
     secret_hint = Column(Text, nullable=True)
@@ -1015,17 +1062,159 @@ def _split_sql(sql: str) -> list:
 
 def set_tenant_context(session: Session, tenant_id: Optional[int] = None) -> None:
     """
-    Set PostgreSQL configuration locus.tenant_id for the current session.
-    If tenant_id is None, sets sentinel value -1 to fail closed (zero rows returned).
+    Bind the session to a tenant.
+
+    - Records the tenant on the ORM session (session.info["tenant_id"]); the
+      application-level tenant guard below enforces it on SELECT / UPDATE / DELETE /
+      INSERT for every RLS-protected model, independently of the database role
+      (production runs with ALLOW_SUPERUSER_DB=1, which bypasses PostgreSQL RLS).
+    - Sets PostgreSQL locus.tenant_id for RLS. It is re-applied at the start of every
+      transaction (see _reapply_tenant_guc) because pooled connections can change
+      after a commit.
+    If tenant_id is None/<=0, the sentinel -1 is used to fail closed.
     """
+    tid_int = int(tenant_id) if (tenant_id is not None and int(tenant_id) > 0) else -1
+    session.info["tenant_id"] = tid_int
     if session.bind is not None and session.bind.dialect.name != "postgresql":
         return
-    tid_val = str(int(tenant_id)) if (tenant_id is not None and int(tenant_id) > 0) else "-1"
     try:
-        session.execute(text("SELECT set_config('locus.tenant_id', :tid, false)"), {"tid": tid_val})
+        session.execute(text("SELECT set_config('locus.tenant_id', :tid, false)"), {"tid": str(tid_int)})
     except Exception as exc:
         import logging
-        logging.getLogger(__name__).warning("Failed to set tenant RLS context (tid=%s): %s", tid_val, exc)
+        logging.getLogger(__name__).warning(
+            "Failed to set tenant RLS context (tid=%s): %s", tid_int, type(exc).__name__
+        )
+
+
+# ── Application-level tenant guard ───────────────────────────────────────────
+# Mirrors the PostgreSQL policy  tenant_id = current_setting('locus.tenant_id')
+# installed by migrations 013-018 on these tables, so isolation holds even when the
+# connection role bypasses RLS. Active only once a real tenant (> 0) is bound to the
+# session; sessions without a tenant (startup tasks, scripts) are unaffected, except
+# that INSERTs without tenant_id under the fail-closed sentinel (-1) are refused.
+TENANT_SCOPED_TABLES = frozenset({
+    "api_keys", "assistant_spaces", "assistants", "chat_sessions", "chat_threads", "chunks",
+    "cleaning_proposals", "column_roles", "connector_audit", "connectors", "doctor_findings",
+    "doctor_reports", "document_overrides", "documents", "eval_items", "eval_results",
+    "eval_runs", "eval_suites", "files", "index_runs", "metrics", "pipeline_configs",
+    "quality_reports", "queries", "query_feedback", "recommendations", "records",
+    "retrieval_results", "semantic_cache", "semantic_columns", "semantic_tables",
+    "source_versions", "sources", "space_sources", "spaces", "sync_runs", "tenant_keys",
+    "tenant_webhooks", "transform_log",
+})
+
+
+class TenantIsolationError(RuntimeError):
+    """Raised when a write would create or move a row outside the session's tenant."""
+
+
+_scoped_classes_cache: Optional[tuple] = None
+
+
+def _tenant_scoped_classes() -> tuple:
+    global _scoped_classes_cache
+    if _scoped_classes_cache is None:
+        _scoped_classes_cache = tuple(
+            m.class_ for m in Base.registry.mappers
+            if getattr(m.local_table, "name", None) in TENANT_SCOPED_TABLES
+            and "tenant_id" in m.columns
+        )
+    return _scoped_classes_cache
+
+
+def _bound_tenant(session) -> Optional[int]:
+    return session.info.get("tenant_id")
+
+
+from sqlalchemy import event as _sa_event  # noqa: E402
+from sqlalchemy.orm import with_loader_criteria as _with_loader_criteria  # noqa: E402
+from sqlalchemy.orm.attributes import get_history as _get_history  # noqa: E402
+
+
+@_sa_event.listens_for(Session, "do_orm_execute")
+def _scope_orm_statements(state) -> None:
+    tid = _bound_tenant(state.session)
+    if tid is None or tid <= 0:
+        return
+    if state.execution_options.get("skip_tenant_scope"):
+        return
+    if not (state.is_select or state.is_update or state.is_delete):
+        return
+    state.statement = state.statement.options(*[
+        _with_loader_criteria(cls, lambda c: c.tenant_id == tid, include_aliases=True)
+        for cls in _tenant_scoped_classes()
+    ])
+
+
+@_sa_event.listens_for(Session, "before_flush")
+def _guard_tenant_writes(session, flush_context, instances) -> None:
+    tid = _bound_tenant(session)
+    if tid is None:
+        return
+    scoped = _tenant_scoped_classes()
+    for obj in session.new:
+        if not isinstance(obj, scoped):
+            continue
+        if obj.tenant_id is None:
+            if tid > 0:
+                obj.tenant_id = tid
+            else:
+                raise TenantIsolationError(
+                    f"Refusing to insert {type(obj).__name__} without tenant_id: no tenant bound to the session."
+                )
+        elif tid > 0 and obj.tenant_id != tid:
+            raise TenantIsolationError(
+                f"Refusing to insert {type(obj).__name__} for tenant {obj.tenant_id} "
+                f"from a session bound to tenant {tid}."
+            )
+    if tid > 0:
+        for obj in session.dirty:
+            if isinstance(obj, scoped):
+                hist = _get_history(obj, "tenant_id")
+                if hist.added and hist.added[0] != tid:
+                    raise TenantIsolationError(
+                        f"Refusing to move {type(obj).__name__} to tenant {hist.added[0]} "
+                        f"from a session bound to tenant {tid}."
+                    )
+
+
+@_sa_event.listens_for(Session, "after_begin")
+def _reapply_tenant_guc(session, transaction, connection) -> None:
+    """Re-apply locus.tenant_id on every new transaction (pooled connection may differ)."""
+    tid = _bound_tenant(session)
+    if tid is None or connection.dialect.name != "postgresql":
+        return
+    connection.execute(text("SELECT set_config('locus.tenant_id', :tid, false)"), {"tid": str(tid)})
+
+
+
+
+def new_error_reference() -> str:
+    """Short correlation id shown to clients and written to logs."""
+    import uuid
+    return uuid.uuid4().hex[:12]
+
+
+def describe_exception_safely(exc: BaseException) -> str:
+    """
+    Describe an exception for logs / stored error fields WITHOUT row contents.
+    SQLAlchemy's str(exc) embeds bound parameters (document text, chunks) and PostgreSQL
+    messages/details can echo values, so only exception types, SQLSTATE and schema
+    identifiers (table / constraint name) are reported.
+    """
+    orig = getattr(exc, "orig", None)
+    pgcode = getattr(orig, "pgcode", None)
+    diag = getattr(orig, "diag", None)
+    parts = [type(exc).__name__]
+    if orig is not None:
+        parts.append(type(orig).__name__)
+    if pgcode:
+        parts.append(f"sqlstate={pgcode}")
+    for attr in ("table_name", "constraint_name"):
+        val = getattr(diag, attr, None) if diag is not None else None
+        if val:
+            parts.append(f"{attr}={val}")
+    return " ".join(parts)
 
 
 def get_db():
@@ -1042,5 +1231,16 @@ def safe_json(obj) -> dict:
     """
     Round-trip through json.dumps / json.loads with default=str so that
     numpy int64, float32, NaT, datetime, etc. don't crash psycopg2 JSONB inserts.
+    NUL characters are removed from every string: PostgreSQL JSONB rejects \\u0000.
     """
-    return json.loads(json.dumps(obj, default=str))
+    return _strip_nul_json(json.loads(json.dumps(obj, default=str)))
+
+
+def _strip_nul_json(obj):
+    if isinstance(obj, str):
+        return obj.replace("\x00", "") if "\x00" in obj else obj
+    if isinstance(obj, dict):
+        return {_strip_nul_json(k): _strip_nul_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_strip_nul_json(v) for v in obj]
+    return obj

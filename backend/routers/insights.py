@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from db import get_db, QueryRecord, ChatThread, ChatMessage, QueryFeedback, set_tenant_context
-from auth.dependencies import get_current_auth, AuthContext
+from auth.dependencies import get_current_auth, AuthContext, require_tenant
 
 router = APIRouter(prefix="/insights", tags=["insights"])
 
@@ -18,7 +18,7 @@ def get_insights_summary(
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    set_tenant_context(db, auth.tenant_id or 1)
+    set_tenant_context(db, require_tenant(auth))
     queries = (
         db.query(QueryRecord)
         .filter(QueryRecord.tenant_id == auth.tenant_id)

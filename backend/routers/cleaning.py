@@ -34,7 +34,7 @@ from db import (
     ColumnRole, CleaningProposal, SourceVersion, TransformLog,
     safe_json,
 )
-from auth.dependencies import AuthContext, get_current_auth
+from auth.dependencies import AuthContext, get_current_auth, require_tenant
 from profiler.roles import infer_roles
 from cleaning.proposals import (
     generate_structured_proposals,
@@ -47,7 +47,7 @@ def _require_cleaning_auth(
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> AuthContext:
-    set_tenant_context(db, auth.tenant_id or 1)
+    set_tenant_context(db, require_tenant(auth))
     return auth
 
 
@@ -98,6 +98,7 @@ def infer_column_roles(source_id: int, db: Session = Depends(get_db)):
             existing[col].role = role   # update the guess
         else:
             cr = ColumnRole(
+                tenant_id   = source.tenant_id,   # verified parent source
                 source_id   = source_id,
                 column_name = col,
                 role        = role,
@@ -137,7 +138,7 @@ def update_column_roles(
     Set one or more column roles, marking them confirmed=TRUE.
     These will not be overwritten by future infer calls.
     """
-    _get_source_or_404(source_id, db)
+    source = _get_source_or_404(source_id, db)
 
     valid_roles = {"identifier", "required", "optional", "date", "category", "numeric", "free_text"}
 
@@ -157,6 +158,7 @@ def update_column_roles(
             existing[col].confirmed = True
         else:
             db.add(ColumnRole(
+                tenant_id   = source.tenant_id,   # verified parent source
                 source_id   = source_id,
                 column_name = col,
                 role        = role,
@@ -217,6 +219,7 @@ def generate_proposals(source_id: int, db: Session = Depends(get_db)):
     saved = []
     for p in proposals_data:
         cp = CleaningProposal(
+            tenant_id    = source.tenant_id,   # verified parent source
             source_id    = source_id,
             base_version = latest_version,
             kind         = p["kind"],

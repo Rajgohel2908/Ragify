@@ -32,7 +32,7 @@ from evaluation.engine import execute_eval_run, resolve_variant_index_runs
 from evaluation.stats import paired_bootstrap_comparison
 
 
-def run_doctor_analysis(db: Session, run_ids: List[int]) -> DoctorReport:
+def run_doctor_analysis(db: Session, run_ids: List[int], *, tenant_id: int) -> DoctorReport:
     """
     Run diagnostic rules across one or more completed eval runs.
     Persists DoctorReport and associated DoctorFinding rows.
@@ -40,7 +40,8 @@ def run_doctor_analysis(db: Session, run_ids: List[int]) -> DoctorReport:
     if not run_ids:
         raise HTTPException(status_code=400, detail="run_ids list cannot be empty.")
 
-    runs = db.query(EvalRun).filter(EvalRun.id.in_(run_ids)).all()
+    # Only the caller's tenant's runs are eligible (explicit filter, independent of RLS).
+    runs = db.query(EvalRun).filter(EvalRun.id.in_(run_ids), EvalRun.tenant_id == tenant_id).all()
     if len(runs) != len(run_ids):
         found_ids = {r.id for r in runs}
         missing = set(run_ids) - found_ids
@@ -78,6 +79,7 @@ def run_doctor_analysis(db: Session, run_ids: List[int]) -> DoctorReport:
     }
 
     report = DoctorReport(
+        tenant_id=tenant_id,   # from the authenticated request
         run_ids=run_ids,
         summary=safe_json(summary),
     )
@@ -88,6 +90,7 @@ def run_doctor_analysis(db: Session, run_ids: List[int]) -> DoctorReport:
     # Persist findings
     for f in raw_findings:
         finding = DoctorFinding(
+            tenant_id=report.tenant_id,   # verified parent report
             report_id=report.id,
             rule_id=f["rule_id"],
             severity=f["severity"],
@@ -191,6 +194,7 @@ def apply_finding(db: Session, finding_id: int) -> Tuple[DoctorFinding, Pipeline
 
     config_name = f"Doctor Patch [{finding.rule_id}]: {finding.title[:40]}"
     config = PipelineConfig(
+        tenant_id=finding.tenant_id,   # verified parent finding
         name=config_name,
         kind="doctor",
         source_ids=source_ids,
@@ -241,7 +245,11 @@ def verify_finding(db: Session, finding_id: int) -> Tuple[DoctorFinding, EvalRun
     ver_variant = dict(config.spec or {})
     ver_variant["pipeline_config_id"] = config.id
 
+    if orig_run.tenant_id != finding.tenant_id:
+        raise HTTPException(status_code=404, detail=f"Original EvalRun {orig_run_id} not found.")
+
     ver_run = EvalRun(
+        tenant_id=finding.tenant_id,   # verified parent finding / run
         suite_id=suite_id,
         name=f"Verify Doctor Patch [{finding.rule_id}] on Config {config.id}",
         variant=safe_json(ver_variant),

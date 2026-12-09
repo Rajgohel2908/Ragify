@@ -185,6 +185,22 @@ def get_current_auth(
     )
 
 
+def require_tenant(auth: "AuthContext") -> int:
+    """
+    Return the authenticated request's tenant id, or refuse with 403.
+
+    Replaces the former `auth.tenant_id or 1` fallback, which bound users without any
+    workspace membership to tenant 1 (the default workspace).
+    """
+    tid = auth.tenant_id if auth is not None else None
+    if not tid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No workspace selected. Join or select a workspace to continue.",
+        )
+    return int(tid)
+
+
 def require_role(allowed_roles: List[str]) -> Callable:
     """
     Dependency factory: ensures current user has one of allowed_roles in the current tenant,

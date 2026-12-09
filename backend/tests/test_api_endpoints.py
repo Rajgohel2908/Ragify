@@ -18,6 +18,9 @@ from fastapi.testclient import TestClient
 from main import app
 from db import init_db
 
+# Uses the local ragstudio_test PostgreSQL database (TEST_DATABASE_URL, guarded in conftest).
+pytestmark = pytest.mark.pg
+
 client = TestClient(app)
 
 

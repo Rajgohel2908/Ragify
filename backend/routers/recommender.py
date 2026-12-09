@@ -32,7 +32,7 @@ from db import (
     IndexRun,
     safe_json,
 )
-from auth.dependencies import AuthContext, get_current_auth
+from auth.dependencies import AuthContext, get_current_auth, require_tenant
 from recommender.profile import build_kb_profile
 from recommender.rules import (
     evaluate_rules,
@@ -49,7 +49,7 @@ def _require_recommender_auth(
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> AuthContext:
-    set_tenant_context(db, auth.tenant_id or 1)
+    set_tenant_context(db, require_tenant(auth))
     return auth
 
 
@@ -125,6 +125,7 @@ def get_kb_profile(
 @router.post("/recommendations", summary="Generate a rule-based pipeline recommendation")
 def create_recommendation(
     req: RecommendationCreateRequest,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """
@@ -149,6 +150,7 @@ def create_recommendation(
     rule_eval = evaluate_rules(profile=profile, goal=req.goal)
 
     rec = Recommendation(
+        tenant_id=require_tenant(auth),   # from the authenticated request
         source_ids=req.source_ids,
         goal=req.goal,
         rules_version=rule_eval["rules_version"],
@@ -276,6 +278,7 @@ def apply_recommendation(
     )
     if not baseline_cfg:
         baseline_cfg = PipelineConfig(
+            tenant_id=rec.tenant_id,   # verified parent recommendation
             name="Phase 4 Baseline",
             kind="baseline",
             source_ids=rec.source_ids,
@@ -301,6 +304,7 @@ def apply_recommendation(
     )
     if not recommended_cfg:
         recommended_cfg = PipelineConfig(
+            tenant_id=rec.tenant_id,   # verified parent recommendation
             name=f"Recommended ({rec.goal})",
             kind="recommended",
             source_ids=rec.source_ids,

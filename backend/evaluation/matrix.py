@@ -89,6 +89,7 @@ def generate_matrix_runs(
         config_hash = suite.suite_hash or "none"
 
         run = EvalRun(
+            tenant_id=suite.tenant_id,   # verified parent suite
             suite_id=suite_id,
             name=run_name,
             variant=safe_json(merged_variant),
