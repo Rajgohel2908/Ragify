@@ -157,7 +157,7 @@ class FastEmbedder(Embedder):
         if not texts:
             return []
         self._ensure_loaded()
-        return [self._normalize(v) for v in self._model.embed(texts, batch_size=32)]
+        return [self._normalize(v) for v in self._model.embed(texts, batch_size=16)]
 
     def embed_query(self, text: str) -> List[float]:
         self._ensure_loaded()

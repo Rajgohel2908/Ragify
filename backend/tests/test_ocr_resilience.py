@@ -24,17 +24,22 @@ from routers import indexing as indexing_router_mod
 
 
 @pytest.fixture
-def session_factory(monkeypatch):
+def session_factory(monkeypatch, tmp_path):
+    db_file = tmp_path / "test_ocr_res.db"
     engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False, "timeout": 30},
     )
     Base.metadata.create_all(bind=engine)
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(indexing_router_mod, "_get_session_factory", lambda: factory)
     set_embedder(FakeEmbedder(384))
     yield factory
+    for _ in range(100):
+        with indexing_router_mod._ACTIVE_RUNS_LOCK:
+            if not indexing_router_mod._ACTIVE_RUN_IDS:
+                break
+        time.sleep(0.02)
     engine.dispose()
 
 
@@ -65,9 +70,10 @@ def _mock_tesseract_ok(monkeypatch, text_by_call=None):
     calls = {"n": 0}
     monkeypatch.setattr(
         image_parser,
-        "get_tesseract_status",
-        lambda: {"available": True, "version": "5.3.0", "path": "/usr/bin/tesseract"},
+        "get_ocr_status",
+        lambda: {"available": True, "provider": "tesseract", "tesseract": {"available": True, "version": "5.3.0", "path": "/usr/bin/tesseract"}, "rapidocr": True},
     )
+    monkeypatch.setattr(image_parser, "_resolve_ocr_provider", lambda: "tesseract")
     monkeypatch.setattr(pdf_parser, "_tesseract_available", lambda: True)
 
     def fake_image_to_data(img, output_type=None):
@@ -87,9 +93,10 @@ def _mock_tesseract_ok(monkeypatch, text_by_call=None):
 def _mock_tesseract_missing(monkeypatch):
     monkeypatch.setattr(
         image_parser,
-        "get_tesseract_status",
-        lambda: {"available": False, "version": None, "path": None},
+        "get_ocr_status",
+        lambda: {"available": False, "provider": None, "tesseract": {"available": False, "version": None, "path": None}, "rapidocr": False},
     )
+    monkeypatch.setattr(image_parser, "_resolve_ocr_provider", lambda: None)
     monkeypatch.setattr(pdf_parser, "_tesseract_available", lambda: False)
 
 
@@ -170,7 +177,7 @@ def test_missing_tesseract_raises_503_on_png_and_marks_scanned_pdf_failed(tmp_pa
     with pytest.raises(HTTPException) as exc:
         image_parser.parse_image(str(png_path))
     assert exc.value.status_code == 503
-    assert "Tesseract OCR engine is not installed" in exc.value.detail
+    assert "No OCR engine is available" in exc.value.detail
 
     pdf_path = _make_pdf_with_pages(tmp_path, "scanned_missing.pdf", [("image", _make_png_bytes())])
     pdf_res = pdf_parser.parse_pdf(pdf_path)

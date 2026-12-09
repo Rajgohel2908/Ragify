@@ -9,6 +9,9 @@ GET  /index-runs/{id}/chunks     — Preview chunks with metadata (no embeddings
 
 from concurrent.futures import ThreadPoolExecutor
 import gc
+import os
+from pathlib import Path
+import tempfile
 import threading
 from typing import Optional, List
 from datetime import datetime, timedelta
@@ -154,22 +157,23 @@ def _flush_chunk_batch(
         run_id, source_id, len(embeddings),
     )
 
+    added_chunks = []
     for c_data, emb in zip(batch, embeddings):
-        db.add(
-            Chunk(
-                tenant_id=tenant_id,
-                index_run_id=run_id,
-                source_id=source_id,
-                document_id=c_data["document_id"],
-                record_id=c_data["record_id"],
-                chunk_index=c_data["chunk_index"],
-                content=c_data["content"],
-                content_hash=c_data["content_hash"],
-                token_estimate=c_data["token_estimate"],
-                embedding=emb,
-                metadata_=safe_json(c_data["metadata"]),
-            )
+        ch = Chunk(
+            tenant_id=tenant_id,
+            index_run_id=run_id,
+            source_id=source_id,
+            document_id=c_data["document_id"],
+            record_id=c_data["record_id"],
+            chunk_index=c_data["chunk_index"],
+            content=c_data["content"],
+            content_hash=c_data["content_hash"],
+            token_estimate=c_data["token_estimate"],
+            embedding=emb,
+            metadata_=safe_json(c_data["metadata"]),
         )
+        db.add(ch)
+        added_chunks.append(ch)
     db.flush()
     updated = (
         db.query(IndexRun)
@@ -184,9 +188,141 @@ def _flush_chunk_batch(
         "Database batch commit completed (run_id=%s, source_id=%s, chunk_count=%d)",
         run_id, source_id, total_chunks_so_far,
     )
-    # Release ORM instances and ONNX/numpy temporaries so RSS stays bounded on 512 MB.
-    db.expunge_all()
+    # Expunge only the chunks from this batch so caller session objects (e.g. EvalSuite) stay attached.
+    for ch in added_chunks:
+        if ch in db:
+            db.expunge(ch)
     gc.collect()
+
+
+def _resolve_pending_pdf_ocr(
+    db: Session,
+    run_id: int,
+    source_id: int,
+    target_version: int,
+    started: datetime,
+) -> None:
+    """
+    Execute deferred OCR sequentially for any 'ocr_pending' PDF pages in this source/version.
+    Updates each Document row idempotently in its own transaction so retries never re-OCR
+    already-completed pages, and page failures never block other extractable pages.
+    """
+    pending_rows = (
+        db.query(Document.id, Document.page_number, Document.metadata_)
+        .filter(
+            Document.source_id == source_id,
+            Document.version_no == target_version,
+            Document.status == "active",
+            Document.modality == "ocr_pending",
+        )
+        .order_by(Document.page_number.asc(), Document.id.asc())
+        .all()
+    )
+    if not pending_rows:
+        return
+
+    logger.info(
+        "Deferred PDF OCR started (run_id=%s, source_id=%s, pending_pages=%d)",
+        run_id, source_id, len(pending_rows),
+    )
+
+    storage_key = None
+    local_path = None
+    for _, _, meta in pending_rows:
+        if isinstance(meta, dict):
+            storage_key = storage_key or meta.get("storage_key")
+            local_path = local_path or meta.get("local_path")
+
+    tmp_download: Optional[Path] = None
+    pdf_path: Optional[str] = None
+    try:
+        if storage_key:
+            from storage import download_file_from_supabase
+            fd, tmp_name = tempfile.mkstemp(suffix=".pdf")
+            os.close(fd)
+            tmp_download = Path(tmp_name)
+            download_file_from_supabase(storage_key, tmp_download)
+            pdf_path = str(tmp_download)
+        elif local_path and os.path.exists(local_path):
+            pdf_path = local_path
+
+        if not pdf_path:
+            raise RuntimeError("Original PDF file is unavailable for deferred OCR.")
+
+        import fitz
+        from parsers.image_parser import GeminiOCRError, TesseractUnavailableError
+        from parsers.pdf_parser import ocr_pdf_page
+        from profiler.text_quality import compute_content_hash, run_all_checks
+
+        fitz_doc = fitz.open(pdf_path)
+        seen_page_ocr: dict = {}
+        try:
+            for doc_id, page_no, _ in pending_rows:
+                if datetime.utcnow() - started > MAX_RUN_DURATION:
+                    raise IndexRunNoLongerActive(RUN_TOO_LONG_ERROR)
+                still_running = (
+                    db.query(IndexRun.id)
+                    .filter(IndexRun.id == run_id, IndexRun.status == "running")
+                    .first()
+                )
+                if not still_running:
+                    raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
+
+                doc = db.query(Document).filter(Document.id == doc_id).first()
+                if not doc or doc.modality != "ocr_pending":
+                    continue
+
+                p_num = int(page_no or 1)
+                try:
+                    ocr_res = ocr_pdf_page(fitz_doc, p_num, seen_page_ocr=seen_page_ocr)
+                    ocr_text = (ocr_res.get("text") or "").replace("\x00", "").strip()
+                    existing_text = (doc.content or "").replace("\x00", "").strip()
+                    combined = f"{existing_text}\n{ocr_text}".strip() if existing_text and ocr_text else (ocr_text or existing_text)
+
+                    doc.content = combined
+                    doc.content_hash = compute_content_hash(combined)
+                    doc.word_count = len(combined.split())
+                    doc.modality = ocr_res.get("modality", "ocr")
+                    doc.extraction_confidence = ocr_res.get("confidence")
+                    doc.quality = safe_json(run_all_checks(combined))
+                    doc.metadata_ = {}
+                    db.commit()
+                    logger.info(
+                        "Deferred PDF OCR page completed (run_id=%s, doc_id=%s, page=%d, chars=%d, modality=%s)",
+                        run_id, doc_id, p_num, len(combined), doc.modality,
+                    )
+                except (GeminiOCRError, TesseractUnavailableError) as exc:
+                    db.rollback()
+                    doc = db.query(Document).filter(Document.id == doc_id).first()
+                    if doc:
+                        doc.modality = "ocr_failed"
+                        doc.status = "quarantined"
+                        doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": str(exc)})
+                        db.commit()
+                    logger.warning(
+                        "Deferred PDF OCR page failed (run_id=%s, doc_id=%s, page=%d): %s",
+                        run_id, doc_id, p_num, str(exc),
+                    )
+                except Exception as exc:
+                    db.rollback()
+                    doc = db.query(Document).filter(Document.id == doc_id).first()
+                    if doc:
+                        doc.modality = "ocr_failed"
+                        doc.status = "quarantined"
+                        doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": f"OCR failed ({type(exc).__name__})."})
+                        db.commit()
+                    logger.warning(
+                        "Deferred PDF OCR page error (run_id=%s, doc_id=%s, page=%d): %s",
+                        run_id, doc_id, p_num, type(exc).__name__,
+                    )
+                finally:
+                    db.expunge_all()
+        finally:
+            fitz_doc.close()
+            gc.collect()
+    finally:
+        if tmp_download is not None:
+            tmp_download.unlink(missing_ok=True)
 
 
 def perform_indexing(
@@ -288,6 +424,9 @@ def perform_indexing(
             "Indexing started (run_id=%s, source_id=%s, version=%s, active_docs=%d, active_records=%d)",
             run_id, source_id, target_version, active_doc_count, active_rec_count,
         )
+
+        # 1b. Resolve any deferred scanned-PDF OCR pages before chunking/embedding
+        _resolve_pending_pdf_ocr(db, run_id, source_id, target_version, started)
 
         seen_hashes: set = set()
         total_chunks = 0
@@ -539,9 +678,11 @@ def _run_indexing_background(
                 ref, run_id, describe_exception_safely(cleanup_exc),
             )
     finally:
-        with _ACTIVE_RUNS_LOCK:
-            _ACTIVE_RUN_IDS.discard(run_id)
-        db.close()
+        try:
+            db.close()
+        finally:
+            with _ACTIVE_RUNS_LOCK:
+                _ACTIVE_RUN_IDS.discard(run_id)
 
 
 @router.post("/sources/{source_id}/index", status_code=202, summary="Queue indexing of active content for a source version")

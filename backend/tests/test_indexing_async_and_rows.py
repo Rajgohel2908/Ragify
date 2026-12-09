@@ -38,17 +38,22 @@ class _RecordingEmbedder(FakeEmbedder):
 
 
 @pytest.fixture
-def session_factory(monkeypatch):
+def session_factory(monkeypatch, tmp_path):
+    db_file = tmp_path / "test_async_idx.db"
     engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False, "timeout": 30},
     )
     Base.metadata.create_all(bind=engine)
     factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr(indexing_router_mod, "_get_session_factory", lambda: factory)
     set_embedder(FakeEmbedder(384))
     yield factory
+    for _ in range(100):
+        with indexing_router_mod._ACTIVE_RUNS_LOCK:
+            if not indexing_router_mod._ACTIVE_RUN_IDS:
+                break
+        time.sleep(0.02)
     engine.dispose()
 
 
@@ -125,7 +130,7 @@ def _seed_record_source(session_factory, tenant_id: int, name: str = "data.csv")
         s.close()
 
 
-def _poll_until_done(client: TestClient, run_id: int, timeout: float = 5.0) -> dict:
+def _poll_until_done(client: TestClient, run_id: int, timeout: float = 15.0) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         r = client.get(f"/index-runs/{run_id}")

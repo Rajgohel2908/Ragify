@@ -6,6 +6,7 @@ Supports split deployment (Vercel frontend + Render backend + Supabase PostgreSQ
 """
 
 import os
+import threading
 from pathlib import Path
 from typing import List, Optional
 from env_loading import load_app_dotenv
@@ -77,6 +78,13 @@ EMBED_MODEL: str = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6
 EMBED_DIM_COLUMN: int = 384
 ENABLE_LOCAL_RERANKER: bool = _env_bool("ENABLE_LOCAL_RERANKER", default=not (IS_PRODUCTION or IS_RENDER))
 WARMUP_MODELS: bool = _env_bool("WARMUP_MODELS", default=not (IS_PRODUCTION or IS_RENDER))
+
+# OCR configuration: auto (gemini if GEMINI_API_KEY set, else tesseract) | gemini | tesseract | none
+OCR_PROVIDER: str = os.getenv("OCR_PROVIDER", "auto").strip().lower()
+GEMINI_OCR_MODEL: str = os.getenv("GEMINI_OCR_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_OCR_MAX_CONCURRENCY: int = max(1, int(os.getenv("GEMINI_OCR_MAX_CONCURRENCY", "1")))
+GEMINI_OCR_MAX_RETRIES: int = max(0, int(os.getenv("GEMINI_OCR_MAX_RETRIES", "3")))
+GEMINI_OCR_TIMEOUT: int = max(5, int(os.getenv("GEMINI_OCR_TIMEOUT", "30")))
 
 # Chunking defaults
 CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "800"))

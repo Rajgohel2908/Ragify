@@ -108,6 +108,27 @@ def upload_file_to_supabase(
     return object_key
 
 
+def download_file_from_supabase(object_key: str, dest_path: Path) -> Path:
+    """
+    Stream an object from Supabase Storage to a local file path without loading
+    the entire file into memory. Raises RuntimeError on HTTP or network failure.
+    """
+    url = f"{config.SUPABASE_URL}/storage/v1/object/{config.SUPABASE_BUCKET}/{object_key}"
+    try:
+        with httpx.stream("GET", url, headers=_auth_headers(), timeout=120.0) as resp:
+            if resp.status_code != 200:
+                raise RuntimeError(f"Supabase Storage download failed ({resp.status_code}).")
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(dest_path, "wb") as out:
+                for chunk in resp.iter_bytes(chunk_size=256 * 1024):
+                    if chunk:
+                        out.write(chunk)
+        return dest_path
+    except httpx.HTTPError as exc:
+        dest_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Supabase Storage download failed: {type(exc).__name__}") from exc
+
+
 def delete_from_supabase(object_key: str) -> None:
     """Best-effort delete of an object from Supabase Storage."""
     if not is_supabase_storage_configured():

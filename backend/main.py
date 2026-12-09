@@ -404,14 +404,14 @@ def startup():
         logger.info(msg_rerank)
         print(msg_rerank)
 
-    from parsers.image_parser import get_tesseract_status
-    tess = get_tesseract_status()
-    if tess["available"]:
-        logger.info("[OK] Tesseract OCR v%s available (%s)", tess["version"], tess["path"])
-        print(f"[OK] Tesseract OCR v{tess['version']} available.")
+    from parsers.image_parser import get_ocr_status
+    ocr_st = get_ocr_status()
+    if ocr_st["available"]:
+        logger.info("[OK] OCR ready (provider=%s)", ocr_st["provider"])
+        print(f"[OK] OCR ready (provider={ocr_st['provider']}).")
     else:
-        logger.warning("[WARN] Tesseract OCR engine is not installed or not found on PATH; image/scanned-PDF OCR unavailable.")
-        print("[WARN] Tesseract OCR engine not found; image and scanned-PDF OCR unavailable.")
+        logger.warning("[WARN] No OCR engine available; image and scanned-PDF OCR unavailable.")
+        print("[WARN] No OCR engine available; image and scanned-PDF OCR unavailable.")
 
     print("[OK] Ragify ready. DB tables ready. Uploads dir ready.")
 
@@ -557,6 +557,8 @@ def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict, *, tena
     db.flush()
 
     page_details = parsed.get("page_details")
+    storage_key = parsed.get("_storage_key")
+    local_path = parsed.get("_local_path")
     if page_details:
         for detail in page_details:
             page_num = detail.get("page", 1)
@@ -566,6 +568,17 @@ def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict, *, tena
             ocr_err = detail.get("error")
             quality = run_all_checks(text)
             is_ocr_failed = modality == "ocr_failed"
+            is_ocr_pending = modality == "ocr_pending"
+            if is_ocr_failed:
+                meta = {"ocr_failed": True, "quarantine_reason": ocr_err}
+            elif is_ocr_pending:
+                meta = {
+                    "ocr_pending": True,
+                    "storage_key": storage_key,
+                    "local_path": local_path,
+                }
+            else:
+                meta = {}
             doc = Document(
                 tenant_id=tenant_id,
                 source_id=source.id,
@@ -578,7 +591,7 @@ def _persist_pdf(db: Session, file_id: int, filename: str, parsed: dict, *, tena
                 extraction_confidence=confidence,
                 status="quarantined" if is_ocr_failed else "active",
                 quality=safe_json(quality),
-                metadata_=safe_json({"ocr_failed": True, "quarantine_reason": ocr_err}) if is_ocr_failed else {},
+                metadata_=safe_json(meta),
             )
             db.add(doc)
         return source.id
@@ -725,19 +738,11 @@ def _process_uploaded_file(
             quality_report = profile_structured(df)
 
         elif fmt == "pdf":
-            parsed = strip_nul_deep(parse_pdf(tmp_path))
+            parsed = strip_nul_deep(parse_pdf(tmp_path, defer_ocr=True))
             if parsed.get("page_count", 0) == 0:
                 raise HTTPException(
                     status_code=400,
                     detail="Uploaded PDF contains zero pages.",
-                )
-            if parsed.get("ocr_failed_pages") and not any((p or "").strip() for p in parsed.get("pages", [])):
-                from parsers.image_parser import TESSERACT_MISSING_MSG, get_tesseract_status
-                if not get_tesseract_status()["available"]:
-                    raise HTTPException(status_code=503, detail=TESSERACT_MISSING_MSG)
-                raise HTTPException(
-                    status_code=422,
-                    detail="OCR failed on all scanned PDF pages; no extractable text found.",
                 )
             quality_report = profile_unstructured(parsed, "pdf")
 
@@ -818,6 +823,10 @@ def _process_uploaded_file(
         db.add(report_record)
         db.flush()
 
+        if fmt == "pdf" and isinstance(parsed, dict):
+            parsed["_storage_key"] = storage_key
+            parsed["_local_path"] = None if storage_key else str(disk_path)
+        ocr_pending_count = len(parsed.get("ocr_pending_pages", [])) if isinstance(parsed, dict) else 0
         content = df if fmt in ("csv", "xlsx") else parsed
         source_id = persisters[fmt](db, file_record.id, cleaned_filename, content, tenant_id=tenant_id)
         if not source_id:
@@ -859,11 +868,13 @@ def _process_uploaded_file(
 
     # ── 7. Return (source_id added; all Phase 1 fields kept) ─────────────────
     return JSONResponse({
-        "file_id":        file_record.id,
-        "filename":       file_record.filename,
-        "format":         file_record.format,
-        "source_id":      source_id,        # NEW in Phase 2
-        "quality_report": safe_report,
+        "file_id":           file_record.id,
+        "filename":          file_record.filename,
+        "format":            file_record.format,
+        "source_id":         source_id,        # NEW in Phase 2
+        "status":            "ocr_pending" if ocr_pending_count > 0 else "ready",
+        "ocr_pending_pages": ocr_pending_count,
+        "quality_report":    safe_report,
     })
 
 
