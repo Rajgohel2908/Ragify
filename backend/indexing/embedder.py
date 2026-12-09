@@ -8,6 +8,7 @@ batching in chunks of 32, and an abstract interface for swappability and testing
 from abc import ABC, abstractmethod
 from typing import List, Optional
 import hashlib
+import os
 import numpy as np
 
 import config
@@ -136,7 +137,8 @@ class FastEmbedder(Embedder):
             with self._load_lock:
                 if self._model is None:
                     from fastembed import TextEmbedding
-                    self._model = TextEmbedding(model_name=self.model_name)
+                    threads = int(os.getenv("FASTEMBED_THREADS", "1"))
+                    self._model = TextEmbedding(model_name=self.model_name, threads=threads)
                     sample = next(iter(self._model.embed(["dimension check"])))
                     config.validate_embed_dim(len(sample))
 

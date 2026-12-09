@@ -8,6 +8,7 @@ GET  /index-runs/{id}/chunks     — Preview chunks with metadata (no embeddings
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import gc
 import threading
 from typing import Optional, List
 from datetime import datetime, timedelta
@@ -34,9 +35,9 @@ _PROCESS_STARTED_AT = datetime.utcnow()
 _ACTIVE_RUN_IDS: set = set()
 _ACTIVE_RUNS_LOCK = threading.Lock()
 
-INDEX_BATCH_SIZE = 32
-DOC_STREAM_BATCH = 25
-REC_STREAM_BATCH = 200
+INDEX_BATCH_SIZE = 16
+DOC_STREAM_BATCH = 5
+REC_STREAM_BATCH = 100
 
 
 class IndexRequest(BaseModel):
@@ -171,8 +172,9 @@ def _flush_chunk_batch(
         db.rollback()
         raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
     db.commit()
-    # Release ORM instances from session identity map so memory stays bounded.
+    # Release ORM instances and ONNX/numpy temporaries so RSS stays bounded on 512 MB.
     db.expunge_all()
+    gc.collect()
 
 
 def perform_indexing(

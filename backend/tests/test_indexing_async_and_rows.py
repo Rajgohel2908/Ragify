@@ -178,7 +178,7 @@ def test_large_document_uses_bounded_batches(session_factory):
     final = _poll_until_done(c, r.json()["id"])
     assert final["status"] == "completed"
     assert final["chunk_count"] == 100
-    assert len(emb.batch_sizes) == 4
+    assert len(emb.batch_sizes) == 7
     assert all(b <= indexing_router_mod.INDEX_BATCH_SIZE for b in emb.batch_sizes)
 
 

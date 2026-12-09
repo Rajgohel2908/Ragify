@@ -151,6 +151,7 @@ export default function SourcesPage() {
       let completed = 0;
       let failed = queueErrors;
       const pendingIds = new Set(queued.map((q) => q.runId));
+      const transientErrors = new Map<number, number>();
       const maxPolls = 800;
 
       for (let i = 0; i < maxPolls && pendingIds.size > 0; i++) {
@@ -158,6 +159,7 @@ export default function SourcesPage() {
         for (const runId of Array.from(pendingIds)) {
           try {
             const run = await api.getIndexRun(runId);
+            transientErrors.delete(runId);
             if (run.status === "completed") {
               completed += 1;
               pendingIds.delete(runId);
@@ -167,8 +169,15 @@ export default function SourcesPage() {
               pendingIds.delete(runId);
             }
           } catch (err: any) {
+            const msg = String(err?.message || "");
+            const isTransient = /\(50[234]\)|Failed to fetch|NetworkError/i.test(msg);
+            const tries = (transientErrors.get(runId) || 0) + 1;
+            if (isTransient && tries < 5) {
+              transientErrors.set(runId, tries);
+              continue;
+            }
             failed += 1;
-            if (!firstError) firstError = err?.message || "Failed to poll run status.";
+            if (!firstError) firstError = msg || "Failed to poll run status.";
             pendingIds.delete(runId);
           }
         }
