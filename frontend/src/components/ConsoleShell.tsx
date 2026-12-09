@@ -256,7 +256,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
   );
 
   return (
-    <div className="min-h-screen bg-obsidian text-fg flex flex-col font-sans">
+    <div className="h-screen overflow-hidden bg-obsidian text-fg flex flex-col font-sans">
       {/* 1. Support Access Banner */}
       {authData?.tenant?.support_access_active && (
         <div className="bg-purple-950/80 border-b border-purple-800/80 px-4 py-2 flex items-center justify-between text-xs text-purple-200 shrink-0">
