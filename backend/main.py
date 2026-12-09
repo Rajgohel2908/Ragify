@@ -109,6 +109,7 @@ from routers.assistants import router as assistants_router
 from routers.api_keys import router as api_keys_router
 from routers.connectors import router as connectors_router
 from routers.access import router as access_router
+from routers.admin import router as admin_router
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
@@ -188,6 +189,7 @@ app.include_router(rag_router)        # Phase 4
 app.include_router(recommender_router) # Phase 6B
 app.include_router(eval_router)        # Phase 7 Stage 1
 app.include_router(doctor_router)      # Phase 7 Stage 2
+app.include_router(admin_router)       # Platform Admin (/admin/*)
 
 
 # ── Security Headers Middleware ───────────────────────────────────────────────
