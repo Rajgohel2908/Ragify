@@ -124,18 +124,61 @@ export default function SourcesPage() {
     }
   }
 
-  // Handle indexing unindexed sources
+  // Handle indexing unindexed sources (async 202 per source + polling to avoid proxy 502)
   async function handleIndexUnindexed() {
     try {
       setBatchIndexing(true);
-      const res = await api.indexUnindexedSources();
+      const targets = sources.filter((s) => !s.is_indexed);
+      if (targets.length === 0) {
+        setToast({ message: "All documents are already indexed.", type: "success" });
+        return;
+      }
+
+      const queued: { sourceId: number; runId: number }[] = [];
+      let queueErrors = 0;
+      let firstError = "";
+
+      for (const src of targets) {
+        try {
+          const run = await api.startIndexRun(src.id, {});
+          queued.push({ sourceId: src.id, runId: run.id });
+        } catch (err: any) {
+          queueErrors += 1;
+          if (!firstError) firstError = err?.message || "Failed to queue indexing.";
+        }
+      }
+
+      let completed = 0;
+      let failed = queueErrors;
+      const pendingIds = new Set(queued.map((q) => q.runId));
+      const maxPolls = 800;
+
+      for (let i = 0; i < maxPolls && pendingIds.size > 0; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        for (const runId of Array.from(pendingIds)) {
+          try {
+            const run = await api.getIndexRun(runId);
+            if (run.status === "completed") {
+              completed += 1;
+              pendingIds.delete(runId);
+            } else if (run.status === "failed") {
+              failed += 1;
+              if (!firstError && run.error) firstError = run.error;
+              pendingIds.delete(runId);
+            }
+          } catch (err: any) {
+            failed += 1;
+            if (!firstError) firstError = err?.message || "Failed to poll run status.";
+            pendingIds.delete(runId);
+          }
+        }
+      }
+
       const fresh = await loadSources();
-      const completed = res.indexed_count ?? 0;
-      const failed = res.failed_count ?? res.errors?.length ?? 0;
       const pending = fresh ? fresh.filter((s) => !s.is_indexed).length : null;
       const pendingText = pending === null ? "" : ` ${pending} still pending.`;
+
       if (failed > 0) {
-        const firstError = res.errors?.[0]?.error;
         setToast({
           message:
             `Indexing finished with errors: ${completed} completed, ${failed} failed.${pendingText}` +
@@ -159,8 +202,6 @@ export default function SourcesPage() {
         });
       }
     } catch (err: any) {
-      // The request itself failed (e.g. 502/504 from the proxy): report it as a failure
-      // and show what is still unindexed according to the server, never as success.
       const fresh = await loadSources();
       const pending = fresh ? fresh.filter((s) => !s.is_indexed).length : null;
       setToast({
