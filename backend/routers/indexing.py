@@ -1,11 +1,14 @@
 """
 routers/indexing.py — Indexing management endpoints for Phase 4 baseline RAG.
 
-POST /sources/{id}/index         — Chunk, embed, and store active source content
+POST /sources/{id}/index         — Queue async bounded-batch indexing (HTTP 202)
 GET  /sources/{id}/index-runs    — List all index runs for a source
+GET  /index-runs/{id}            — Poll status and progress of a single index run
 GET  /index-runs/{id}/chunks     — Preview chunks with metadata (no embeddings)
 """
 
+from concurrent.futures import ThreadPoolExecutor
+import threading
 from typing import Optional, List
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -14,7 +17,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 import config
-from db import get_db, set_tenant_context, Source, Document, Record, SourceVersion, IndexRun, Chunk, DocumentOverride, safe_json, new_error_reference, describe_exception_safely
+from db import SessionLocal, get_db, set_tenant_context, Source, Document, Record, SourceVersion, IndexRun, Chunk, DocumentOverride, safe_json, new_error_reference, describe_exception_safely
 import logging
 
 logger = logging.getLogger(__name__)
@@ -23,6 +26,17 @@ from indexing.chunker import chunk_active_source_content
 from indexing.embedder import get_embedder
 
 router = APIRouter()
+
+# Bounded single-worker executor: serializes background indexing jobs so Render's
+# 512 MB container never runs two FastEmbed/chunking jobs concurrently.
+_INDEX_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ragify-indexer")
+_PROCESS_STARTED_AT = datetime.utcnow()
+_ACTIVE_RUN_IDS: set = set()
+_ACTIVE_RUNS_LOCK = threading.Lock()
+
+INDEX_BATCH_SIZE = 32
+DOC_STREAM_BATCH = 25
+REC_STREAM_BATCH = 200
 
 
 class IndexRequest(BaseModel):
@@ -84,6 +98,83 @@ def reap_stale_index_runs(db: Session, source_id: int) -> int:
     return len(reaped)
 
 
+def _serialize_run(run: IndexRun) -> dict:
+    return {
+        "id": run.id,
+        "source_id": run.source_id,
+        "source_version": run.source_version,
+        "embed_model": run.embed_model,
+        "embed_dim": run.embed_dim,
+        "chunk_size": run.chunk_size,
+        "chunk_overlap": run.chunk_overlap,
+        "chunk_count": run.chunk_count,
+        "status": run.status,
+        "error": run.error,
+        "created_at": str(run.created_at),
+        "finished_at": str(run.finished_at) if run.finished_at else None,
+    }
+
+
+def _get_session_factory():
+    return SessionLocal
+
+
+def _flush_chunk_batch(
+    db: Session,
+    embedder,
+    run_id: int,
+    tenant_id: int,
+    source_id: int,
+    batch: List[dict],
+    total_chunks_so_far: int,
+    started: datetime,
+) -> None:
+    """Embed and persist one bounded batch of chunks, updating run progress."""
+    if not batch:
+        return
+    if datetime.utcnow() - started > MAX_RUN_DURATION:
+        raise IndexRunNoLongerActive(RUN_TOO_LONG_ERROR)
+    still_running = (
+        db.query(IndexRun.id)
+        .filter(IndexRun.id == run_id, IndexRun.status == "running")
+        .first()
+    )
+    if not still_running:
+        raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
+
+    texts = [c["content"] for c in batch]
+    embeddings = embedder.embed_documents(texts)
+
+    for c_data, emb in zip(batch, embeddings):
+        db.add(
+            Chunk(
+                tenant_id=tenant_id,
+                index_run_id=run_id,
+                source_id=source_id,
+                document_id=c_data["document_id"],
+                record_id=c_data["record_id"],
+                chunk_index=c_data["chunk_index"],
+                content=c_data["content"],
+                content_hash=c_data["content_hash"],
+                token_estimate=c_data["token_estimate"],
+                embedding=emb,
+                metadata_=safe_json(c_data["metadata"]),
+            )
+        )
+    db.flush()
+    updated = (
+        db.query(IndexRun)
+        .filter(IndexRun.id == run_id, IndexRun.status == "running")
+        .update({"chunk_count": total_chunks_so_far}, synchronize_session=False)
+    )
+    if updated != 1:
+        db.rollback()
+        raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
+    db.commit()
+    # Release ORM instances from session identity map so memory stays bounded.
+    db.expunge_all()
+
+
 def perform_indexing(
     db: Session,
     source_id: int,
@@ -91,14 +182,20 @@ def perform_indexing(
     chunk_size: Optional[int] = None,
     chunk_overlap: Optional[int] = None,
     chunk_strategy: Optional[str] = "paragraph",
+    existing_run_id: Optional[int] = None,
 ) -> IndexRun:
     """
-    Perform indexing of active content for a source version into pgvector.
-    Reusable by both the indexing router and the Phase 6B recommender apply logic.
+    Perform indexing of active content for a source version into pgvector
+    using bounded document/record streaming and embedding batches.
+    Reusable by the async indexing worker, batch indexer, and Phase 6B recommender.
     """
     source = db.query(Source).filter(Source.id == source_id).first()
     if not source:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
+
+    source_name = source.name
+    source_type = source.source_type
+    t_id = source.tenant_id   # verified parent source (NOT NULL)
 
     if version is not None:
         target_version = version
@@ -116,12 +213,324 @@ def perform_indexing(
     embedder = get_embedder()
     config.validate_embed_dim(embedder.dimension)
 
+    if existing_run_id is not None:
+        run_id = existing_run_id
+        run = db.query(IndexRun).filter(IndexRun.id == run_id, IndexRun.source_id == source_id).first()
+        if not run:
+            raise HTTPException(status_code=404, detail=f"Index run {run_id} not found.")
+    else:
+        reap_stale_index_runs(db, source_id)
+
+        # 1. Create index_runs row in 'running' status
+        run = IndexRun(
+            tenant_id=t_id,
+            source_id=source_id,
+            source_version=target_version,
+            embed_model=config.EMBED_MODEL,
+            embed_dim=embedder.dimension,
+            chunk_size=c_size,
+            chunk_overlap=c_overlap,
+            chunk_count=0,
+            status="running",
+            error=None,
+        )
+        db.add(run)
+        try:
+            db.commit()
+            db.refresh(run)
+        except Exception:
+            # Nothing was persisted. Roll back so the pending run cannot be flushed by a
+            # later commit (leaving it 'running' forever) and the session stays usable.
+            db.rollback()
+            raise
+        # Captured now: a failed flush expires `run`, and reading run.id before rollback()
+        # would raise PendingRollbackError.
+        run_id = run.id
+
+    started = datetime.utcnow()
+
+    try:
+        seen_hashes: set = set()
+        total_chunks = 0
+        pending_batch: List[dict] = []
+
+        # 2. Stream ACTIVE documents in bounded batches (keeps peak RAM flat on 512 MB)
+        last_doc_id = 0
+        while True:
+            docs = (
+                db.query(Document)
+                .filter(
+                    Document.source_id == source_id,
+                    Document.version_no == target_version,
+                    Document.status == "active",
+                    Document.id > last_doc_id,
+                )
+                .order_by(Document.id.asc())
+                .limit(DOC_STREAM_BATCH)
+                .all()
+            )
+            if not docs:
+                break
+            last_doc_id = docs[-1].id
+
+            doc_ids = [d.id for d in docs]
+            overrides_list = (
+                db.query(DocumentOverride)
+                .filter(DocumentOverride.document_id.in_(doc_ids))
+                .all()
+            )
+            overrides_map = {o.document_id: o for o in overrides_list}
+
+            doc_chunks = chunk_active_source_content(
+                source_id=source_id,
+                source_name=source_name,
+                source_type=source_type,
+                source_version=target_version,
+                documents=docs,
+                records=[],
+                chunk_size=c_size,
+                chunk_overlap=c_overlap,
+                overrides=overrides_map,
+                chunk_strategy=chunk_strategy or "paragraph",
+                seen_hashes=seen_hashes,
+                start_chunk_index=total_chunks + len(pending_batch),
+            )
+            for c_data in doc_chunks:
+                pending_batch.append(c_data)
+                if len(pending_batch) >= INDEX_BATCH_SIZE:
+                    total_chunks += len(pending_batch)
+                    _flush_chunk_batch(
+                        db, embedder, run_id, t_id, source_id,
+                        pending_batch, total_chunks, started,
+                    )
+                    pending_batch = []
+
+        # 3. Stream ACTIVE structured records in bounded batches
+        last_rec_id = 0
+        while True:
+            recs = (
+                db.query(Record)
+                .filter(
+                    Record.source_id == source_id,
+                    Record.version_no == target_version,
+                    Record.status == "active",
+                    Record.id > last_rec_id,
+                )
+                .order_by(Record.id.asc())
+                .limit(REC_STREAM_BATCH)
+                .all()
+            )
+            if not recs:
+                break
+            last_rec_id = recs[-1].id
+
+            rec_chunks = chunk_active_source_content(
+                source_id=source_id,
+                source_name=source_name,
+                source_type=source_type,
+                source_version=target_version,
+                documents=[],
+                records=recs,
+                chunk_size=c_size,
+                chunk_overlap=c_overlap,
+                overrides=None,
+                chunk_strategy=chunk_strategy or "paragraph",
+                seen_hashes=seen_hashes,
+                start_chunk_index=total_chunks + len(pending_batch),
+            )
+            for c_data in rec_chunks:
+                pending_batch.append(c_data)
+                if len(pending_batch) >= INDEX_BATCH_SIZE:
+                    total_chunks += len(pending_batch)
+                    _flush_chunk_batch(
+                        db, embedder, run_id, t_id, source_id,
+                        pending_batch, total_chunks, started,
+                    )
+                    pending_batch = []
+
+        # Flush any trailing partial batch (< INDEX_BATCH_SIZE)
+        if pending_batch:
+            total_chunks += len(pending_batch)
+            _flush_chunk_batch(
+                db, embedder, run_id, t_id, source_id,
+                pending_batch, total_chunks, started,
+            )
+            pending_batch = []
+
+        # 4. Mark the run completed (compare-and-set)
+        if datetime.utcnow() - started > MAX_RUN_DURATION:
+            raise IndexRunNoLongerActive(RUN_TOO_LONG_ERROR)
+        if not _transition_run(db, run_id, status="completed",
+                               chunk_count=total_chunks, finished_at=datetime.utcnow()):
+            raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
+        db.commit()
+        completed_run = db.query(IndexRun).filter(IndexRun.id == run_id).first()
+        return completed_run
+
+    except Exception as e:
+        # Never persist/return str(e): SQLAlchemy errors embed chunk text (bound parameters).
+        ref = new_error_reference()
+        logger.error("Indexing failed (ref=%s, source=%s): %s", ref, source_id, describe_exception_safely(e))
+        try:
+            db.rollback()
+            # Always drop partial chunks for this run; only flip status if still 'running'
+            # so a reaped run keeps its "interrupted" error.
+            db.query(Chunk).filter(Chunk.index_run_id == run_id).delete(synchronize_session=False)
+            _transition_run(
+                db,
+                run_id,
+                status="failed",
+                error=f"Indexing failed. Reference: {ref}",
+                finished_at=datetime.utcnow(),
+            )
+            db.commit()
+        except Exception as cleanup_exc:
+            # The run stays 'running'; reap_stale_index_runs() fails it on a later attempt.
+            db.rollback()
+            logger.error(
+                "Could not mark index run %s failed (ref=%s): %s",
+                run_id, ref, describe_exception_safely(cleanup_exc),
+            )
+        raise
+
+
+def _reap_if_orphaned_by_restart(db: Session, run: IndexRun) -> bool:
+    """
+    If a run is 'running', was created before this server process booted, and is not
+    tracked in _ACTIVE_RUN_IDS, the process that owned it terminated (e.g. Render OOM/restart).
+    Mark it failed and drop any partial chunks so retries and polling never hang.
+    """
+    if run.status != "running":
+        return False
+    with _ACTIVE_RUNS_LOCK:
+        is_active_here = run.id in _ACTIVE_RUN_IDS
+    if is_active_here:
+        return False
+    if run.created_at is None or run.created_at >= _PROCESS_STARTED_AT:
+        return False
+    if _transition_run(
+        db,
+        run.id,
+        status="failed",
+        error=INTERRUPTED_RUN_ERROR,
+        finished_at=datetime.utcnow(),
+    ):
+        db.query(Chunk).filter(Chunk.index_run_id == run.id).delete(synchronize_session=False)
+        db.commit()
+        db.refresh(run)
+        logger.warning("Marked orphaned pre-restart index run %s failed for source %s", run.id, run.source_id)
+        return True
+    return False
+
+
+def _run_indexing_background(
+    run_id: int,
+    tenant_id: int,
+    source_id: int,
+    version: int,
+    chunk_size: int,
+    chunk_overlap: int,
+    chunk_strategy: str,
+) -> None:
+    """Background worker entrypoint for async POST /sources/{id}/index."""
+    session_factory = _get_session_factory()
+    db = session_factory()
+    try:
+        set_tenant_context(db, tenant_id)
+        perform_indexing(
+            db=db,
+            source_id=source_id,
+            version=version,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            chunk_strategy=chunk_strategy,
+            existing_run_id=run_id,
+        )
+    except BaseException as exc:
+        # Ensure run_id is never left permanently 'running' even if perform_indexing
+        # raised before its inner try/except (or on thread cancellation).
+        ref = new_error_reference()
+        logger.error("Background indexing worker failed (ref=%s, run=%s): %s", ref, run_id, describe_exception_safely(exc))
+        try:
+            db.rollback()
+            db.query(Chunk).filter(Chunk.index_run_id == run_id).delete(synchronize_session=False)
+            _transition_run(
+                db,
+                run_id,
+                status="failed",
+                error=f"Indexing failed. Reference: {ref}",
+                finished_at=datetime.utcnow(),
+            )
+            db.commit()
+        except Exception as cleanup_exc:
+            db.rollback()
+            logger.error(
+                "Background worker cleanup failed (ref=%s, run=%s): %s",
+                ref, run_id, describe_exception_safely(cleanup_exc),
+            )
+    finally:
+        with _ACTIVE_RUNS_LOCK:
+            _ACTIVE_RUN_IDS.discard(run_id)
+        db.close()
+
+
+@router.post("/sources/{source_id}/index", status_code=202, summary="Queue indexing of active content for a source version")
+def create_index_run(
+    source_id: int,
+    req: IndexRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
+    """
+    Queue asynchronous bounded-batch indexing for a source into pgvector.
+    - Returns HTTP 202 immediately with the IndexRun record (status='running').
+    - Frontend polls GET /index-runs/{id} or GET /sources/{id}/index-runs for progress.
+    - Only content with status='active' is chunked and embedded.
+    - Re-indexing creates a new index run (older runs are preserved for comparison).
+    - Fails fast if the embedding model dimension does not match the database column.
+    """
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
+
+    if req.version is not None:
+        target_version = req.version
+    else:
+        latest_ver = (
+            db.query(func.max(SourceVersion.version_no))
+            .filter(SourceVersion.source_id == source_id)
+            .scalar()
+        )
+        target_version = latest_ver if latest_ver is not None else 1
+
+    c_size = req.chunk_size if req.chunk_size is not None else config.CHUNK_SIZE
+    c_overlap = req.chunk_overlap if req.chunk_overlap is not None else config.CHUNK_OVERLAP
+    c_strategy = req.chunk_strategy or "paragraph"
+
+    embedder = get_embedder()
+    config.validate_embed_dim(embedder.dimension)
     reap_stale_index_runs(db, source_id)
 
-    # 1. Create index_runs row in 'running' status
-    t_id = source.tenant_id   # verified parent source (NOT NULL)
+    # Idempotency guard: if a run for this source/version is already running, return it
+    # unless it was orphaned by a prior server restart.
+    existing_running = (
+        db.query(IndexRun)
+        .filter(
+            IndexRun.source_id == source_id,
+            IndexRun.tenant_id == tenant_id,
+            IndexRun.source_version == target_version,
+            IndexRun.status == "running",
+        )
+        .order_by(IndexRun.id.desc())
+        .first()
+    )
+    if existing_running and not _reap_if_orphaned_by_restart(db, existing_running):
+        return _serialize_run(existing_running)
+
     run = IndexRun(
-        tenant_id=t_id,
+        tenant_id=tenant_id,
         source_id=source_id,
         source_version=target_version,
         embed_model=config.EMBED_MODEL,
@@ -137,155 +546,51 @@ def perform_indexing(
         db.commit()
         db.refresh(run)
     except Exception:
-        # Nothing was persisted. Roll back so the pending run cannot be flushed by a
-        # later commit (leaving it 'running' forever) and the session stays usable.
         db.rollback()
         raise
-    # Captured now: a failed flush expires `run`, and reading run.id before rollback()
-    # would raise PendingRollbackError.
-    run_id = run.id
-    started = datetime.utcnow()
 
+    with _ACTIVE_RUNS_LOCK:
+        _ACTIVE_RUN_IDS.add(run.id)
     try:
-        # 2. Fetch only ACTIVE documents and records for the target version
-        docs = (
-            db.query(Document)
-            .filter(
-                Document.source_id == source_id,
-                Document.version_no == target_version,
-                Document.status == "active",
-            )
-            .all()
+        _INDEX_EXECUTOR.submit(
+            _run_indexing_background,
+            run.id,
+            tenant_id,
+            source_id,
+            target_version,
+            c_size,
+            c_overlap,
+            c_strategy,
         )
-
-        recs = (
-            db.query(Record)
-            .filter(
-                Record.source_id == source_id,
-                Record.version_no == target_version,
-                Record.status == "active",
-            )
-            .all()
+    except Exception:
+        with _ACTIVE_RUNS_LOCK:
+            _ACTIVE_RUN_IDS.discard(run.id)
+        _transition_run(
+            db,
+            run.id,
+            status="failed",
+            error="Failed to enqueue indexing job.",
+            finished_at=datetime.utcnow(),
         )
-
-        # 3. Fetch any document overrides for active documents
-        doc_ids = [d.id for d in docs]
-        overrides_list = (
-            db.query(DocumentOverride)
-            .filter(DocumentOverride.document_id.in_(doc_ids))
-            .all()
-            if doc_ids else []
-        )
-        overrides_map = {o.document_id: o for o in overrides_list}
-
-        # 4. Chunk active content with overrides applied
-        chunks_data = chunk_active_source_content(
-            source_id=source_id,
-            source_name=source.name,
-            source_type=source.source_type,
-            source_version=target_version,
-            documents=docs,
-            records=recs,
-            chunk_size=c_size,
-            chunk_overlap=c_overlap,
-            overrides=overrides_map,
-            chunk_strategy=chunk_strategy or "paragraph",
-        )
-
-        # 4. Embed chunks in batches of 32
-        if chunks_data:
-            texts = [c["content"] for c in chunks_data]
-            embeddings = embedder.embed_documents(texts)
-
-            for c_data, emb in zip(chunks_data, embeddings):
-                chunk_record = Chunk(
-                    tenant_id=t_id,
-                    index_run_id=run.id,
-                    source_id=source_id,
-                    document_id=c_data["document_id"],
-                    record_id=c_data["record_id"],
-                    chunk_index=c_data["chunk_index"],
-                    content=c_data["content"],
-                    content_hash=c_data["content_hash"],
-                    token_estimate=c_data["token_estimate"],
-                    embedding=emb,
-                    metadata_=safe_json(c_data["metadata"]),
-                )
-                db.add(chunk_record)
-
-        # 5. Insert chunks and mark the run completed in ONE transaction (compare-and-set)
-        if datetime.utcnow() - started > MAX_RUN_DURATION:
-            raise IndexRunNoLongerActive(RUN_TOO_LONG_ERROR)
-        db.flush()
-        if not _transition_run(db, run_id, status="completed",
-                               chunk_count=len(chunks_data), finished_at=datetime.utcnow()):
-            raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
         db.commit()
-        db.refresh(run)
-        return run
-
-    except Exception as e:
-        # Never persist/return str(e): SQLAlchemy errors embed chunk text (bound parameters).
-        ref = new_error_reference()
-        logger.error("Indexing failed (ref=%s, source=%s): %s", ref, source_id, describe_exception_safely(e))
-        try:
-            db.rollback()
-            # Only if still 'running': a reaped run keeps its "interrupted" error.
-            if _transition_run(db, run_id, status="failed",
-                               error=f"Indexing failed. Reference: {ref}",
-                               finished_at=datetime.utcnow()):
-                db.query(Chunk).filter(Chunk.index_run_id == run_id).delete(synchronize_session=False)
-            db.commit()
-        except Exception as cleanup_exc:
-            # The run stays 'running'; reap_stale_index_runs() fails it on a later attempt.
-            db.rollback()
-            logger.error(
-                "Could not mark index run %s failed (ref=%s): %s",
-                run_id, ref, describe_exception_safely(cleanup_exc),
-            )
         raise
+    return _serialize_run(run)
 
 
-@router.post("/sources/{source_id}/index", summary="Index active content for a source version")
-def create_index_run(
-    source_id: int,
-    req: IndexRequest,
-    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+@router.get("/index-runs/{index_run_id}", summary="Get status and progress for an index run")
+def get_index_run(
+    index_run_id: int,
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
-    """
-    Index active documents and structured records for a source into pgvector.
-    - Only content with status='active' is chunked and embedded.
-    - Re-indexing creates a new index run (older runs are preserved for comparison).
-    - Fails fast if the embedding model dimension does not match the database column.
-    """
+    """Return status, progress (chunk_count), and any sanitized error for an index run."""
     tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
-    source = db.query(Source).filter(Source.id == source_id, Source.tenant_id == tenant_id).first()
-    if not source:
-        raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
-    run = perform_indexing(
-        db=db,
-        source_id=source_id,
-        version=req.version,
-        chunk_size=req.chunk_size,
-        chunk_overlap=req.chunk_overlap,
-        chunk_strategy=req.chunk_strategy or "paragraph",
-    )
-    return {
-        "id": run.id,
-        "source_id": run.source_id,
-        "source_version": run.source_version,
-        "embed_model": run.embed_model,
-        "embed_dim": run.embed_dim,
-        "chunk_size": run.chunk_size,
-        "chunk_overlap": run.chunk_overlap,
-        "chunk_count": run.chunk_count,
-        "status": run.status,
-        "error": run.error,
-        "created_at": str(run.created_at),
-        "finished_at": str(run.finished_at) if run.finished_at else None,
-    }
+    run = db.query(IndexRun).filter(IndexRun.id == index_run_id, IndexRun.tenant_id == tenant_id).first()
+    if not run:
+        raise HTTPException(status_code=404, detail=f"Index run {index_run_id} not found.")
+    _reap_if_orphaned_by_restart(db, run)
+    return _serialize_run(run)
 
 
 @router.get("/sources/{source_id}/index-runs", summary="List all index runs for a source")

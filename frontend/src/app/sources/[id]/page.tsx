@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
@@ -92,6 +92,14 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
   const [chunkStrategy, setChunkStrategy] = useState<"paragraph" | "fixed">("paragraph");
   const [isIndexing, setIsIndexing] = useState<boolean>(false);
   const [indexingStep, setIndexingStep] = useState<number>(0);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Load Source & Trust Strip
   async function loadSourceData() {
@@ -183,14 +191,16 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
 
   async function loadQuarantined(page: number = 1) {
     try {
+      const limit = 10;
+      const offset = Math.max(0, page - 1) * limit;
       const res = await api.getRecords(sourceId, {
         version: currentVersion,
         status: "quarantined",
-        page,
-        limit: 10,
+        offset,
+        limit,
       });
-      setQuarantinedRecords(res.records);
-      setRecordsTotal(res.total);
+      setQuarantinedRecords(res.rows ?? res.records ?? []);
+      setRecordsTotal(res.total ?? 0);
       setRecordsPage(page);
     } catch {}
   }
@@ -326,27 +336,56 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
   async function handleStartIndex() {
     setIsIndexing(true);
     setIndexingStep(0);
-    const t1 = setTimeout(() => setIndexingStep(1), 400);
-    const t2 = setTimeout(() => setIndexingStep(2), 1100);
+    const t1 = setTimeout(() => setIndexingStep((s) => Math.max(s, 1)), 400);
 
     try {
-      await api.startIndexRun(sourceId, {
+      let currentRun = await api.startIndexRun(sourceId, {
         version: currentVersion,
         chunk_size: chunkSizeInput,
         chunk_overlap: chunkOverlapInput,
         chunk_strategy: chunkStrategy,
       });
+
+      const initialRuns = await api.getIndexRuns(sourceId).catch(() => []);
+      if (initialRuns.length > 0) setIndexRuns(initialRuns);
+
+      if (currentRun && currentRun.status === "running") {
+        setIndexingStep(1);
+        const maxPolls = 800; // up to ~20 min at 1.5s interval
+        for (let i = 0; i < maxPolls; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          if (!mountedRef.current) return;
+          currentRun = await api.getIndexRun(currentRun.id);
+          if (!mountedRef.current) return;
+          setIndexRuns((prev) =>
+            prev.some((r) => r.id === currentRun.id)
+              ? prev.map((r) => (r.id === currentRun.id ? currentRun : r))
+              : [currentRun, ...prev]
+          );
+          if ((currentRun.chunk_count ?? 0) > 0) {
+            setIndexingStep(2);
+          }
+          if (currentRun.status === "completed" || currentRun.status === "failed") {
+            break;
+          }
+        }
+      }
+
       clearTimeout(t1);
-      clearTimeout(t2);
       setIndexingStep(2);
-      await new Promise((r) => setTimeout(r, 400));
 
       const irList = await api.getIndexRuns(sourceId);
       setIndexRuns(irList);
-      if (irList.length > 0) loadChunks(irList[0].id);
+
+      if (currentRun?.status === "failed") {
+        notify(currentRun.error || "Indexing failed.", "error");
+      } else {
+        if (irList.length > 0) loadChunks(currentRun?.id || irList[0].id);
+        notify("Indexing completed successfully.", "success");
+      }
     } catch (err: any) {
       clearTimeout(t1);
-      clearTimeout(t2);
+      api.getIndexRuns(sourceId).then(setIndexRuns).catch(() => {});
       notify(err.message || "Failed to trigger indexing run.", "error");
     } finally {
       setIsIndexing(false);
@@ -1172,8 +1211,11 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                       </span>
                     </div>
                     <div className="text-xs text-muted font-mono">
-                      Config: {ir.chunk_size}/{ir.chunk_overlap} chars &bull; Chunks: {ir.chunks_created}
+                      Config: {ir.chunk_size}/{ir.chunk_overlap} chars &bull; Chunks: {ir.chunk_count ?? ir.chunks_created ?? 0}
                     </div>
+                    {ir.status === "failed" && ir.error && (
+                      <div className="text-xs text-crimson font-mono">{ir.error}</div>
+                    )}
                   </div>
 
                   <span className="text-xs font-mono text-primary">

@@ -188,6 +188,8 @@ def chunk_active_source_content(
     chunk_overlap: int = 120,
     overrides: Optional[Dict[int, Any]] = None,
     chunk_strategy: str = "paragraph",
+    seen_hashes: Optional[set] = None,
+    start_chunk_index: int = 0,
 ) -> List[Dict[str, Any]]:
     """
     Extract and prepare all chunks from active documents and active records
@@ -205,8 +207,9 @@ def chunk_active_source_content(
     - Structured records: 1 chunk per row, serialized as "Column: value; Column: value; ...".
     """
     chunks: List[Dict[str, Any]] = []
-    seen_hashes = set()
-    global_chunk_idx = 0
+    if seen_hashes is None:
+        seen_hashes = set()
+    global_chunk_idx = start_chunk_index
 
     # 1. Process active documents
     for doc in documents:

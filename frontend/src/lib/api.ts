@@ -288,7 +288,7 @@ export const api = {
     requestJson(`/api/sources/${sourceId}/versions`),
   getRecords: (sourceId: number, params?: Record<string, any>) =>
     requestJson(
-      `/api/sources/${sourceId}/records${toQueryString(params)}`
+      `/api/sources/${sourceId}/rows${toQueryString(params)}`
     ),
   getDocuments: (sourceId: number) =>
     requestJson<DocumentItem[]>(`/api/sources/${sourceId}/documents`),
@@ -298,10 +298,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   startIndexRun: (sourceId: number, payload: Record<string, any> = {}) =>
-    requestJson(`/api/sources/${sourceId}/index`, {
+    requestJson<IndexRunItem>(`/api/sources/${sourceId}/index`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getIndexRun: (indexRunId: number) =>
+    requestJson<IndexRunItem>(`/api/index-runs/${indexRunId}`),
   getIndexRuns: (sourceId: number) =>
     requestJson<IndexRunItem[]>(`/api/sources/${sourceId}/index-runs`),
   getChunks: (indexRunId: number, limit = 25) =>

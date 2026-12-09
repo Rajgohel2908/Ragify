@@ -559,21 +559,45 @@ def diff_versions(
 )
 def get_rows(
     source_id: int,
-    version: int = Query(1, description="Version number to read"),
+    version: int = Query(1, ge=1, description="Version number to read"),
     status: Optional[str] = Query(None, description="Filter by: active|excluded|quarantined"),
     limit: int  = Query(50,  ge=1, le=200),
     offset: int = Query(0,   ge=0),
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """
     Return paginated record/document rows for a given version and optional status.
     Includes quarantine/exclude reason from row metadata.
     """
-    _get_source_or_404(source_id, db)
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    _get_source_or_404(source_id, db, tenant_id=tenant_id)
+
+    has_versions = (
+        db.query(SourceVersion.id)
+        .filter(SourceVersion.source_id == source_id, SourceVersion.tenant_id == tenant_id)
+        .first()
+        is not None
+    )
+    if has_versions:
+        ver_exists = (
+            db.query(SourceVersion.id)
+            .filter(
+                SourceVersion.source_id == source_id,
+                SourceVersion.tenant_id == tenant_id,
+                SourceVersion.version_no == version,
+            )
+            .first()
+            is not None
+        )
+        if not ver_exists:
+            raise HTTPException(status_code=404, detail=f"Version {version} not found for source {source_id}.")
 
     # Try records first
     q = db.query(Record).filter(
         Record.source_id == source_id,
+        Record.tenant_id == tenant_id,
         Record.version_no == version,
     )
     if status:
@@ -605,6 +629,7 @@ def get_rows(
     # Fall back to documents
     qd = db.query(Document).filter(
         Document.source_id == source_id,
+        Document.tenant_id == tenant_id,
         Document.version_no == version,
     )
     if status:
@@ -638,8 +663,11 @@ def get_rows(
 # Internal helpers
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def _get_source_or_404(source_id: int, db: Session) -> Source:
-    source = db.query(Source).filter(Source.id == source_id).first()
+def _get_source_or_404(source_id: int, db: Session, tenant_id: Optional[int] = None) -> Source:
+    q = db.query(Source).filter(Source.id == source_id)
+    if tenant_id is not None:
+        q = q.filter(Source.tenant_id == tenant_id)
+    source = q.first()
     if not source:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found.")
     return source
