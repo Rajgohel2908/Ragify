@@ -310,6 +310,7 @@ export default function SourcesPage() {
             ref={docInputRef}
             multiple
             accept="application/pdf,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx,text/plain,.txt,text/csv,.csv"
+            onClick={(e) => e.stopPropagation()}
             onChange={(e) => {
               if (e.target.files && e.target.files.length > 0) {
                 handleBatchUpload(Array.from(e.target.files));
@@ -324,7 +325,8 @@ export default function SourcesPage() {
             type="file"
             ref={imgInputRef}
             multiple
-            accept="image/*,.png,.jpg,.jpeg,.webp"
+            accept="image/*,.png,.jpg,.jpeg,.webp,.tiff,.bmp"
+            onClick={(e) => e.stopPropagation()}
             onChange={(e) => {
               if (e.target.files && e.target.files.length > 0) {
                 handleBatchUpload(Array.from(e.target.files));

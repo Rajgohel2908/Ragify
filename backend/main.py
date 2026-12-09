@@ -29,6 +29,8 @@ Phase 3 endpoints (new):
   GET  /sources/{id}/rows                     — Paginated rows
 """
 
+import gc
+import json
 import logging
 import os
 import re
@@ -37,12 +39,13 @@ import tempfile
 import urllib.parse
 import uuid
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 import pandas as pd
-from fastapi import FastAPI, File, UploadFile, HTTPException, Depends, Request
+from fastapi import FastAPI, File, Form, UploadFile, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import config
@@ -70,6 +73,7 @@ from storage import (
     build_object_key,
     delete_from_supabase,
     is_supabase_storage_configured,
+    upload_file_to_supabase,
     upload_to_supabase,
 )
 
@@ -108,6 +112,10 @@ from routers.access import router as access_router
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
+UPLOAD_STREAM_CHUNK_BYTES = 1024 * 1024  # 1 MB
+CLIENT_CHUNK_SIZE_BYTES = 2 * 1024 * 1024  # 2 MB
+SUPABASE_STREAM_THRESHOLD_BYTES = 1024 * 1024  # 1 MB
+_UPLOAD_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
 ALLOWED_EXTENSIONS = {
     ".csv":  "csv",
@@ -608,53 +616,31 @@ def _persist_image(db: Session, file_id: int, filename: str, parsed: dict, tenan
 
 # ── Phase 1 Endpoints (unchanged contract, source_id added to response) ───────
 
-@app.post("/upload", summary="Upload a file and receive a quality report")
-async def upload_file(
-    request: Request,
-    file: UploadFile = File(...),
-    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
-    db:   Session    = Depends(get_db),
-):
-    """
-    Accept a CSV, XLSX, PDF, DOCX, or image file.
-    1. Validate extension and size.
-    2. Parse the file.
-    3. Profile the parsed data.
-    4. Save metadata + report to PostgreSQL.
-    5. Persist content to sources/documents/records (Phase 2 backfill).
-    6. Return the report as JSON (now includes source_id).
-    """
-    tenant_id = auth.tenant_id or 1
-    set_tenant_context(db, tenant_id)
-
-    # ── 1. Sanitize filename and validate extension ───────────────────────────
-    cleaned_filename = sanitize_filename(file.filename)
-    fmt = detect_format(cleaned_filename)
-
-    # ── 2. Read into memory and check size ────────────────────────────────────
-    contents = await file.read()
-    if len(contents) == 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Uploaded file is empty (0 bytes).",
-        )
-    if len(contents) > MAX_FILE_SIZE_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File exceeds 20 MB limit ({len(contents) / 1e6:.1f} MB uploaded).",
-        )
-
-    # ── 3. Store on disk under a server-generated name (uuid4 + validated ext) ──
+def _build_validated_disk_target(cleaned_filename: str, fmt: str) -> tuple[str, Path]:
+    """Generate a safe server-side filename and path in UPLOAD_DIR."""
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     raw_ext = Path(cleaned_filename).suffix.lower()
     validated_ext = raw_ext if raw_ext in ALLOWED_EXTENSIONS else f".{fmt}"
     if fmt == "image" and validated_ext not in ALLOWED_EXTENSIONS:
         validated_ext = ".png"
-
     disk_filename = f"{uuid.uuid4().hex}{validated_ext}"
-    disk_path = UPLOAD_DIR / disk_filename
-    disk_path.write_bytes(contents)
+    return disk_filename, UPLOAD_DIR / disk_filename
+
+
+def _process_uploaded_file(
+    disk_path: Path,
+    disk_filename: str,
+    cleaned_filename: str,
+    fmt: str,
+    content_type: str,
+    tenant_id: int,
+    db: Session,
+    total_size: int,
+) -> JSONResponse:
+    """Parse, profile, optionally upload to Supabase Storage, and persist to DB."""
     tmp_path = str(disk_path)
+    df = None
+    parsed = None
 
     try:
         # ── 4. Parse ─────────────────────────────────────────────────────────
@@ -706,7 +692,7 @@ async def upload_file(
     except HTTPException:
         disk_path.unlink(missing_ok=True)
         raise
-    except (pd.errors.EmptyDataError, pd.errors.ParserError) as e:
+    except (pd.errors.EmptyDataError, pd.errors.ParserError):
         disk_path.unlink(missing_ok=True)
         raise HTTPException(
             status_code=400,
@@ -725,11 +711,18 @@ async def upload_file(
     if is_supabase_storage_configured():
         storage_key = build_object_key(tenant_id, disk_filename)
         try:
-            upload_to_supabase(
-                storage_key,
-                contents,
-                content_type=file.content_type or "application/octet-stream",
-            )
+            if total_size <= SUPABASE_STREAM_THRESHOLD_BYTES:
+                upload_to_supabase(
+                    storage_key,
+                    disk_path.read_bytes(),
+                    content_type=content_type or "application/octet-stream",
+                )
+            else:
+                upload_file_to_supabase(
+                    storage_key,
+                    disk_path,
+                    content_type=content_type or "application/octet-stream",
+                )
         except Exception as e:
             logger.error("Supabase Storage upload failed for %s: %s", cleaned_filename, e)
             disk_path.unlink(missing_ok=True)
@@ -785,6 +778,11 @@ async def upload_file(
         if storage_key:
             delete_from_supabase(storage_key)
         raise
+    finally:
+        df = None
+        parsed = None
+        if total_size > SUPABASE_STREAM_THRESHOLD_BYTES:
+            gc.collect()
 
     # ── 7. Return (source_id added; all Phase 1 fields kept) ─────────────────
     return JSONResponse({
@@ -794,6 +792,204 @@ async def upload_file(
         "source_id":      source_id,        # NEW in Phase 2
         "quality_report": safe_report,
     })
+
+
+@app.post("/upload", summary="Upload a file and receive a quality report")
+async def upload_file(
+    request: Request,
+    file: UploadFile = File(...),
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db:   Session    = Depends(get_db),
+):
+    """
+    Accept a CSV, XLSX, PDF, DOCX, or image file.
+    Streams the incoming file to disk in chunks to keep memory usage bounded.
+    """
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+
+    cleaned_filename = sanitize_filename(file.filename)
+    fmt = detect_format(cleaned_filename)
+    disk_filename, disk_path = _build_validated_disk_target(cleaned_filename, fmt)
+
+    total_size = 0
+    try:
+        with open(disk_path, "wb") as out:
+            while True:
+                chunk = await file.read(UPLOAD_STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_size += len(chunk)
+                if total_size > MAX_FILE_SIZE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File exceeds 20 MB limit ({total_size / 1e6:.1f} MB uploaded).",
+                    )
+                out.write(chunk)
+    except Exception:
+        disk_path.unlink(missing_ok=True)
+        raise
+
+    if total_size == 0:
+        disk_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded file is empty (0 bytes).",
+        )
+
+    return _process_uploaded_file(
+        disk_path=disk_path,
+        disk_filename=disk_filename,
+        cleaned_filename=cleaned_filename,
+        fmt=fmt,
+        content_type=file.content_type or "application/octet-stream",
+        tenant_id=tenant_id,
+        db=db,
+        total_size=total_size,
+    )
+
+
+class ChunkedUploadInitRequest(BaseModel):
+    filename: str
+    total_size: Optional[int] = None
+    content_type: Optional[str] = None
+
+
+def _chunk_paths(upload_id: str) -> tuple[Path, Path]:
+    if not _UPLOAD_ID_RE.match(upload_id):
+        raise HTTPException(status_code=400, detail="Invalid upload_id.")
+    chunk_dir = UPLOAD_DIR / "chunks"
+    return chunk_dir / f"{upload_id}.json", chunk_dir / f"{upload_id}.part"
+
+
+def _load_chunk_meta(meta_path: Path, part_path: Path, tenant_id: int) -> dict:
+    if not meta_path.exists() or not part_path.exists():
+        raise HTTPException(status_code=404, detail="Upload session not found or expired.")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if meta.get("tenant_id") != tenant_id:
+        raise HTTPException(status_code=404, detail="Upload session not found or expired.")
+    return meta
+
+
+@app.post("/upload/init", summary="Initialize a chunked file upload")
+def init_chunked_upload(
+    body: ChunkedUploadInitRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+):
+    tenant_id = auth.tenant_id or 1
+    cleaned_filename = sanitize_filename(body.filename)
+    fmt = detect_format(cleaned_filename)
+
+    if body.total_size is not None:
+        if body.total_size <= 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty (0 bytes).")
+        if body.total_size > MAX_FILE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds 20 MB limit ({body.total_size / 1e6:.1f} MB declared).",
+            )
+
+    upload_id = uuid.uuid4().hex
+    meta_path, part_path = _chunk_paths(upload_id)
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    part_path.write_bytes(b"")
+    meta_path.write_text(
+        json.dumps(
+            {
+                "tenant_id": tenant_id,
+                "filename": cleaned_filename,
+                "format": fmt,
+                "content_type": body.content_type or "application/octet-stream",
+                "received_bytes": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return {"upload_id": upload_id, "chunk_size": CLIENT_CHUNK_SIZE_BYTES}
+
+
+@app.post("/upload/{upload_id}/chunk", summary="Append a chunk to a chunked upload")
+async def upload_chunk(
+    upload_id: str,
+    chunk: UploadFile = File(...),
+    index: Optional[int] = Form(None),
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+):
+    tenant_id = auth.tenant_id or 1
+    meta_path, part_path = _chunk_paths(upload_id)
+    meta = _load_chunk_meta(meta_path, part_path, tenant_id)
+
+    received = int(meta.get("received_bytes", 0))
+    try:
+        with open(part_path, "ab") as out:
+            while True:
+                buf = await chunk.read(UPLOAD_STREAM_CHUNK_BYTES)
+                if not buf:
+                    break
+                received += len(buf)
+                if received > MAX_FILE_SIZE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File exceeds 20 MB limit ({received / 1e6:.1f} MB uploaded).",
+                    )
+                out.write(buf)
+    except HTTPException:
+        meta_path.unlink(missing_ok=True)
+        part_path.unlink(missing_ok=True)
+        raise
+
+    meta["received_bytes"] = received
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    return {"upload_id": upload_id, "index": index, "received_bytes": received}
+
+
+@app.post("/upload/{upload_id}/complete", summary="Finalize a chunked upload and process the file")
+def complete_chunked_upload(
+    upload_id: str,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
+    tenant_id = auth.tenant_id or 1
+    set_tenant_context(db, tenant_id)
+
+    meta_path, part_path = _chunk_paths(upload_id)
+    meta = _load_chunk_meta(meta_path, part_path, tenant_id)
+    meta_path.unlink(missing_ok=True)
+
+    total_size = part_path.stat().st_size if part_path.exists() else 0
+    if total_size == 0:
+        part_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Uploaded file is empty (0 bytes).")
+
+    cleaned_filename = meta["filename"]
+    fmt = meta["format"]
+    disk_filename, disk_path = _build_validated_disk_target(cleaned_filename, fmt)
+    part_path.replace(disk_path)
+
+    return _process_uploaded_file(
+        disk_path=disk_path,
+        disk_filename=disk_filename,
+        cleaned_filename=cleaned_filename,
+        fmt=fmt,
+        content_type=meta.get("content_type") or "application/octet-stream",
+        tenant_id=tenant_id,
+        db=db,
+        total_size=total_size,
+    )
+
+
+@app.delete("/upload/{upload_id}", summary="Abort and clean up a chunked upload")
+def abort_chunked_upload(
+    upload_id: str,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+):
+    tenant_id = auth.tenant_id or 1
+    meta_path, part_path = _chunk_paths(upload_id)
+    if meta_path.exists() and part_path.exists():
+        _load_chunk_meta(meta_path, part_path, tenant_id)
+    meta_path.unlink(missing_ok=True)
+    part_path.unlink(missing_ok=True)
+    return {"status": "aborted", "upload_id": upload_id}
 
 
 @app.get("/reports/{file_id}", summary="Get quality report by file ID")

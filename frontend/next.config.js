@@ -73,6 +73,7 @@ const nextConfig = {
       { source: '/api/sources/:path*', destination: `${backendUrl}/sources/:path*` },
       { source: '/api/documents/:path*', destination: `${backendUrl}/documents/:path*` },
       { source: '/api/upload', destination: `${backendUrl}/upload` },
+      { source: '/api/upload/:path*', destination: `${backendUrl}/upload/:path*` },
       { source: '/api/reports/:path*', destination: `${backendUrl}/reports/:path*` },
       { source: '/api/proposals/:path*', destination: `${backendUrl}/proposals/:path*` },
       { source: '/api/index/:path*', destination: `${backendUrl}/index/:path*` },

@@ -6,7 +6,8 @@ and SUPABASE_BUCKET are configured. Otherwise, uploads remain on local UPLOAD_DI
 """
 
 import logging
-from typing import Optional
+from pathlib import Path
+from typing import Iterator, Optional
 
 import httpx
 
@@ -53,6 +54,49 @@ def upload_to_supabase(
 
     try:
         resp = httpx.post(url, content=content, headers=headers, timeout=_UPLOAD_TIMEOUT_SECS)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Supabase Storage upload request failed: {exc}") from exc
+
+    if resp.status_code not in (200, 201):
+        raise RuntimeError(
+            f"Supabase Storage upload failed ({resp.status_code}): {resp.text[:300]}"
+        )
+
+    return object_key
+
+
+def _iter_file_chunks(file_path: Path, chunk_size: int = 256 * 1024) -> Iterator[bytes]:
+    """Yield chunks from a file on disk without loading it into memory."""
+    with open(file_path, "rb") as f:
+        while True:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                break
+            yield chunk
+
+
+def upload_file_to_supabase(
+    object_key: str,
+    file_path: Path,
+    content_type: str = "application/octet-stream",
+    chunk_size: int = 256 * 1024,
+) -> str:
+    """
+    Stream a file from disk to Supabase Storage in chunks and return the object key.
+    Raises RuntimeError on HTTP or network failure.
+    """
+    url = f"{config.SUPABASE_URL}/storage/v1/object/{config.SUPABASE_BUCKET}/{object_key}"
+    headers = _auth_headers(content_type)
+    headers["x-upsert"] = "true"
+    headers["Content-Length"] = str(file_path.stat().st_size)
+
+    try:
+        resp = httpx.post(
+            url,
+            content=_iter_file_chunks(file_path, chunk_size=chunk_size),
+            headers=headers,
+            timeout=120.0,
+        )
     except httpx.HTTPError as exc:
         raise RuntimeError(f"Supabase Storage upload request failed: {exc}") from exc
 

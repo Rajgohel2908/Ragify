@@ -193,10 +193,48 @@ export const api = {
     requestJson(`/api/sources/${id}`, { method: "DELETE" }),
   indexUnindexedSources: () =>
     requestJson("/api/sources/index-unindexed", { method: "POST" }),
-  uploadFile: (file: File) => {
-    const fd = new FormData();
-    fd.append("file", file);
-    return requestJson("/api/upload", { method: "POST", body: fd });
+  uploadFile: async (file: File) => {
+    const CHUNK_THRESHOLD_BYTES = 2 * 1024 * 1024; // 2 MB
+    if (file.size <= CHUNK_THRESHOLD_BYTES) {
+      const fd = new FormData();
+      fd.append("file", file);
+      return requestJson("/api/upload", { method: "POST", body: fd });
+    }
+
+    const initRes = await requestJson<{ upload_id: string; chunk_size: number }>(
+      "/api/upload/init",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          filename: file.name,
+          total_size: file.size,
+          content_type: file.type || "application/octet-stream",
+        }),
+      }
+    );
+
+    const chunkSize = initRes.chunk_size || CHUNK_THRESHOLD_BYTES;
+    const uploadId = initRes.upload_id;
+    try {
+      let index = 0;
+      for (let offset = 0; offset < file.size; offset += chunkSize) {
+        const slice = file.slice(offset, offset + chunkSize);
+        const fd = new FormData();
+        fd.append("chunk", slice, file.name);
+        fd.append("index", String(index));
+        await requestJson(`/api/upload/${uploadId}/chunk`, {
+          method: "POST",
+          body: fd,
+        });
+        index += 1;
+      }
+      return await requestJson(`/api/upload/${uploadId}/complete`, {
+        method: "POST",
+      });
+    } catch (err) {
+      requestJson(`/api/upload/${uploadId}`, { method: "DELETE" }).catch(() => {});
+      throw err;
+    }
   },
   ingestUrl: (url: string, maxPages = 1) =>
     requestJson("/api/ingest/url", {
