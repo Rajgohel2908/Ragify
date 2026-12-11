@@ -37,6 +37,13 @@ import { authFetch } from "@/lib/auth";
 import ChatMarkdownRenderer from "@/components/ChatMarkdownRenderer";
 import CitationDrawer, { CitationData } from "@/components/CitationDrawer";
 
+interface AssistantLLMConfig {
+  provider: string;
+  base_url?: string;
+  has_api_key?: boolean;
+  api_key_hint?: string;
+}
+
 interface AssistantItem {
   id: number;
   name: string;
@@ -45,6 +52,7 @@ interface AssistantItem {
   tone?: "professional" | "friendly" | "concise";
   business_info?: string;
   model: string;
+  llm_config?: AssistantLLMConfig;
   retrieval_k?: number;
   min_score?: number;
   is_public: boolean;
@@ -52,6 +60,14 @@ interface AssistantItem {
   rate_limit_rpm: number;
   spaces: Array<{ id: number; name: string; slug: string }>;
   created_at?: string;
+}
+
+function inferProviderFromModelName(model: string): "gemini" | "openai" | "anthropic" | "ollama" {
+  const m = (model || "").toLowerCase();
+  if (m.startsWith("gpt-") || m.startsWith("o1-") || m.startsWith("o3-") || m.startsWith("o4-")) return "openai";
+  if (m.startsWith("claude-")) return "anthropic";
+  if (m.startsWith("ollama/")) return "ollama";
+  return "gemini";
 }
 
 interface SpaceOption {
@@ -92,6 +108,9 @@ export default function AssistantsPage() {
   const [createTone, setCreateTone] = useState<"professional" | "friendly" | "concise">("professional");
   const [createBusinessInfo, setCreateBusinessInfo] = useState("");
   const [createModel, setCreateModel] = useState("gemini-3.5-flash-lite");
+  const [createProvider, setCreateProvider] = useState<"gemini" | "openai" | "anthropic" | "ollama">("gemini");
+  const [createLlmApiKey, setCreateLlmApiKey] = useState("");
+  const [createLlmBaseUrl, setCreateLlmBaseUrl] = useState("");
   const [createRetrievalK, setCreateRetrievalK] = useState(5);
   const [createMinScore, setCreateMinScore] = useState(0.3);
   const [createIsPublic, setCreateIsPublic] = useState(true);
@@ -120,6 +139,11 @@ export default function AssistantsPage() {
   const [editTone, setEditTone] = useState<"professional" | "friendly" | "concise">("professional");
   const [editBusinessInfo, setEditBusinessInfo] = useState("");
   const [editModel, setEditModel] = useState("gemini-3.5-flash-lite");
+  const [editProvider, setEditProvider] = useState<"gemini" | "openai" | "anthropic" | "ollama">("gemini");
+  const [editLlmApiKey, setEditLlmApiKey] = useState("");
+  const [editLlmBaseUrl, setEditLlmBaseUrl] = useState("");
+  const [editHasApiKey, setEditHasApiKey] = useState(false);
+  const [editApiKeyHint, setEditApiKeyHint] = useState("");
   const [editIsPublic, setEditIsPublic] = useState(true);
   const [editSpaceIds, setEditSpaceIds] = useState<number[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -210,6 +234,9 @@ export default function AssistantsPage() {
     setCreateTone("professional");
     setCreateBusinessInfo("");
     setCreateModel("gemini-3.5-flash-lite");
+    setCreateProvider("gemini");
+    setCreateLlmApiKey("");
+    setCreateLlmBaseUrl("");
     setCreateRetrievalK(5);
     setCreateMinScore(0.3);
     setCreateIsPublic(true);
@@ -248,6 +275,11 @@ export default function AssistantsPage() {
           tone: createTone,
           business_info: createBusinessInfo.trim(),
           model: createModel,
+          llm_config: {
+            provider: createProvider,
+            api_key: createLlmApiKey.trim() || undefined,
+            base_url: createLlmBaseUrl.trim() || undefined,
+          },
           retrieval_k: createRetrievalK,
           min_score: createMinScore,
           strategy: "hybrid",
@@ -722,17 +754,57 @@ export default function AssistantsPage() {
                       <label className="block font-medium text-fg mb-1.5">Model Tier</label>
                       <select
                         value={createModel}
-                        onChange={(e) => setCreateModel(e.target.value)}
+                        onChange={(e) => {
+                          const m = e.target.value;
+                          setCreateModel(m);
+                          setCreateProvider(inferProviderFromModelName(m));
+                        }}
                         className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:border-primary outline-none"
                       >
-                        <option value="gemini-3.5-flash-lite">Gemini Flash Lite (Fastest &amp; Most Cost-Effective)</option>
-                        <option value="gemini-3.5-pro">Gemini Pro (Advanced Synthesis &amp; Multi-Step Reasoning)</option>
-                        <option value="gpt-4o-mini">OpenAI GPT-4o Mini</option>
-                        <option value="gpt-4o">OpenAI GPT-4o</option>
-                        <option value="claude-3-5-sonnet-latest">Anthropic Claude 3.5 Sonnet</option>
-                        <option value="ollama/llama3.1">Ollama Llama 3.1 (Local)</option>
+                        <option value="gemini-3.5-flash-lite">Gemini Flash Lite (Default — Platform Key)</option>
+                        <option value="gemini-3.5-pro">Gemini Pro (Default — Platform Key)</option>
+                        <option value="gpt-4o-mini">OpenAI GPT-4o Mini (Client API Key)</option>
+                        <option value="gpt-4o">OpenAI GPT-4o (Client API Key)</option>
+                        <option value="claude-3-5-sonnet-latest">Anthropic Claude 3.5 Sonnet (Client API Key)</option>
+                        <option value="ollama/llama3.1">Ollama Llama 3.1 (Self-Hosted)</option>
                       </select>
                     </div>
+
+                    {createProvider !== "gemini" && (
+                      <div className="p-3.5 rounded-xl bg-slate border border-primary/30 space-y-3">
+                        <div className="text-[11px] font-mono text-primary uppercase">
+                          {createProvider} Connection Credentials
+                        </div>
+                        {(createProvider === "openai" || createProvider === "anthropic") && (
+                          <div>
+                            <label className="block font-medium text-fg mb-1">
+                              {createProvider === "openai" ? "OpenAI API Key" : "Anthropic API Key"} *
+                            </label>
+                            <input
+                              type="password"
+                              required
+                              value={createLlmApiKey}
+                              onChange={(e) => setCreateLlmApiKey(e.target.value)}
+                              placeholder={createProvider === "openai" ? "sk-..." : "sk-ant-..."}
+                              className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg font-mono focus:border-primary outline-none"
+                            />
+                          </div>
+                        )}
+                        <div>
+                          <label className="block font-medium text-fg mb-1">
+                            {createProvider === "ollama" ? "Ollama Base URL *" : "Custom Base URL (Optional)"}
+                          </label>
+                          <input
+                            type="url"
+                            required={createProvider === "ollama"}
+                            value={createLlmBaseUrl}
+                            onChange={(e) => setCreateLlmBaseUrl(e.target.value)}
+                            placeholder={createProvider === "ollama" ? "https://your-ollama-host:11434" : "https://api.openai.com/v1"}
+                            className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg font-mono focus:border-primary outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
 
                     {/* Sliders */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -929,6 +1001,11 @@ export default function AssistantsPage() {
                 setEditTone((asst.tone as "professional" | "friendly" | "concise") || "professional");
                 setEditBusinessInfo(asst.business_info || "");
                 setEditModel(asst.model || "gemini-3.5-flash-lite");
+                setEditProvider((asst.llm_config?.provider as any) || inferProviderFromModelName(asst.model || "gemini-3.5-flash-lite"));
+                setEditLlmApiKey("");
+                setEditLlmBaseUrl(asst.llm_config?.base_url || "");
+                setEditHasApiKey(Boolean(asst.llm_config?.has_api_key));
+                setEditApiKeyHint(asst.llm_config?.api_key_hint || "");
                 setEditIsPublic(asst.is_public);
                 setEditSpaceIds((asst.spaces || []).map((s) => s.id));
                 setEditModalOpen(true);
@@ -1473,6 +1550,11 @@ export default function AssistantsPage() {
           tone: editTone,
           business_info: editBusinessInfo.trim(),
           model: editModel,
+          llm_config: {
+            provider: editProvider,
+            api_key: editLlmApiKey.trim() || undefined,
+            base_url: editLlmBaseUrl.trim() || undefined,
+          },
           is_public: editIsPublic,
           space_ids: editSpaceIds,
         }),
@@ -1549,18 +1631,62 @@ export default function AssistantsPage() {
                 <label className="block font-medium text-fg mb-1">Model</label>
                 <select
                   value={editModel}
-                  onChange={(e) => setEditModel(e.target.value)}
+                  onChange={(e) => {
+                    const m = e.target.value;
+                    setEditModel(m);
+                    setEditProvider(inferProviderFromModelName(m));
+                  }}
                   className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:outline-none focus:border-primary"
                 >
-                  <option value="gemini-3.5-flash-lite">Gemini Flash Lite</option>
-                  <option value="gemini-3.5-pro">Gemini Pro</option>
+                  <option value="gemini-3.5-flash-lite">Gemini Flash Lite (Default)</option>
+                  <option value="gemini-3.5-pro">Gemini Pro (Default)</option>
                   <option value="gpt-4o-mini">OpenAI GPT-4o Mini</option>
                   <option value="gpt-4o">OpenAI GPT-4o</option>
                   <option value="claude-3-5-sonnet-latest">Anthropic Claude 3.5 Sonnet</option>
-                  <option value="ollama/llama3.1">Ollama Llama 3.1 (Local)</option>
+                  <option value="ollama/llama3.1">Ollama Llama 3.1</option>
                 </select>
               </div>
             </div>
+
+            {editProvider !== "gemini" && (
+              <div className="p-3.5 rounded-xl bg-slate border border-primary/30 space-y-2.5">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-primary uppercase">{editProvider} Credentials</span>
+                  {editHasApiKey && (
+                    <span className="text-emerald">Saved ({editApiKeyHint})</span>
+                  )}
+                </div>
+                {(editProvider === "openai" || editProvider === "anthropic") && (
+                  <div>
+                    <label className="block font-medium text-fg mb-1">
+                      {editProvider === "openai" ? "OpenAI API Key" : "Anthropic API Key"}
+                      {!editHasApiKey && " *"}
+                    </label>
+                    <input
+                      type="password"
+                      required={!editHasApiKey}
+                      value={editLlmApiKey}
+                      onChange={(e) => setEditLlmApiKey(e.target.value)}
+                      placeholder={editHasApiKey ? "Leave blank to keep saved key" : "Enter API key"}
+                      className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg font-mono focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className="block font-medium text-fg mb-1">
+                    {editProvider === "ollama" ? "Ollama Base URL *" : "Custom Base URL (Optional)"}
+                  </label>
+                  <input
+                    type="url"
+                    required={editProvider === "ollama"}
+                    value={editLlmBaseUrl}
+                    onChange={(e) => setEditLlmBaseUrl(e.target.value)}
+                    placeholder={editProvider === "ollama" ? "https://your-ollama-host:11434" : "https://api.openai.com/v1"}
+                    className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg font-mono focus:outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block font-medium text-fg mb-1">Business Info &amp; Rules</label>

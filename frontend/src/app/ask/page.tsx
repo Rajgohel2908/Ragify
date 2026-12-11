@@ -20,10 +20,12 @@ import {
   PanelLeft,
   Copy,
   Upload,
+  Share2,
 } from "lucide-react";
 import { authFetch } from "@/lib/auth";
 import ChatMarkdownRenderer from "@/components/ChatMarkdownRenderer";
 import CitationDrawer, { CitationData } from "@/components/CitationDrawer";
+import { usePopup } from "@/components/PopupProvider";
 
 interface ThreadSummary {
   id: number;
@@ -65,6 +67,10 @@ const STARTER_PROMPTS = [
 ];
 
 export default function WorkspaceChatPage() {
+  const { notify } = usePopup();
+  const [sharingThread, setSharingThread] = useState(false);
+  const [shareModalUrl, setShareModalUrl] = useState<string | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
   // Threads & Active Thread
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<number | null>(null);
@@ -368,6 +374,50 @@ export default function WorkspaceChatPage() {
     }
   };
 
+  const handleShareThread = async () => {
+    if (!activeThreadId || sharingThread) return;
+    setSharingThread(true);
+    setShareCopied(false);
+    try {
+      const res = await authFetch(`/api/workspace-chat/threads/${activeThreadId}/share`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.detail || "Failed to create share link", "error");
+        return;
+      }
+      const data = await res.json();
+      const shareUrl = `${window.location.origin}${data.share_path}`;
+      setShareModalUrl(shareUrl);
+    } catch (err: any) {
+      notify(err?.message || "Failed to share chat", "error");
+    } finally {
+      setSharingThread(false);
+    }
+  };
+
+  const handleCopyShareUrl = async () => {
+    if (!shareModalUrl) return;
+    await navigator.clipboard.writeText(shareModalUrl).catch(() => {});
+    setShareCopied(true);
+    notify("Shareable chat link copied to clipboard!", "success");
+    setTimeout(() => setShareCopied(false), 2000);
+  };
+
+  const handleRevokeShare = async () => {
+    if (!activeThreadId) return;
+    try {
+      await authFetch(`/api/workspace-chat/threads/${activeThreadId}/share`, {
+        method: "DELETE",
+      });
+      setShareModalUrl(null);
+      notify("Share link revoked.", "info");
+    } catch {
+      notify("Failed to revoke share link", "error");
+    }
+  };
+
   const copyMessage = (id: number, text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedMsgId(id);
@@ -572,6 +622,24 @@ export default function WorkspaceChatPage() {
             </div>
           </div>
 
+          <div className="flex items-center gap-2 shrink-0">
+            {activeThreadId && messages.length > 0 && (
+              <button
+                type="button"
+                onClick={handleShareThread}
+                disabled={sharingThread}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate border border-graphite hover:border-primary/50 text-xs text-fg transition-colors cursor-pointer disabled:opacity-50"
+                title="Copy shareable link for this chat"
+              >
+                {sharingThread ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+                ) : (
+                  <Share2 className="w-3.5 h-3.5 text-primary" />
+                )}
+                <span className="hidden sm:inline">Share</span>
+              </button>
+            )}
+
           {/* Scope Picker Button */}
           <div className="relative shrink-0">
             <button
@@ -695,6 +763,7 @@ export default function WorkspaceChatPage() {
                 )}
               </div>
             )}
+          </div>
           </div>
         </header>
 
@@ -854,6 +923,75 @@ export default function WorkspaceChatPage() {
 
       {/* Clickable Citation Inspector Drawer */}
       <CitationDrawer citation={activeCitation} onClose={() => setActiveCitation(null)} />
+
+      {/* Share Chat Link Card Modal */}
+      {shareModalUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShareModalUrl(null)}
+        >
+          <div
+            className="bg-carbon border border-graphite rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Share2 className="w-4 h-4 text-primary" />
+                <h3 className="font-heading font-semibold text-sm text-fg">
+                  Share Chat Link
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareModalUrl(null)}
+                className="text-muted hover:text-fg p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-muted leading-relaxed">
+              Anyone with this link can view a read-only snapshot of this conversation.
+            </p>
+
+            <div className="flex items-center gap-2 p-2 rounded-xl bg-input border border-graphite">
+              <input
+                type="text"
+                readOnly
+                value={shareModalUrl}
+                onClick={(e) => (e.target as HTMLInputElement).select()}
+                className="flex-1 bg-transparent px-2 text-xs font-mono text-fg outline-none min-w-0"
+              />
+              <button
+                type="button"
+                onClick={handleCopyShareUrl}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-primary-foreground text-xs font-semibold shrink-0 transition-colors"
+              >
+                {shareCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {shareCopied ? "Copied" : "Copy"}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-graphite text-xs">
+              <button
+                type="button"
+                onClick={handleRevokeShare}
+                className="text-red-400 hover:text-red-300 font-medium"
+              >
+                Revoke Link
+              </button>
+              <a
+                href={shareModalUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary hover:underline font-medium"
+              >
+                Open Shared Page
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

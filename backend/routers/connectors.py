@@ -92,6 +92,7 @@ class ConnectorUpdateRequest(BaseModel):
     space_id: Optional[int] = None
     config: Optional[Dict[str, Any]] = None
     secret: Optional[str] = None
+    connection_string: Optional[str] = None
     schedule: Optional[str] = None
     status: Optional[str] = None
 
@@ -266,15 +267,6 @@ def get_connector(
     return base
 
 
-class ConnectorUpdateRequest(BaseModel):
-    name: Optional[str] = None
-    config: Optional[Dict[str, Any]] = None
-    secret: Optional[str] = None
-    connection_string: Optional[str] = None
-    schedule_cron: Optional[str] = None
-    enabled: Optional[bool] = None
-
-
 @router.patch("/{connector_id}", response_model=ConnectorResponse)
 def update_connector(
     connector_id: int,
@@ -295,17 +287,20 @@ def update_connector(
 
     if payload.name is not None:
         connector.name = payload.name.strip() or connector.name
-    if payload.schedule_cron is not None:
-        connector.schedule_cron = payload.schedule_cron
-    if payload.enabled is not None:
-        connector.enabled = payload.enabled
+    if payload.space_id is not None:
+        connector.space_id = payload.space_id
+    if payload.schedule is not None:
+        connector.schedule = payload.schedule
+    if payload.status is not None:
+        connector.status = payload.status
 
-    if payload.config is not None or payload.connection_string is not None:
+    conn_str = getattr(payload, "connection_string", None)
+    if payload.config is not None or conn_str is not None:
         base_cfg = dict(connector.config or {})
         if payload.config:
             base_cfg.update(payload.config)
         resolved_cfg, resolved_secret = _resolve_config_and_secret(
-            base_cfg, payload.secret, payload.connection_string
+            base_cfg, payload.secret, conn_str
         )
         impl = PostgresConnector()
         validated_cfg = impl.validate_config(resolved_cfg).model_dump()
@@ -340,7 +335,7 @@ def update_connector(
         connector_id=connector.id,
         event="connector_updated",
         actor_user_id=user_id,
-        details={"name": connector.name, "enabled": connector.enabled},
+        details={"name": connector.name, "status": connector.status},
     )
     db.add(audit)
     db.commit()

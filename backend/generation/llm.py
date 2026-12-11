@@ -170,11 +170,17 @@ class FakeLLMClient(LLMClient):
 class OpenAILLMClient(LLMClient):
     """OpenAI Chat Completions client over httpx with SSE streaming."""
 
-    def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None, timeout: Optional[int] = None):
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model_name: Optional[str] = None,
+        base_url: Optional[str] = None,
+        timeout: Optional[int] = None,
+    ):
         self.api_key = (api_key if api_key is not None else os.getenv("OPENAI_API_KEY", "")).strip()
         self.provider = "openai"
         self.model_name = model_name or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-        self.base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+        self.base_url = (base_url or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")).rstrip("/")
         self.timeout = timeout or config.LLM_TIMEOUT
         self.is_mock = False
 
@@ -225,11 +231,17 @@ class OpenAILLMClient(LLMClient):
 class AnthropicLLMClient(LLMClient):
     """Anthropic Messages API client over httpx with SSE streaming."""
 
-    def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None, timeout: Optional[int] = None):
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model_name: Optional[str] = None,
+        base_url: Optional[str] = None,
+        timeout: Optional[int] = None,
+    ):
         self.api_key = (api_key if api_key is not None else os.getenv("ANTHROPIC_API_KEY", "")).strip()
         self.provider = "anthropic"
         self.model_name = model_name or os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest")
-        self.base_url = os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1").rstrip("/")
+        self.base_url = (base_url or os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")).rstrip("/")
         self.timeout = timeout or config.LLM_TIMEOUT
         self.is_mock = False
 
@@ -338,18 +350,120 @@ def infer_provider_from_model(model_name: Optional[str]) -> str:
     return (getattr(config, "LLM_PROVIDER", "gemini") or "gemini").strip().lower()
 
 
-def _build_provider_client(provider: str, model_name: Optional[str] = None) -> LLMClient:
+def _build_provider_client(
+    provider: str,
+    model_name: Optional[str] = None,
+    api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
+) -> LLMClient:
     p = provider.strip().lower()
     if p == "openai":
-        return OpenAILLMClient(model_name=model_name)
+        return OpenAILLMClient(api_key=api_key, model_name=model_name, base_url=base_url)
     if p == "anthropic":
-        return AnthropicLLMClient(model_name=model_name)
+        return AnthropicLLMClient(api_key=api_key, model_name=model_name, base_url=base_url)
     if p == "ollama":
-        return OllamaLLMClient(model_name=model_name)
+        return OllamaLLMClient(model_name=model_name, base_url=base_url)
     if p == "mock":
         from generation.mock_llm import MockLLMClient
         return MockLLMClient()
-    return GeminiLLMClient(model_name=model_name)
+    return GeminiLLMClient(api_key=api_key, model_name=model_name)
+
+
+def build_assistant_llm_client(assistant) -> Optional[LLMClient]:
+    """Build a per-assistant LLMClient when custom provider/credentials are configured."""
+    if assistant is None:
+        return None
+    utc = getattr(assistant, "user_token_config", None) or {}
+    llm_cfg = utc.get("llm") if isinstance(utc, dict) else None
+    if not isinstance(llm_cfg, dict) or not llm_cfg:
+        return None
+
+    provider = (llm_cfg.get("provider") or "").strip().lower()
+    base_url = (llm_cfg.get("base_url") or "").strip() or None
+    encrypted_key = (llm_cfg.get("api_key_encrypted") or "").strip()
+
+    api_key: Optional[str] = None
+    if encrypted_key:
+        try:
+            from auth.mfa import decrypt_mfa_secret
+            api_key = decrypt_mfa_secret(encrypted_key)
+        except Exception as exc:
+            raise LLMError(f"Failed to decrypt assistant LLM API key: {exc}")
+
+    if not provider and not api_key and not base_url:
+        return None
+
+    target_provider = provider or infer_provider_from_model(getattr(assistant, "model", None))
+    if target_provider == "gemini" and not api_key:
+        return None  # Use platform Gemini client/settings
+
+    return _build_provider_client(
+        target_provider,
+        model_name=getattr(assistant, "model", None),
+        api_key=api_key,
+        base_url=base_url,
+    )
+
+
+def load_platform_llm_settings(db) -> None:
+    """Load platform Gemini key/model overrides from platform_settings into config."""
+    global _llm_client_instance
+    try:
+        from db import PlatformSetting
+        from auth.mfa import decrypt_mfa_secret
+
+        rows = {r.key: r.value for r in db.query(PlatformSetting).all()}
+        if rows.get("gemini_api_key"):
+            decrypted = decrypt_mfa_secret(rows["gemini_api_key"])
+            if decrypted:
+                config.GEMINI_API_KEY = decrypted
+                os.environ["GEMINI_API_KEY"] = decrypted
+        if rows.get("gemini_model"):
+            config.GEMINI_MODEL = rows["gemini_model"]
+            config.FREE_TIER_MODEL = rows["gemini_model"]
+            os.environ["GEMINI_MODEL"] = rows["gemini_model"]
+        _llm_client_instance = None
+    except Exception as exc:
+        logger.warning("Failed to load platform_settings: %s", exc)
+
+
+def save_platform_llm_settings(
+    db,
+    gemini_api_key: Optional[str] = None,
+    gemini_model: Optional[str] = None,
+    clear_api_key: bool = False,
+) -> None:
+    """Persist platform Gemini key/model to platform_settings and update runtime config."""
+    global _llm_client_instance
+    from db import PlatformSetting
+    from auth.mfa import encrypt_mfa_secret
+
+    if clear_api_key:
+        db.query(PlatformSetting).filter(PlatformSetting.key == "gemini_api_key").delete()
+        env_key = os.getenv("GEMINI_API_KEY", "")
+        config.GEMINI_API_KEY = env_key
+    elif gemini_api_key is not None and gemini_api_key.strip():
+        clean_key = gemini_api_key.strip()
+        enc = encrypt_mfa_secret(clean_key)
+        row = db.query(PlatformSetting).filter(PlatformSetting.key == "gemini_api_key").first()
+        if row:
+            row.value = enc
+        else:
+            db.add(PlatformSetting(key="gemini_api_key", value=enc))
+        config.GEMINI_API_KEY = clean_key
+
+    if gemini_model is not None and gemini_model.strip():
+        clean_model = gemini_model.strip()
+        row = db.query(PlatformSetting).filter(PlatformSetting.key == "gemini_model").first()
+        if row:
+            row.value = clean_model
+        else:
+            db.add(PlatformSetting(key="gemini_model", value=clean_model))
+        config.GEMINI_MODEL = clean_model
+        config.FREE_TIER_MODEL = clean_model
+
+    db.commit()
+    _llm_client_instance = None
 
 
 # Global client instance

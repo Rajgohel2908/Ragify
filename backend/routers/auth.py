@@ -25,7 +25,7 @@ import config
 from db import get_db, set_tenant_context, AuthEvent, EmailToken, Membership, MfaTotp, SessionRecord, Tenant, User, Space
 from auth.audit import log_auth_event
 from auth.dependencies import AuthContext, get_current_auth, require_role
-from auth.limiter import check_account_lockout, is_ip_rate_limited, record_failed_login, record_ip_attempt, reset_failed_login
+from auth.limiter import check_account_lockout, enforce_auth_ip_rate_limit, extract_client_ip, is_ip_rate_limited, record_failed_login, record_ip_attempt, reset_failed_login
 from auth.mailer import get_mailer
 from auth.mfa import decrypt_mfa_secret, encrypt_mfa_secret, generate_recovery_codes, generate_totp_setup, verify_totp
 from auth.password import hash_password, validate_password_strength, verify_dummy, verify_password
@@ -103,8 +103,9 @@ def signup(
     Register a new user account, create their default workspace (Tenant),
     assign Owner role, and issue an email verification token.
     """
-    client_ip = request.client.host if request.client else None
+    client_ip = extract_client_ip(request)
     user_agent = request.headers.get("user-agent")
+    enforce_auth_ip_rate_limit(db, request, "auth_signup", limit_rpm=10)
 
     email_clean = req.email.strip().lower()
 
@@ -234,8 +235,9 @@ def verify_email(
     db: Session = Depends(get_db),
 ):
     """Verify email address with verification token."""
-    client_ip = request.client.host if request.client else None
+    client_ip = extract_client_ip(request)
     user_agent = request.headers.get("user-agent")
+    enforce_auth_ip_rate_limit(db, request, "auth_verify", limit_rpm=20)
 
     token_hash = hash_token(req.token.strip())
     email_token = (
@@ -290,10 +292,11 @@ def login(
     Authenticate user, verify password with Argon2id and constant-work dummy pad,
     check lockout, handle MFA if enabled, rotate session, and issue HttpOnly cookie.
     """
-    client_ip = request.client.host if request.client else None
+    client_ip = extract_client_ip(request)
     user_agent = request.headers.get("user-agent")
 
-    # IP rate limit check
+    # DB-backed proxy-aware IP rate limit check + in-memory guard
+    enforce_auth_ip_rate_limit(db, request, "auth_login", limit_rpm=20)
     record_ip_attempt(client_ip)
     if is_ip_rate_limited(client_ip, max_requests_per_minute=20):
         raise HTTPException(
@@ -578,8 +581,9 @@ def forgot_password(
     """
     Initiate password reset. Always returns a generic 200 to prevent user enumeration.
     """
-    client_ip = request.client.host if request.client else None
+    client_ip = extract_client_ip(request)
     user_agent = request.headers.get("user-agent")
+    enforce_auth_ip_rate_limit(db, request, "auth_forgot", limit_rpm=10)
 
     email_clean = req.email.strip().lower()
     user = db.query(User).filter(User.email.ilike(email_clean)).first()
@@ -635,8 +639,9 @@ def reset_password(
     db: Session = Depends(get_db),
 ):
     """Validate reset token and update password. Revokes all existing sessions."""
-    client_ip = request.client.host if request.client else None
+    client_ip = extract_client_ip(request)
     user_agent = request.headers.get("user-agent")
+    enforce_auth_ip_rate_limit(db, request, "auth_reset", limit_rpm=10)
 
     token_hash = hash_token(req.token.strip())
     email_token = (

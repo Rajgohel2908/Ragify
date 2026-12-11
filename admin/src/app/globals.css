@@ -1,0 +1,93 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Sora:wght@600;700&display=swap');
+@import url('https://api.fontshare.com/v2/css?f[]=satoshi@300,400,500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Niconne&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sora: 'Sora', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-ragify-l: 'Niconne', cursive;
+  --font-ragify-serif: 'Instrument Serif', Georgia, serif;
+  --font-ragify-sans: 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-locus-l: var(--font-ragify-l);
+  --font-locus-serif: var(--font-ragify-serif);
+  --font-locus-sans: var(--font-ragify-sans);
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: 9 9 9;
+  --sidebar: 16 16 16;
+  --card: 20 20 20;
+  --surface: 20 20 20;
+  --surface-elevated: 27 23 25;
+  --primary: 168 62 93;
+  --primary-hover: 192 82 114;
+  --primary-soft: 53 25 35;
+  --primary-foreground: 255 255 255;
+  --primary-text: 217 139 161;
+  --border: 41 35 38;
+  --border-strong: 58 50 54;
+  --foreground: 245 245 245;
+  --secondary-foreground: 163 163 163;
+  --muted-foreground: 115 115 115;
+  --faint-foreground: 82 82 82;
+  --input: 17 17 17;
+  --ring: 192 82 114;
+  --success: 34 197 94;
+  --warning: 245 158 11;
+  --danger: 239 68 68;
+  --shadow-color: 0 0 0;
+  --shadow-strength: 1;
+  --shadow-subtle: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+  --shadow-card: 0 4px 12px 0 rgb(0 0 0 / 0.5);
+  --color-primary: #A83E5D;
+  --color-primary-text: #D98BA1;
+  --color-foreground: #F5F5F5;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --background: 248 246 246;
+  --sidebar: 255 255 255;
+  --card: 255 255 255;
+  --surface: 247 243 245;
+  --surface-elevated: 243 236 239;
+  --primary: 143 41 72;
+  --primary-hover: 168 62 93;
+  --primary-soft: 245 232 237;
+  --primary-foreground: 255 255 255;
+  --primary-text: 143 41 72;
+  --border: 232 221 225;
+  --border-strong: 216 203 209;
+  --foreground: 33 25 28;
+  --secondary-foreground: 113 102 107;
+  --muted-foreground: 149 138 143;
+  --faint-foreground: 179 168 173;
+  --input: 255 255 255;
+  --ring: 168 62 93;
+  --success: 21 128 61;
+  --warning: 180 83 9;
+  --danger: 220 38 38;
+  --shadow-color: 84 27 48;
+  --shadow-strength: 0.12;
+  --shadow-subtle: 0 1px 2px 0 rgb(33 25 28 / 0.06);
+  --shadow-card: 0 4px 12px 0 rgb(33 25 28 / 0.06);
+  --color-primary: #8F2948;
+  --color-primary-text: #8F2948;
+  --color-foreground: #21191C;
+}
+
+body {
+  color: rgb(var(--foreground));
+  background: rgb(var(--background));
+  font-family: var(--font-inter), sans-serif;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}

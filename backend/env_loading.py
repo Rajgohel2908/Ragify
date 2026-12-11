@@ -28,8 +28,19 @@ def dotenv_disabled() -> bool:
 
 
 def find_app_dotenv(backend_dir: Path = BACKEND_DIR) -> Optional[Path]:
-    """backend/.env if present, else the first .env in a parent directory."""
+    """
+    If RAGIFY_ENV_FILE is set (e.g. '.env.local'), resolve it relative to backend_dir
+    (or as an absolute path). Otherwise return backend/.env if present, else the first
+    .env in a parent directory.
+    """
     backend_dir = Path(backend_dir)
+    override = os.getenv("RAGIFY_ENV_FILE", "").strip()
+    if override:
+        candidate = Path(override)
+        if not candidate.is_absolute():
+            candidate = backend_dir / candidate
+        return candidate if candidate.is_file() else None
+
     for directory in (backend_dir, *backend_dir.parents):
         candidate = directory / ".env"
         if candidate.is_file():

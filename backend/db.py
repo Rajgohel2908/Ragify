@@ -976,6 +976,30 @@ class TenantWebhook(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class PlatformSetting(Base):
+    """Platform-wide key/value settings (encrypted secrets managed via Admin Panel)."""
+    __tablename__ = "platform_settings"
+
+    key = Column(Text, primary_key=True)
+    value = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class SharedChat(Base):
+    """Public shareable snapshot of a workspace chat thread."""
+    __tablename__ = "shared_chats"
+
+    id = Column(Integer, primary_key=True, index=True)
+    token = Column(String(64), nullable=False, unique=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    thread_id = Column(Integer, ForeignKey("chat_threads.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(Text, nullable=False)
+    snapshot_messages = Column(JSONB, nullable=False, default=list)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 # ── Init ──────────────────────────────────────────────────────────────────────
 
 def init_db():
@@ -1009,7 +1033,7 @@ def init_db():
         "010_phase7_1.sql", "011_phase8_1.sql", "012_auth.sql", "013_tenants_rls.sql",
         "014_spaces_assistants_keys.sql", "015_connectors_vault.sql",
         "016_semantic_layer.sql", "017_chat_threads_rls.sql",
-        "018_product_features.sql",
+        "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():

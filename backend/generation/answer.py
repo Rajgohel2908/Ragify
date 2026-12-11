@@ -647,8 +647,8 @@ def execute_query(
                         decision = decide_route(features, availability={"cross_encoder_available": cross_encoder_ok})
                         decision.fallbacks.append(fallback_msg)
 
-            # Fail-safe: row_identity_request that cannot be mapped must NEVER reach RAG
-            if features.row_identity_request and decision.route != "structured":
+            # Fail-safe: unmapped superlative row_identity_request (e.g. "who has the highest ...") must not reach RAG
+            if features.row_identity_request and features.aggregation_intent is not None and decision.route != "structured":
                 t_total = time.perf_counter() - t_start
                 latency_ms = {
                     "route": route_ms,
@@ -770,24 +770,72 @@ def execute_query(
                 "latency_ms": {"total": t_total, "generate": 0.0},
                 "llm": {"provider": "cache", "model": "semantic-cache", "mock": False},
             }
-    retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
-        db=db,
-        question=search_question,
-        source_ids=source_ids,
-        index_run_id=index_run_id,
-        strategy=strategy,
-        filters=filters,
-        top_k=k,
-        candidates_n=cand_n,
-        min_score=threshold,
-        min_bm25=th_bm25,
-        min_rerank=th_rerank,
-        embedder=embedder,
-        lexical_retriever=lexical_retriever,
-        reranker=reranker,
-        index_run_ids=cfg_index_runs,
-        scope=scope,
-    )
+    # If the router resolved a single target structured table (e.g. 'departments' for head_of_department / office_room),
+    # retrieve from that table first so larger tables like 'courses' don't crowd it out of top_k.
+    _target_sid = None
+    if route_decision is not None and isinstance(getattr(route_decision, "signals", None), dict):
+        _cand_sid = route_decision.signals.get("target_source_id")
+        _mapped = route_decision.signals.get("mapped_columns") or []
+        if _cand_sid and (not source_ids or _cand_sid in source_ids) and any(m.get("source_id") == _cand_sid for m in _mapped):
+            _target_sid = _cand_sid
+
+    if _target_sid is not None:
+        retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
+            db=db,
+            question=search_question,
+            source_ids=[_target_sid],
+            index_run_id=index_run_id,
+            strategy=strategy,
+            filters=filters,
+            top_k=k,
+            candidates_n=cand_n,
+            min_score=threshold,
+            min_bm25=th_bm25,
+            min_rerank=th_rerank,
+            embedder=embedder,
+            lexical_retriever=lexical_retriever,
+            reranker=reranker,
+            index_run_ids=cfg_index_runs,
+            scope=scope,
+        )
+        if not evidence.get("passed"):
+            retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
+                db=db,
+                question=search_question,
+                source_ids=source_ids,
+                index_run_id=index_run_id,
+                strategy=strategy,
+                filters=filters,
+                top_k=k,
+                candidates_n=cand_n,
+                min_score=threshold,
+                min_bm25=th_bm25,
+                min_rerank=th_rerank,
+                embedder=embedder,
+                lexical_retriever=lexical_retriever,
+                reranker=reranker,
+                index_run_ids=cfg_index_runs,
+                scope=scope,
+            )
+    else:
+        retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
+            db=db,
+            question=search_question,
+            source_ids=source_ids,
+            index_run_id=index_run_id,
+            strategy=strategy,
+            filters=filters,
+            top_k=k,
+            candidates_n=cand_n,
+            min_score=threshold,
+            min_bm25=th_bm25,
+            min_rerank=th_rerank,
+            embedder=embedder,
+            lexical_retriever=lexical_retriever,
+            reranker=reranker,
+            index_run_ids=cfg_index_runs,
+            scope=scope,
+        )
 
     retrieved_summary = [
         {"chunk_id": c["chunk_id"], "score": c["score"], "source_id": c["source_id"]}

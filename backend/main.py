@@ -241,6 +241,17 @@ async def security_headers_middleware(request: Request, call_next):
     return response
 
 
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Catch unhandled exceptions and return a consistent, non-leaking JSON 500."""
+    req_id = uuid.uuid4().hex[:12]
+    logger.exception("Unhandled exception [request_id=%s] %s %s", req_id, request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "request_id": req_id},
+    )
+
+
 @app.get("/health", include_in_schema=False)
 def health():
     """Lightweight health check for Render / load balancers (no DB or ML queries)."""
@@ -345,6 +356,17 @@ def startup():
         init_db()
         # Phase 3: ensure version 1 exists for any source without one
         _backfill_source_versions()
+
+    try:
+        from db import SessionLocal
+        from generation.llm import load_platform_llm_settings
+        _s = SessionLocal()
+        try:
+            load_platform_llm_settings(_s)
+        finally:
+            _s.close()
+    except Exception:
+        pass
 
     # Phase 6A / 6A.3: Model Warm-up (disabled by default in production / Render 512MB tier)
     warmup = config.WARMUP_MODELS
@@ -1120,26 +1142,38 @@ def get_report(
     }
 
 
-@app.get("/reports", summary="List all uploaded files with a short summary")
+@app.get("/reports", summary="List uploaded files with a short summary")
 def list_reports(
+    limit: int = 100,
+    offset: int = 0,
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     """
-    Return all uploaded files for the active tenant, each with a one-line summary of the quality report.
+    Return uploaded files for the active tenant, each with a one-line summary of the quality report.
     """
     tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
-    files = db.query(FileRecord).filter(FileRecord.tenant_id == tenant_id).order_by(FileRecord.id.desc()).all()
+    safe_limit = max(1, min(limit, 500))
+    safe_offset = max(0, offset)
+    files = (
+        db.query(FileRecord)
+        .filter(FileRecord.tenant_id == tenant_id)
+        .order_by(FileRecord.id.desc())
+        .offset(safe_offset)
+        .limit(safe_limit)
+        .all()
+    )
+
+    file_ids = [f.id for f in files]
+    reports_by_fid = {}
+    if file_ids:
+        for qr in db.query(QualityReport).filter(QualityReport.file_id.in_(file_ids)).all():
+            reports_by_fid[qr.file_id] = qr.report or {}
 
     result = []
     for f in files:
-        report_rec = (
-            db.query(QualityReport)
-            .filter(QualityReport.file_id == f.id)
-            .first()
-        )
-        report = report_rec.report if report_rec else {}
+        report = reports_by_fid.get(f.id, {})
 
         issues     = report.get("issues", [])
         row_count  = report.get("row_count", None)

@@ -19,6 +19,27 @@ _ip_lock = threading.Lock()
 _ip_attempts = defaultdict(list)  # ip -> list of timestamps
 
 
+def extract_client_ip(request) -> str:
+    """Extract real client IP behind Render/Vercel reverse proxies."""
+    xff = request.headers.get("X-Forwarded-For") or request.headers.get("x-forwarded-for")
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first
+    if getattr(request, "client", None) and request.client.host:
+        return request.client.host
+    return "unknown_ip"
+
+
+def enforce_auth_ip_rate_limit(db: Session, request, bucket_prefix: str = "auth_ip", limit_rpm: int = 20) -> None:
+    """Enforce DB-backed sliding-window IP rate limit (with in-memory fallback)."""
+    from auth.atomic_limiter import check_rate_limit
+    ip = extract_client_ip(request)
+    if ip == "unknown_ip":
+        return
+    check_rate_limit(db, f"{bucket_prefix}:{ip}", limit_rpm)
+
+
 def record_ip_attempt(ip: str) -> None:
     """Record an authentication request timestamp for an IP."""
     if not ip:

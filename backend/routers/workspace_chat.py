@@ -11,6 +11,7 @@ Endpoints:
 """
 
 import json
+import secrets
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
@@ -20,7 +21,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 import config
-from db import get_db, ChatThread, ChatMessage, Source, SpaceSource, safe_json
+from db import Base, get_db, set_tenant_context, ChatThread, ChatMessage, SharedChat, Source, SpaceSource, safe_json
 from auth.dependencies import get_current_auth, AuthContext
 from auth.scope import Scope
 from generation.answer import execute_query, execute_query_stream
@@ -477,4 +478,108 @@ def send_thread_message(
             "status": assistant_msg.status,
             "created_at": assistant_msg.created_at.isoformat(),
         },
+    }
+
+
+@router.post("/threads/{thread_id}/share", summary="Create or refresh a public shareable link for a chat thread")
+def share_thread(
+    thread_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    set_tenant_context(db, auth.tenant_id)
+    thread = _get_owned_thread(db, thread_id, auth)
+    msgs = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.thread_id == thread.id)
+        .order_by(ChatMessage.id.asc())
+        .all()
+    )
+    snapshot = [
+        {
+            "role": m.role,
+            "content": m.content,
+            "citations": m.citations or [],
+            "status": m.status,
+            "created_at": m.created_at.isoformat() if m.created_at else None,
+        }
+        for m in msgs
+    ]
+
+    existing = (
+        db.query(SharedChat)
+        .filter(
+            SharedChat.tenant_id == auth.tenant_id,
+            SharedChat.thread_id == thread.id,
+            SharedChat.revoked_at.is_(None),
+        )
+        .first()
+    )
+    if existing:
+        existing.title = thread.title
+        existing.snapshot_messages = safe_json(snapshot)
+        db.commit()
+        db.refresh(existing)
+        share_row = existing
+    else:
+        share_row = SharedChat(
+            token=secrets.token_urlsafe(24),
+            tenant_id=auth.tenant_id,
+            thread_id=thread.id,
+            title=thread.title,
+            snapshot_messages=safe_json(snapshot),
+            created_by=auth.user.id if auth.user else None,
+            created_at=datetime.utcnow(),
+        )
+        db.add(share_row)
+        db.commit()
+        db.refresh(share_row)
+
+    return {
+        "token": share_row.token,
+        "share_path": f"/s/{share_row.token}",
+        "title": share_row.title,
+        "message_count": len(snapshot),
+    }
+
+
+@router.delete("/threads/{thread_id}/share", summary="Revoke shareable link for a chat thread")
+def unshare_thread(
+    thread_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    set_tenant_context(db, auth.tenant_id)
+    thread = _get_owned_thread(db, thread_id, auth)
+    now = datetime.utcnow()
+    revoked = (
+        db.query(SharedChat)
+        .filter(
+            SharedChat.tenant_id == auth.tenant_id,
+            SharedChat.thread_id == thread.id,
+            SharedChat.revoked_at.is_(None),
+        )
+        .update({"revoked_at": now})
+    )
+    db.commit()
+    return {"revoked": revoked, "thread_id": thread.id}
+
+
+@router.get("/shared/{token}", summary="Public read-only view of a shared chat thread")
+def get_shared_thread(
+    token: str,
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(SharedChat)
+        .filter(SharedChat.token == token, SharedChat.revoked_at.is_(None))
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Shared chat link not found or has been revoked.")
+
+    return {
+        "title": row.title,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "messages": row.snapshot_messages or [],
     }

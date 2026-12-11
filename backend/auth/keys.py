@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, Request
 
-from db import ApiKey
+from db import ApiKey, Tenant
 
 
 def _generate_secret_token(prefix: str, length: int = 32) -> str:
@@ -103,6 +103,10 @@ def validate_api_key(
             exp = exp.replace(tzinfo=timezone.utc)
         if exp < now:
             raise HTTPException(status_code=401, detail="API key has expired")
+
+    tenant = db.query(Tenant).filter(Tenant.id == key_record.tenant_id).first()
+    if not tenant or getattr(tenant, "status", "active") != "active":
+        raise HTTPException(status_code=403, detail="Workspace is suspended")
 
     if expected_kind and key_record.kind != expected_kind:
         if expected_kind == "sk" and key_record.kind == "pk":

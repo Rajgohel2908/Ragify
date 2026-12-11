@@ -165,6 +165,12 @@ def get_current_auth(
         if membership:
             tenant = db.query(Tenant).filter(Tenant.id == membership.tenant_id).first()
 
+    if tenant and getattr(tenant, "status", "active") != "active" and not user.is_platform_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This workspace has been suspended.",
+        )
+
     role = membership.role if membership else None
 
     # Attach tenant_id to session record only after verified membership

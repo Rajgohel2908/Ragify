@@ -132,11 +132,15 @@ def admin_overview(
     total_queries = 0
     queries_24h = 0
     refusals = 0
+    llm_errors = 0
     total_assistants = 0
     total_connectors = 0
     fb_up = 0
     fb_down = 0
     latencies: List[float] = []
+    recent_alerts: List[Dict[str, Any]] = []
+    top_tenants: List[Dict[str, Any]] = []
+    all_tenants_meta = [{"id": t.id, "name": t.name} for t in db.query(Tenant).order_by(Tenant.id.asc()).all()]
 
     q_daily = defaultdict(lambda: {"queries": 0, "refusals": 0, "lat_sum": 0.0, "lat_n": 0})
     ing_daily = defaultdict(lambda: {"sources": 0, "documents": 0})
@@ -166,6 +170,8 @@ def admin_overview(
             total_queries += len(queries)
             for q in queries:
                 is_refusal = q.status in ("insufficient_evidence", "llm_error") or q.answer_type == "insufficient_evidence"
+                if q.status == "llm_error":
+                    llm_errors += 1
                 if is_refusal:
                     refusals += 1
                 if q.created_at and q.created_at >= since_24h:
@@ -183,6 +189,33 @@ def admin_overview(
                         q_daily[day_key]["lat_sum"] += lat
                         q_daily[day_key]["lat_n"] += 1
 
+            for ir in db.query(IndexRun).filter(IndexRun.status == "failed").order_by(IndexRun.id.desc()).limit(5).all():
+                recent_alerts.append({
+                    "type": "index_failed",
+                    "tenant_name": t.name,
+                    "message": f"IndexRun #{ir.id} (source #{ir.source_id}) failed: {(ir.error or 'Unknown error')[:100]}",
+                    "ts": _iso(ir.created_at),
+                    "href": "/knowledge",
+                })
+            for sr in db.query(SyncRun).filter(SyncRun.status == "failed").order_by(SyncRun.id.desc()).limit(5).all():
+                recent_alerts.append({
+                    "type": "sync_failed",
+                    "tenant_name": t.name,
+                    "message": f"Connector #{sr.connector_id} sync failed: {(sr.error or 'Unknown error')[:100]}",
+                    "ts": _iso(sr.started_at),
+                    "href": "/connectors",
+                })
+
+            top_tenants.append({
+                "id": t.id,
+                "name": t.name,
+                "plan": t.plan,
+                "status": t.status,
+                "sources": len(sources),
+                "documents": len(docs),
+                "queries": len(queries),
+            })
+
             feedbacks = db.query(QueryFeedback).all()
             for fb in feedbacks:
                 if fb.rating == "up":
@@ -197,6 +230,11 @@ def admin_overview(
         set_tenant_context(db, auth.tenant_id)
 
     fb_total = fb_up + fb_down
+    sorted_lats = sorted(latencies)
+    p95_lat = sorted_lats[min(len(sorted_lats) - 1, int(len(sorted_lats) * 0.95))] if sorted_lats else 0.0
+    recent_alerts.sort(key=lambda x: x.get("ts") or "", reverse=True)
+    top_tenants.sort(key=lambda x: x["queries"], reverse=True)
+
     return {
         "kpis": {
             "total_tenants": all_tenants_count,
@@ -209,11 +247,16 @@ def admin_overview(
             "total_queries": total_queries,
             "queries_24h": queries_24h,
             "refusal_rate": round((refusals / total_queries) * 100, 1) if total_queries else 0.0,
+            "llm_errors": llm_errors,
             "avg_latency_ms": round(sum(latencies) / len(latencies), 1) if latencies else 0.0,
+            "p95_latency_ms": round(p95_lat, 1),
             "csat_rate": round((fb_up / fb_total) * 100, 1) if fb_total else 100.0,
             "total_assistants": total_assistants,
             "total_connectors": total_connectors,
         },
+        "tenants_filter": all_tenants_meta,
+        "top_tenants": top_tenants[:8],
+        "recent_alerts": recent_alerts[:8],
         "queries_timeseries": [
             {
                 "date": d,
@@ -353,6 +396,7 @@ def get_tenant_detail(
             {"id": a.id, "name": a.name, "slug": a.slug, "model": a.model, "is_public": a.is_public}
             for a in db.query(Assistant).all()
         ]
+        sources_count = db.query(Source).count()
         sources = [
             {"id": s.id, "name": s.name, "source_type": s.source_type, "created_at": _iso(s.created_at)}
             for s in db.query(Source).order_by(Source.id.desc()).limit(25).all()
@@ -377,7 +421,7 @@ def get_tenant_detail(
             "users": len(members),
             "spaces": len(spaces),
             "assistants": len(assistants),
-            "sources": len(sources),
+            "sources": sources_count,
             "documents": docs_count,
             "chunks": chunks_count,
             "queries": queries_count,
@@ -442,6 +486,8 @@ def delete_tenant(
 @router.get("/users", summary="List all users across tenants")
 def list_users(
     search: Optional[str] = Query(None),
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     auth: AuthContext = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ):
@@ -449,7 +495,7 @@ def list_users(
     if search:
         like = f"%{search.strip()}%"
         q = q.filter((User.email.ilike(like)) | (User.display_name.ilike(like)))
-    users = q.order_by(User.id.asc()).all()
+    users = q.order_by(User.id.asc()).offset(offset).limit(limit).all()
 
     mfa_set = {r[0] for r in db.query(MfaTotp.user_id).filter(MfaTotp.confirmed_at.isnot(None)).all()}
     now = datetime.utcnow()
@@ -1009,4 +1055,52 @@ def admin_system(
             "cors_origins": config.CORS_ORIGINS,
         },
         "webhooks": webhooks_out,
+    }
+
+
+class AdminLLMSettingsPatch(BaseModel):
+    gemini_api_key: Optional[str] = None
+    gemini_model: Optional[str] = None
+    clear_api_key: bool = False
+
+
+@router.get("/llm-settings", summary="Get platform Gemini API key status and default model")
+def get_admin_llm_settings(
+    auth: AuthContext = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+):
+    from db import PlatformSetting
+    db_key = db.query(PlatformSetting).filter(PlatformSetting.key == "gemini_api_key").first()
+    db_model = db.query(PlatformSetting).filter(PlatformSetting.key == "gemini_model").first()
+
+    active_key = (config.GEMINI_API_KEY or "").strip()
+    hint = f"••••{active_key[-4:]}" if len(active_key) >= 4 else ("Configured" if active_key else None)
+    return {
+        "has_gemini_api_key": bool(active_key and active_key != "your_gemini_api_key_here"),
+        "gemini_api_key_hint": hint,
+        "gemini_model": config.GEMINI_MODEL,
+        "source": "database" if (db_key or db_model) else "env",
+    }
+
+
+@router.put("/llm-settings", summary="Update platform Gemini API key and default model from Admin Panel")
+def update_admin_llm_settings(
+    body: AdminLLMSettingsPatch,
+    auth: AuthContext = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+):
+    from generation.llm import save_platform_llm_settings
+    save_platform_llm_settings(
+        db=db,
+        gemini_api_key=body.gemini_api_key,
+        gemini_model=body.gemini_model,
+        clear_api_key=body.clear_api_key,
+    )
+    active_key = (config.GEMINI_API_KEY or "").strip()
+    hint = f"••••{active_key[-4:]}" if len(active_key) >= 4 else ("Configured" if active_key else None)
+    return {
+        "has_gemini_api_key": bool(active_key and active_key != "your_gemini_api_key_here"),
+        "gemini_api_key_hint": hint,
+        "gemini_model": config.GEMINI_MODEL,
+        "status": "updated",
     }

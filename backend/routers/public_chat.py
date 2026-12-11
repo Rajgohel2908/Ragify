@@ -21,11 +21,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 import config
-from db import get_db, Assistant, AssistantSpace, ApiKey, ChatSession, QueryRecord, QueryFeedback, RetrievalResult, Chunk, Source, set_tenant_context
+from db import get_db, Assistant, AssistantSpace, ApiKey, ChatSession, QueryRecord, QueryFeedback, RetrievalResult, Chunk, Source, Tenant, set_tenant_context
 from auth.keys import validate_api_key, hash_key
 from auth.scope import Scope
 from auth.atomic_limiter import check_rate_limit, get_rate_limit_status, check_daily_rate_limit
 from generation.answer import execute_query, execute_query_stream
+from generation.llm import build_assistant_llm_client
 
 router = APIRouter(prefix="/v1", tags=["public-chat"])
 
@@ -197,6 +198,10 @@ def _resolve_session_or_key(
     if exp < now:
         raise HTTPException(status_code=401, detail="Chat session token has expired")
 
+    tenant = db.query(Tenant).filter(Tenant.id == session_rec.tenant_id).first()
+    if not tenant or getattr(tenant, "status", "active") != "active":
+        raise HTTPException(status_code=403, detail="Workspace is suspended")
+
     if check_limit:
         check_rate_limit(db, f"chat_session:{session_rec.id}", config.LOCUS_DEFAULT_RPM)
     return session_rec.tenant_id, session_rec.api_key_id, session_rec.id
@@ -284,6 +289,7 @@ def chat_endpoint(
         check_daily_rate_limit(db, f"assistant:{assistant.id}:rpd", assistant.rate_limit_rpd)
 
     target_model = assistant.model
+    assistant_llm = build_assistant_llm_client(assistant)
     if config.LLM_TIER == "unpaid" and target_model != config.FREE_TIER_MODEL:
         target_model = config.FREE_TIER_MODEL
         response.headers["X-Locus-Model-Downgraded"] = "true"
@@ -348,6 +354,7 @@ def chat_endpoint(
                 assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
                 history=history_payload,
                 model_name=target_model,
+                llm_client=assistant_llm,
             ):
                 if evt["type"] == "delta":
                     yield f"data: {json.dumps({'delta': evt['delta']})}\n\n"
@@ -379,6 +386,7 @@ def chat_endpoint(
         assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
         history=history_payload,
         model_name=target_model,
+        llm_client=assistant_llm,
     )
 
     # 5. Log to queries with tenant_id, space_id, assistant_id, api_key_id
@@ -462,6 +470,10 @@ def hosted_chat_endpoint(
     if not assistant:
         raise HTTPException(status_code=404, detail="Assistant not found or is private")
 
+    tenant = db.query(Tenant).filter(Tenant.id == assistant.tenant_id).first()
+    if not tenant or getattr(tenant, "status", "active") != "active":
+        raise HTTPException(status_code=403, detail="Workspace is suspended")
+
     # 2. Rate limit by client IP (proxy-aware, ignoring attacker-controlled fingerprint) + daily RPD
     client_ip = _extract_client_ip(request)
     bucket = f"hosted:{assistant.id}:{client_ip}"
@@ -474,6 +486,7 @@ def hosted_chat_endpoint(
 
     # 3. LLM Tier Guard
     target_model = assistant.model
+    assistant_llm = build_assistant_llm_client(assistant)
     if config.LLM_TIER == "unpaid" and target_model != config.FREE_TIER_MODEL:
         target_model = config.FREE_TIER_MODEL
         response.headers["X-Locus-Model-Downgraded"] = "true"
@@ -528,6 +541,7 @@ def hosted_chat_endpoint(
                 assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
                 history=history_payload,
                 model_name=target_model,
+                llm_client=assistant_llm,
             ):
                 if evt["type"] == "delta":
                     yield f"data: {json.dumps({'delta': evt['delta']})}\n\n"
@@ -549,6 +563,7 @@ def hosted_chat_endpoint(
         assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
         history=history_payload,
         model_name=target_model,
+        llm_client=assistant_llm,
     )
 
     return {
@@ -614,6 +629,10 @@ def explain_hosted_query(
     assistant = db.query(Assistant).filter(Assistant.slug == slug, Assistant.is_public == True).first()
     if not assistant:
         raise HTTPException(status_code=404, detail="Assistant not found or is private")
+
+    tenant = db.query(Tenant).filter(Tenant.id == assistant.tenant_id).first()
+    if not tenant or getattr(tenant, "status", "active") != "active":
+        raise HTTPException(status_code=403, detail="Workspace is suspended")
     set_tenant_context(db, assistant.tenant_id)
     q = db.query(QueryRecord).filter(QueryRecord.id == query_id, QueryRecord.tenant_id == assistant.tenant_id).first()
     if not q:

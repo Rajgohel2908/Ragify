@@ -18,7 +18,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     pathname === "/reset-password" ||
     pathname === "/accept-invite";
 
-  const isHostedChat = pathname?.startsWith("/a/");
+  const isHostedChat = pathname?.startsWith("/a/") || pathname?.startsWith("/s/");
   const isLanding = pathname === "/";
   const isDocs = pathname === "/docs" || pathname?.startsWith("/docs/");
 

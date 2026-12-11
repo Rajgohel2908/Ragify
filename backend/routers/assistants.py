@@ -38,6 +38,70 @@ def _decode_guidelines(raw: Optional[str]) -> Tuple[str, str]:
     return "professional", ""
 
 
+class LLMConfigInput(BaseModel):
+    provider: str = "gemini"  # gemini | openai | anthropic | ollama
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+    clear_api_key: bool = False
+
+
+def _serialize_llm_config(a: Assistant) -> Dict[str, Any]:
+    utc = a.user_token_config if isinstance(a.user_token_config, dict) else {}
+    llm = utc.get("llm") if isinstance(utc.get("llm"), dict) else {}
+    provider = (llm.get("provider") or "gemini").lower()
+    has_key = bool(llm.get("api_key_encrypted"))
+    return {
+        "provider": provider,
+        "base_url": llm.get("base_url") or "",
+        "has_api_key": has_key,
+        "api_key_hint": llm.get("api_key_hint") or "",
+    }
+
+
+def _apply_llm_config(existing_utc: Optional[Dict[str, Any]], llm_input: Optional[LLMConfigInput]) -> Dict[str, Any]:
+    utc = dict(existing_utc or {})
+    if llm_input is None:
+        return utc
+    prev_llm = dict(utc.get("llm") or {}) if isinstance(utc.get("llm"), dict) else {}
+    provider = (llm_input.provider or "gemini").strip().lower()
+    if provider not in ("gemini", "openai", "anthropic", "ollama"):
+        raise HTTPException(status_code=400, detail=f"Unsupported LLM provider '{provider}'.")
+
+    base_url = (llm_input.base_url or "").strip()
+    enc_key = prev_llm.get("api_key_encrypted")
+    hint = prev_llm.get("api_key_hint")
+
+    if llm_input.clear_api_key:
+        enc_key = None
+        hint = None
+    elif llm_input.api_key and llm_input.api_key.strip():
+        from auth.mfa import encrypt_mfa_secret
+        raw = llm_input.api_key.strip()
+        enc_key = encrypt_mfa_secret(raw)
+        hint = f"••••{raw[-4:]}" if len(raw) >= 4 else "Saved"
+
+    if provider in ("openai", "anthropic") and not enc_key:
+        raise HTTPException(
+            status_code=400,
+            detail=f"An API key is required when using provider '{provider}'.",
+        )
+    if provider == "ollama" and not base_url:
+        raise HTTPException(
+            status_code=400,
+            detail="Base URL is required when using provider 'ollama'.",
+        )
+
+    new_llm: Dict[str, Any] = {"provider": provider}
+    if base_url:
+        new_llm["base_url"] = base_url
+    if enc_key:
+        new_llm["api_key_encrypted"] = enc_key
+        new_llm["api_key_hint"] = hint
+
+    utc["llm"] = new_llm
+    return utc
+
+
 class AssistantCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     slug: str = Field(..., min_length=1, max_length=100)
@@ -54,6 +118,7 @@ class AssistantCreate(BaseModel):
     rate_limit_rpm: int = 60
     space_ids: List[int] = Field(default_factory=list)
     user_token_config: Optional[Dict[str, Any]] = None
+    llm_config: Optional[LLMConfigInput] = None
 
 
 class AssistantUpdate(BaseModel):
@@ -70,6 +135,7 @@ class AssistantUpdate(BaseModel):
     rate_limit_rpm: Optional[int] = None
     space_ids: Optional[List[int]] = None
     user_token_config: Optional[Dict[str, Any]] = None
+    llm_config: Optional[LLMConfigInput] = None
 
 
 @router.get("", summary="List assistants for current tenant")
@@ -92,6 +158,7 @@ def list_assistants(
             "slug": a.slug,
             "description": a.description,
             "model": a.model,
+            "llm_config": _serialize_llm_config(a),
             "is_public": a.is_public,
             "rate_limit_rpm": a.rate_limit_rpm,
             "spaces": [{"id": s.id, "name": s.name, "slug": s.slug} for s in spaces],
@@ -114,6 +181,8 @@ def create_assistant(
     if existing:
         raise HTTPException(status_code=400, detail="Assistant with this slug already exists")
 
+    utc = _apply_llm_config(req.user_token_config, req.llm_config)
+
     a = Assistant(
         tenant_id=auth.tenant_id,
         name=req.name.strip(),
@@ -127,6 +196,7 @@ def create_assistant(
         answer_type=req.answer_type,
         is_public=req.is_public,
         allowed_origins=req.allowed_origins,
+        user_token_config=utc,
         rate_limit_rpm=req.rate_limit_rpm,
         created_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc),
@@ -177,6 +247,7 @@ def get_assistant(
         "tone": tone_val,
         "business_info": business_info_val,
         "model": a.model,
+        "llm_config": _serialize_llm_config(a),
         "retrieval_k": a.retrieval_k,
         "min_score": a.min_score,
         "strategy": a.strategy,
@@ -226,6 +297,8 @@ def update_assistant(
         a.allowed_origins = req.allowed_origins
     if req.rate_limit_rpm is not None:
         a.rate_limit_rpm = req.rate_limit_rpm
+    if req.llm_config is not None:
+        a.user_token_config = _apply_llm_config(a.user_token_config, req.llm_config)
 
     if req.space_ids is not None:
         # Replace space links
