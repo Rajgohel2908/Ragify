@@ -72,6 +72,7 @@ frontend/SCREENSHOTS/
 frontend/scripts/
 frontend/.env*
 !frontend/.env*.example
-backend/sample_data/
+backend/sample_data/*
+!backend/sample_data/employees_messy.csv
 backend/uploads/
 /docs/

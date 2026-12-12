@@ -16,6 +16,7 @@ backend/tests/test_postgres_connector.py — Stage B Tests for PostgreSQL Connec
 """
 
 import os
+import urllib.parse
 import pytest
 from sqlalchemy import text
 
@@ -28,6 +29,10 @@ from scripts.make_client_db import setup_client_database, apply_stage2_modificat
 
 # Mark all tests in this file as pg for pytest -m pg
 pytestmark = pytest.mark.pg
+
+
+def _client_db_port() -> int:
+    return urllib.parse.urlparse(os.getenv("DATABASE_URL", "")).port or 8887
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -75,7 +80,7 @@ def test_privilege_refusal_for_superuser():
     connector = PostgresConnector()
     cfg = {
         "host": "localhost",
-        "port": 8887,
+        "port": _client_db_port(),
         "database": "client_test_db",
         "user": "client_superuser",
         "sslmode": "disable",
@@ -98,7 +103,7 @@ def test_privilege_refusal_for_writer():
     connector = PostgresConnector()
     cfg = {
         "host": "localhost",
-        "port": 8887,
+        "port": _client_db_port(),
         "database": "client_test_db",
         "user": "client_writer",
         "sslmode": "disable",
@@ -117,7 +122,7 @@ def test_privilege_acceptance_for_readonly():
     connector = PostgresConnector()
     cfg = {
         "host": "localhost",
-        "port": 8887,
+        "port": _client_db_port(),
         "database": "client_test_db",
         "user": "client_readonly",
         "sslmode": "disable",
@@ -135,7 +140,7 @@ def test_catalog_discovery_sensitive_column_exclusion():
     connector = PostgresConnector()
     cfg = {
         "host": "localhost",
-        "port": 8887,
+        "port": _client_db_port(),
         "database": "client_test_db",
         "user": "client_readonly",
         "sslmode": "disable",
@@ -195,7 +200,7 @@ def test_two_sync_diff_and_immutability(db_session):
         name="Client CRM",
         config={
             "host": "localhost",
-            "port": 8887,
+            "port": _client_db_port(),
             "database": "client_test_db",
             "user": "client_readonly",
             "sslmode": "disable",
