@@ -17,4 +17,11 @@ jobs:
             echo "KEEPALIVE_URL secret is not set; skipping."
             exit 0
           fi
-          curl -fsS --max-time 15 "$KEEPALIVE_URL"
+          curl -fsS \
+            --connect-timeout 10 \
+            --max-time 60 \
+            --retry 3 \
+            --retry-all-errors \
+            --retry-delay 5 \
+            --retry-max-time 180 \
+            "$KEEPALIVE_URL"
