@@ -29,7 +29,7 @@ sys.path.insert(0, str(backend_dir))
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Ragify Hallucination Benchmark Runner")
     parser.add_argument("--live", action="store_true", help="Run live Gemini generation over the full regression suite")
-    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab"], help="Which phase benchmark to execute")
+    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab"], help="Which phase benchmark to execute")
     parser.add_argument("--budget", type=int, default=150, help="Max LLM calls for live run")
     parser.add_argument(
         "--out-dir",
@@ -84,6 +84,7 @@ def main() -> int:
         print("[H0] Split counts:", json.dumps(seed_info["split_counts"], sort_keys=True))
 
         # Execute runs according to selected phase
+        extra_meta = {}
         if args.phase == "h1_ab":
             # 1. Full 96-item paired A/B (retrieval + router + structured, 0 LLM calls)
             var_h0 = {"strategy": "auto", "top_k": 5, "use_rerank": False, "cache_threshold": 0.96, "condense": {"enabled": False}}
@@ -188,6 +189,116 @@ def main() -> int:
                 reports["followup_live_on"] = generate_run_report(db, run_fb.id, split="all")
                 run_ids.extend([run_fa.id, run_fb.id])
                 print(f"[H1 A/B Live Follow-up] Completed Run {run_fa.id} (off) & Run {run_fb.id} (on)")
+        elif args.phase == "h2_ab":
+            import numpy as np
+            from db import EvalResult
+
+            var_before = {
+                "strategy": "auto",
+                "strategy_default": "hybrid",
+                "top_k": 5,
+                "use_rerank": False,
+                "rerank_all_routes": False,
+                "candidates_n": 20,
+                "gate_mode": "legacy",
+                "cache_threshold": 0.96,
+                "condense": {"enabled": True, "max_history_turns": 4},
+            }
+            var_after = {
+                "strategy": "auto",
+                "top_k": 5,
+                "use_rerank": True,
+                "rerank_all_routes": True,
+                "candidates_n": 30,
+                "reranker_model": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+                "gate_mode": "calibrated",
+                "cache_threshold": 0.96,
+                "condense": {"enabled": True, "max_history_turns": 4},
+            }
+
+            run_a = EvalRun(
+                tenant_id=1,
+                suite_id=seed_info["suite_id"],
+                name="h2_ab_96_before_legacy",
+                variant=var_before,
+                config_hash=_cfg_hash(var_before) + "_h2a",
+                generate=False,
+                judge=False,
+                include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False},
+                judge_llm={},
+                status="queued",
+                seed=42,
+            )
+            run_b = EvalRun(
+                tenant_id=1,
+                suite_id=seed_info["suite_id"],
+                name="h2_ab_96_after_calibrated",
+                variant=var_after,
+                config_hash=_cfg_hash(var_after) + "_h2b",
+                generate=False,
+                judge=False,
+                include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False},
+                judge_llm={},
+                status="queued",
+                seed=42,
+            )
+            db.add(run_a)
+            db.add(run_b)
+            db.commit()
+            db.refresh(run_a)
+            db.refresh(run_b)
+
+            execute_eval_run(db=db, run_id=run_a.id)
+            execute_eval_run(db=db, run_id=run_b.id)
+
+            rep_a = generate_run_report(db, run_a.id, split="all")
+            rep_b = generate_run_report(db, run_b.id, split="all")
+            run_ids = [run_a.id, run_b.id]
+            reports = {"ab_96_before_legacy": rep_a, "ab_96_after_calibrated": rep_b}
+
+            def _lat_and_cv(rid: int):
+                rows = db.query(EvalResult).filter(EvalResult.run_id == rid).order_by(EvalResult.item_id).all()
+                tots = [float((r.latency_ms or {}).get("total") or 0.0) for r in rows]
+                rr_lats = [float((r.latency_ms or {}).get("rerank") or 0.0) for r in rows if (r.latency_ms or {}).get("rerank")]
+                # Stratified 5-fold CV over dev items
+                from db import EvalItem
+                items_map = {it.id: it for it in db.query(EvalItem).filter(EvalItem.suite_id == seed_info["suite_id"]).all()}
+                ans_rows = [r for r in rows if items_map.get(r.item_id) and items_map[r.item_id].item_type == "answerable"]
+                un_rows = [r for r in rows if items_map.get(r.item_id) and items_map[r.item_id].item_type == "unanswerable"]
+                fold_stats = []
+                for f in range(5):
+                    af = [r for i, r in enumerate(ans_rows) if i % 5 == f]
+                    uf = [r for i, r in enumerate(un_rows) if i % 5 == f]
+                    tp_un = sum(1 for r in uf if r.status == "insufficient_evidence")
+                    fp_ans = sum(1 for r in af if r.status == "insufficient_evidence")
+                    abs_rec = tp_un / len(uf) if uf else 0.0
+                    abs_prec = tp_un / (tp_un + fp_ans) if (tp_un + fp_ans) > 0 else 1.0
+                    ans_rec = (len(af) - fp_ans) / len(af) if af else 1.0
+                    fold_stats.append({
+                        "fold": f,
+                        "abstention_recall": round(abs_rec, 4),
+                        "abstention_precision": round(abs_prec, 4),
+                        "answerable_recall": round(ans_rec, 4),
+                    })
+                return {
+                    "latency_total_p50_ms": round(float(np.percentile(tots, 50)), 2) if tots else 0.0,
+                    "latency_total_p95_ms": round(float(np.percentile(tots, 95)), 2) if tots else 0.0,
+                    "latency_rerank_p50_ms": round(float(np.percentile(rr_lats, 50)), 2) if rr_lats else 0.0,
+                    "dev_5fold_cv": {
+                        "note": "dev-only stratified 5-fold CV (holdout n=0 pending user review of agent_drafted items)",
+                        "folds": fold_stats,
+                        "mean_abstention_recall": round(float(np.mean([x["abstention_recall"] for x in fold_stats])), 4),
+                        "std_abstention_recall": round(float(np.std([x["abstention_recall"] for x in fold_stats])), 4),
+                        "mean_abstention_precision": round(float(np.mean([x["abstention_precision"] for x in fold_stats])), 4),
+                        "mean_answerable_recall": round(float(np.mean([x["answerable_recall"] for x in fold_stats])), 4),
+                    },
+                }
+
+            extra_meta["before_legacy_stats"] = _lat_and_cv(run_a.id)
+            extra_meta["after_calibrated_stats"] = _lat_and_cv(run_b.id)
+            print(f"[H2 A/B] Completed 96-item Run {run_a.id} (legacy) & Run {run_b.id} (calibrated)")
         else:
             # Run 1: Unchanged pipeline, retrieval + router + structured fast-path (0 LLM calls)
             var_ret = {"strategy": "auto", "top_k": 5, "use_rerank": False, "cache_threshold": 0.96}
@@ -296,7 +407,8 @@ def main() -> int:
 
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        prefix = "h1_condense_ab" if args.phase == "h1_ab" else "h0_baseline"
+        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab"}
+        prefix = prefix_map.get(args.phase, "h0_baseline")
         (out_dir / f"{prefix}_scorecard.md").write_text(scorecard_md, encoding="utf-8")
         payload = {
             "suite": {
@@ -309,6 +421,7 @@ def main() -> int:
             },
             "run_ids": run_ids,
             "reports": reports,
+            "extra": extra_meta,
             "trace_samples": trace_samples,
         }
         (out_dir / f"{prefix}_report.json").write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")

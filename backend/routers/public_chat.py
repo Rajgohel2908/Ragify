@@ -424,7 +424,8 @@ def chat_endpoint(
     return {
         "query_id": result.get("query_id"),
         "trace_id": result.get("trace_id"),
-        "answer": result.get("answer"),
+        "answer": result.get("answer") or result.get("insufficient_evidence_reason"),
+        "insufficient_evidence_reason": result.get("insufficient_evidence_reason"),
         "citations": result.get("citations", []),
         "claim_grounding": result.get("claim_grounding", []),
         "status": result.get("status"),
@@ -602,7 +603,8 @@ def hosted_chat_endpoint(
     return {
         "query_id": result.get("query_id"),
         "trace_id": result.get("trace_id"),
-        "answer": result.get("answer"),
+        "answer": result.get("answer") or result.get("insufficient_evidence_reason"),
+        "insufficient_evidence_reason": result.get("insufficient_evidence_reason"),
         "citations": result.get("citations", []),
         "claim_grounding": result.get("claim_grounding", []),
         "status": result.get("status"),

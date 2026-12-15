@@ -398,7 +398,7 @@ def send_thread_message(
                 question=user_text,
                 source_ids=source_ids,
                 top_k=config.TOP_K,
-                min_score=config.MIN_SCORE,
+                min_score=None,
                 strategy="auto",
                 scope=scope,
                 history=history_turns,
@@ -411,11 +411,13 @@ def send_thread_message(
             ans_status = final_res.get("status", "answered")
             ans_text = final_res.get("answer")
             if not ans_text:
-                ans_text = (
-                    "I couldn't find enough grounded evidence in the selected documents to answer that accurately."
-                    if ans_status == "insufficient_evidence"
-                    else "I encountered an error generating an answer. Please try again."
-                )
+                if ans_status == "insufficient_evidence":
+                    detail = final_res.get("insufficient_evidence_reason") or (final_res.get("evidence") or {}).get("message")
+                    ans_text = detail or (
+                        "I couldn't find enough grounded evidence in the selected documents to answer that accurately."
+                    )
+                else:
+                    ans_text = "I encountered an error generating an answer. Please try again."
             citations = safe_json(final_res.get("citations") or [])
             assistant_msg = ChatMessage(
                 thread_id=thread.id,
@@ -461,7 +463,7 @@ def send_thread_message(
         question=user_text,
         source_ids=source_ids,
         top_k=config.TOP_K,
-        min_score=config.MIN_SCORE,
+        min_score=None,
         strategy="auto",
         scope=scope,
         history=history_turns,
@@ -471,7 +473,8 @@ def send_thread_message(
     ans_text = result.get("answer")
     if not ans_text:
         if ans_status == "insufficient_evidence":
-            ans_text = (
+            detail = result.get("insufficient_evidence_reason") or (result.get("evidence") or {}).get("message")
+            ans_text = detail or (
                 "I couldn't find enough grounded evidence in the selected documents to answer that accurately. "
                 "Try rephrasing your question, switching to **All Workspace Documents**, or uploading a file covering this topic."
             )

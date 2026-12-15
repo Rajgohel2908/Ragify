@@ -963,8 +963,10 @@ def execute_eval_run(
         else None
     )
     from generation.condense import condense_query, resolve_condense_config
+    from retrieval.gate import resolve_gate_config
     from routing.features import FilterValueMatch
     eval_condense_cfg = resolve_condense_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_gate_cfg = resolve_gate_config(pipeline_cfg=p_cfg_obj, variant=var)
 
     try:
         for idx, item in enumerate(items, start=1):
@@ -1117,24 +1119,25 @@ def execute_eval_run(
                 actual_status = "unsupported_route"
                 actual_answer = None
 
-            # 2. Retrieval Pipeline Execution (Depth 20)
+            # 2. Retrieval Pipeline Execution (Depth 20 eval pool from candidates_n fused/reranked)
             if actual_answer is None and item.item_type != "structured":
                 if strategy == "auto":
-                    actual_strategy = "hybrid_rerank" if var.get("use_rerank") else "dense"
+                    if eval_gate_cfg.rerank_all_routes or var.get("use_rerank"):
+                        actual_strategy = "hybrid_rerank"
+                    else:
+                        actual_strategy = var.get("strategy_default", "hybrid" if eval_gate_cfg.mode == "calibrated" else "dense")
                 else:
                     actual_strategy = strategy
 
-                min_score = var.get("min_score")
+                explicit_min_score = var.get("min_score")
                 raw_filters = var.get("filters")
                 if pipeline_config_id:
                     p_cfg = db.query(PipelineConfig).filter(PipelineConfig.id == pipeline_config_id).first()
                     if p_cfg and p_cfg.spec:
-                        if min_score is None and "min_score" in p_cfg.spec:
-                            min_score = float(p_cfg.spec["min_score"])
+                        if explicit_min_score is None and "min_score" in p_cfg.spec:
+                            explicit_min_score = float(p_cfg.spec["min_score"])
                         if raw_filters is None and p_cfg.spec.get("filters_default"):
                             raw_filters = p_cfg.spec["filters_default"]
-                if min_score is None:
-                    min_score = config.MIN_SCORE
                 eval_filters = RetrievalFilters(**raw_filters) if isinstance(raw_filters, dict) else None
 
                 chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
@@ -1146,10 +1149,12 @@ def execute_eval_run(
                     strategy=actual_strategy,
                     filters=eval_filters,
                     top_k=20,  # Always fetch depth 20
-                    candidates_n=max(20, config.CANDIDATES_N),
-                    min_score=min_score,
-                    min_bm25=config.MIN_BM25,
-                    min_rerank=config.MIN_RERANK,
+                    candidates_n=var.get("candidates_n", eval_gate_cfg.candidates_n),
+                    min_score=explicit_min_score,
+                    min_bm25=var.get("min_bm25"),
+                    min_rerank=var.get("min_rerank"),
+                    gate_config=eval_gate_cfg,
+                    reranker_model=eval_gate_cfg.reranker_model,
                 )
 
                 latency_ms = stage_latencies
@@ -1198,6 +1203,11 @@ def execute_eval_run(
                             all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
                             if cit_res["invalid_citations"]:
                                 actual_status = "unverified"
+                            if evidence.get("decision") == "weak_evidence":
+                                from generation.answer import verify_answer_claims
+                                cg = verify_answer_claims(actual_answer or "", top_chunks)
+                                if not cg or any(not c.get("supported", False) for c in cg) or not citations:
+                                    actual_status = "unverified"
                         except Exception as e:
                             actual_status = "failed"
                             actual_answer = f"LLM error: {str(e)}"

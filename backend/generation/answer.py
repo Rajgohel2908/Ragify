@@ -44,6 +44,7 @@ from generation.traces import (
     new_trace_id,
     record_query_trace,
 )
+from retrieval.gate import GateConfig, resolve_gate_config
 
 logger = logging.getLogger(__name__)
 
@@ -398,6 +399,7 @@ def execute_query(
     model_name: Optional[str] = None,
     condense_llm_client: Optional[LLMClient] = None,
     condense_config: Optional[CondenseConfig] = None,
+    gate_config: Optional[GateConfig] = None,
 ) -> Dict[str, Any]:
     """
     Execute full RAG pipeline or structured computed path for a user question:
@@ -445,6 +447,9 @@ def execute_query(
     threshold = min_score if min_score is not None else config.MIN_SCORE
     th_bm25 = min_bm25 if min_bm25 is not None else config.MIN_BM25
     th_rerank = min_rerank if min_rerank is not None else config.MIN_RERANK
+    gate_cfg = resolve_gate_config(pipeline_cfg=pipeline_cfg, explicit=gate_config)
+    if candidates_n is None and pipeline_cfg is None:
+        cand_n = gate_cfg.candidates_n
 
     route_decision = None
     route_name = None
@@ -848,7 +853,12 @@ def execute_query(
 
             # Non-structured routes (or fallback)
             if route_name != "rag" or "redirected_from_structured" not in route_info_dict:
-                if decision.route in ("semantic", "exact") and pipeline_cfg:
+                if gate_cfg.rerank_all_routes and getattr(decision, "strategy", None) in ("hybrid", "hybrid_rerank"):
+                    if pipeline_cfg and "strategy_default" in (pipeline_cfg.spec or {}) and not pipeline_cfg.spec.get("use_rerank", True):
+                        strategy = pipeline_cfg.spec.get("strategy_default", "hybrid")
+                    else:
+                        strategy = "hybrid_rerank" if cross_encoder_ok else "hybrid"
+                elif decision.route in ("semantic", "exact") and pipeline_cfg:
                     strategy = pipeline_cfg.spec.get("strategy_default", "hybrid")
                 elif decision.route == "complex" and pipeline_cfg:
                     strategy = "hybrid_rerank" if pipeline_cfg.spec.get("use_rerank", False) else "hybrid"
@@ -856,7 +866,7 @@ def execute_query(
                     strategy = decision.strategy
                 route_decision = decision
                 route_name = decision.route
-                route_info_dict = {"decision": decision.model_dump()}
+                route_info_dict = {"decision": decision.model_dump(), "executed_strategy": strategy}
                 answer_type = "generated"
 
     embedder = embedder or get_embedder()
@@ -991,14 +1001,16 @@ def execute_query(
             filters=filters,
             top_k=k,
             candidates_n=cand_n,
-            min_score=threshold,
-            min_bm25=th_bm25,
-            min_rerank=th_rerank,
+            min_score=min_score,
+            min_bm25=min_bm25,
+            min_rerank=min_rerank,
             embedder=embedder,
             lexical_retriever=lexical_retriever,
             reranker=reranker,
             index_run_ids=cfg_index_runs,
             scope=scope,
+            gate_config=gate_cfg,
+            reranker_model=gate_cfg.reranker_model,
         )
         if not evidence.get("passed"):
             retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
@@ -1010,14 +1022,16 @@ def execute_query(
                 filters=filters,
                 top_k=k,
                 candidates_n=cand_n,
-                min_score=threshold,
-                min_bm25=th_bm25,
-                min_rerank=th_rerank,
+                min_score=min_score,
+                min_bm25=min_bm25,
+                min_rerank=min_rerank,
                 embedder=embedder,
                 lexical_retriever=lexical_retriever,
                 reranker=reranker,
                 index_run_ids=cfg_index_runs,
                 scope=scope,
+                gate_config=gate_cfg,
+                reranker_model=gate_cfg.reranker_model,
             )
     else:
         retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
@@ -1029,14 +1043,16 @@ def execute_query(
             filters=filters,
             top_k=k,
             candidates_n=cand_n,
-            min_score=threshold,
-            min_bm25=th_bm25,
-            min_rerank=th_rerank,
+            min_score=min_score,
+            min_bm25=min_bm25,
+            min_rerank=min_rerank,
             embedder=embedder,
             lexical_retriever=lexical_retriever,
             reranker=reranker,
             index_run_ids=cfg_index_runs,
             scope=scope,
+            gate_config=gate_cfg,
+            reranker_model=gate_cfg.reranker_model,
         )
 
     retrieved_summary = [
@@ -1141,6 +1157,7 @@ def execute_query(
             "trace_id": trace_id,
             "status": status,
             "answer": answer,
+            "insufficient_evidence_reason": evidence.get("message"),
             "answer_type": answer_type,
             "citations": citations,
             "invalid_citations": invalid_citations,
@@ -1176,19 +1193,22 @@ def execute_query(
 
     # 3. Select chunks to build prompt
     prompt_chunks = []
+    eff_dense_min = min_score if min_score is not None else gate_cfg.dense_fail
+    eff_bm25_min = min_bm25 if min_bm25 is not None else gate_cfg.min_bm25
+    eff_rerank_min = min_rerank if min_rerank is not None else gate_cfg.rerank_fail
     for c in retrieved_chunks:
         sig = c.get("signals", {})
         include = False
         if strategy == "dense":
-            include = (c["score"] >= threshold)
+            include = (c["score"] >= eff_dense_min)
         elif strategy == "lexical":
-            include = (c["score"] >= th_bm25)
+            include = (c["score"] >= eff_bm25_min)
         elif strategy == "hybrid":
             dense_s = sig.get("dense_score")
             lex_s = sig.get("lexical_score")
-            include = ((dense_s is not None and dense_s >= threshold) or (lex_s is not None and lex_s >= th_bm25))
+            include = ((dense_s is not None and dense_s >= eff_dense_min) or (lex_s is not None and lex_s >= eff_bm25_min))
         elif strategy == "hybrid_rerank":
-            include = (c["score"] >= th_rerank)
+            include = (c["score"] >= eff_rerank_min)
 
         if include:
             c["used_in_prompt"] = True
@@ -1213,6 +1233,7 @@ def execute_query(
     raw_answer = None
     answer = None
     status = "answered"
+    uncertainty_note = None
     valid_citations = []
     invalid_citations = []
     valid_ids = set()
@@ -1241,7 +1262,28 @@ def execute_query(
         claim_grounding = verify_answer_claims(answer or "", prompt_chunks)
         route_info_dict["claim_grounding"] = claim_grounding
 
-        if status == "answered" and not is_mock and cache_allowed_for_history and (filters is None or filters.is_empty()):
+        gate_decision_label = evidence.get("decision") or ("pass" if evidence.get("passed", True) else "insufficient_evidence")
+        uncertainty_note = None
+        if gate_decision_label == "weak_evidence":
+            route_info_dict["strict_verification"] = True
+            # Strict verification on weak evidence: every sentence claim must be grounded
+            if not claim_grounding or any(not cg.get("supported", False) for cg in claim_grounding):
+                status = "unverified"
+                route_info_dict["strict_verification_failed"] = True
+            uncertainty_note = (
+                "Note (Weak Evidence): Available sources only partially match this question; "
+                "verify details against the cited excerpts."
+            )
+            if answer:
+                answer = f"> **{uncertainty_note}**\n\n{answer}"
+
+        if (
+            status == "answered"
+            and gate_decision_label != "weak_evidence"
+            and not is_mock
+            and cache_allowed_for_history
+            and (filters is None or filters.is_empty())
+        ):
             _store_semantic_cache(
                 db=db,
                 tenant_id=q_tenant_id,
@@ -1331,7 +1373,7 @@ def execute_query(
         cache_decision=trace_cache_decision,
         retrieved_chunks=extract_retrieved_chunk_traces(retrieved_chunks),
         gate_inputs=evidence,
-        gate_decision="pass",
+        gate_decision=evidence.get("decision") or "pass",
         enrichment_chunk_ids=_collect_enrichment_ids(prompt_chunks),
         final_prompt_chunk_ids=[c["chunk_id"] for c in prompt_chunks if c.get("chunk_id") is not None],
         model_name=getattr(llm, "model_name", config.GEMINI_MODEL),
@@ -1360,6 +1402,7 @@ def execute_query(
         "trace_id": trace_id,
         "status": status,
         "answer": answer,
+        "uncertainty_note": uncertainty_note,
         "answer_type": answer_type,
         "citations": valid_citations,
         "invalid_citations": invalid_citations,
@@ -1551,6 +1594,8 @@ def execute_query_stream(
     embedder: Optional[Embedder] = None,
     condense_llm_client: Optional[LLMClient] = None,
     condense_config: Optional[CondenseConfig] = None,
+    gate_config: Optional[GateConfig] = None,
+    reranker: Optional[Any] = None,
 ) -> Iterator[Dict[str, Any]]:
     """
     Stream RAG tokens via llm.generate_stream() for SSE endpoints.
@@ -1568,6 +1613,7 @@ def execute_query_stream(
     llm = llm_client or get_llm_client(model_name=model_name)
 
     condense_cfg = resolve_condense_config(explicit=condense_config)
+    gate_cfg = resolve_gate_config(explicit=gate_config)
     stream_ctx = build_schema_context(db=db, source_ids=source_ids) if (strategy == "auto" or (condense_cfg.enabled and history)) else None
     condense_res = condense_query(
         question,
@@ -1591,31 +1637,42 @@ def execute_query_stream(
             carried_entity_filters=carried_filter_objs if condense_cfg.enabled else None,
             carried_identifiers=carried_id_list if condense_cfg.enabled else None,
         )
-        decision = decide_route(feats, availability={"cross_encoder_available": True})
+        cross_ok = True
+        try:
+            from retrieval.rerank import get_reranker
+            _sr = reranker or get_reranker(model_name=gate_cfg.reranker_model)
+            cross_ok = (_sr is not None) and getattr(_sr, "is_neural_reranker", True)
+        except Exception:
+            cross_ok = False
+        decision = decide_route(feats, availability={"cross_encoder_available": cross_ok})
         if decision.route == "structured":
             res = execute_query(
-                db=db, question=question, source_ids=source_ids, top_k=k, min_score=threshold,
+                db=db, question=question, source_ids=source_ids, top_k=k, min_score=min_score,
                 strategy=strategy, scope=scope, assistant_guidelines=assistant_guidelines,
                 history=history, model_name=model_name, llm_client=llm, embedder=embedder,
                 condense_llm_client=condense_llm_client, condense_config=condense_config,
+                gate_config=gate_config, reranker=reranker,
             )
             if res.get("answer"):
                 yield {"type": "delta", "delta": res["answer"]}
             yield {"type": "done", "result": res}
             return
-        strategy = decision.strategy
+        strategy = "hybrid_rerank" if (gate_cfg.rerank_all_routes and cross_ok) else decision.strategy
 
     search_question = effective_question if condense_cfg.enabled else contextualize_search_query(question, history)
     retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
         db=db, question=search_question, source_ids=source_ids, strategy=strategy,
-        top_k=k, min_score=threshold, embedder=embedder, scope=scope,
+        top_k=k, candidates_n=gate_cfg.candidates_n, min_score=min_score,
+        embedder=embedder, reranker=reranker, scope=scope, gate_config=gate_cfg, reranker_model=gate_cfg.reranker_model,
     )
 
     if not evidence.get("passed", False):
         res = execute_query(
-            db=db, question=question, source_ids=source_ids, top_k=k, min_score=threshold,
+            db=db, question=question, source_ids=source_ids, top_k=k, min_score=min_score,
             strategy=strategy, scope=scope, assistant_guidelines=assistant_guidelines,
             history=history, model_name=model_name, llm_client=llm, embedder=embedder,
+            condense_llm_client=condense_llm_client, condense_config=condense_config,
+            gate_config=gate_config, reranker=reranker,
         )
         yield {"type": "done", "result": res}
         return
@@ -1649,10 +1706,21 @@ def execute_query_stream(
         answer = raw_answer
         status = "unverified" if (not valid_citations or invalid_citations) else "answered"
         claim_grounding = verify_answer_claims(answer, prompt_chunks)
+        uncertainty_note = None
+        if evidence.get("decision") == "weak_evidence":
+            if not claim_grounding or any(not cg.get("supported", False) for cg in claim_grounding):
+                status = "unverified"
+            uncertainty_note = (
+                "Note (Weak Evidence): Available sources only partially match this question; "
+                "verify details against the cited excerpts."
+            )
+            if answer:
+                answer = f"> **{uncertainty_note}**\n\n{answer}"
     except LLMError as e:
         logger.error("Streaming LLM call failed: %s", e)
         status = "llm_error"
         answer = None
+        uncertainty_note = None
 
     gen_ms = round((time.perf_counter() - t_gen_start) * 1000, 2)
     t_total = round((time.perf_counter() - t_start) * 1000, 2)
@@ -1716,7 +1784,7 @@ def execute_query_stream(
         cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "streaming"},
         retrieved_chunks=extract_retrieved_chunk_traces(retrieved_chunks),
         gate_inputs=evidence,
-        gate_decision="pass",
+        gate_decision=evidence.get("decision") or "pass",
         enrichment_chunk_ids=_collect_enrichment_ids(prompt_chunks),
         final_prompt_chunk_ids=[c["chunk_id"] for c in prompt_chunks if c.get("chunk_id") is not None],
         model_name=getattr(llm, "model_name", config.GEMINI_MODEL),
@@ -1747,6 +1815,8 @@ def execute_query_stream(
             "trace_id": trace_id,
             "status": status,
             "answer": answer,
+            "uncertainty_note": uncertainty_note,
+            "evidence": evidence,
             "answer_type": "generated",
             "citations": valid_citations,
             "invalid_citations": invalid_citations,

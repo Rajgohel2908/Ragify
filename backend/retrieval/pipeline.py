@@ -31,6 +31,7 @@ from indexing.embedder import Embedder, get_embedder
 from retrieval.dense import retrieve_dense, resolve_index_run_ids
 from retrieval.lexical import LexicalRetriever, get_lexical_retriever
 from retrieval.rerank import Reranker, get_reranker
+from retrieval.gate import GateConfig, evaluate_calibrated_gate
 from retrieval.fusion import reciprocal_rank_fusion
 from retrieval.filters import RetrievalFilters, resolve_allowed_chunk_ids
 
@@ -43,17 +44,35 @@ def evaluate_evidence_gate(
     min_score: float,
     min_bm25: float,
     min_rerank: float,
+    *,
+    question: Optional[str] = None,
+    gate_config: Optional[GateConfig] = None,
+    min_score_explicit: Optional[float] = None,
+    min_bm25_explicit: Optional[float] = None,
+    min_rerank_explicit: Optional[float] = None,
+    searched_sources: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Evaluate explicit, per-strategy evidence gate:
-    - dense: best cosine >= MIN_SCORE
-    - lexical: best bm25 >= MIN_BM25
-    - hybrid: best dense cosine >= MIN_SCORE OR best bm25 >= MIN_BM25 (reports which passed)
-    - hybrid_rerank: best rerank score >= MIN_RERANK
+    - When gate_config has mode='calibrated': non-rank calibrated 3-tier gate (`pass` | `weak_evidence` | `insufficient_evidence`).
+    - When gate_config is None or mode='legacy': legacy single-threshold per strategy.
     """
+    if gate_config is not None and gate_config.mode == "calibrated":
+        return evaluate_calibrated_gate(
+            strategy=strategy,
+            candidates=candidates,
+            question=question,
+            cfg=gate_config,
+            min_score_override=min_score_explicit,
+            min_bm25_override=min_bm25_explicit,
+            min_rerank_override=min_rerank_explicit,
+            searched_sources=searched_sources,
+        )
+
     if not candidates:
         return {
             "passed": False,
+            "decision": "insufficient_evidence",
             "strategy": strategy,
             "signal": "none",
             "values": {},
@@ -69,6 +88,7 @@ def evaluate_evidence_gate(
         passed = bool(best_cosine >= min_score)
         return {
             "passed": passed,
+            "decision": "pass" if passed else "insufficient_evidence",
             "strategy": strategy,
             "signal": "cosine" if passed else "none",
             "values": {"cosine": best_cosine},
@@ -80,6 +100,7 @@ def evaluate_evidence_gate(
         passed = bool(best_bm25 >= min_bm25)
         return {
             "passed": passed,
+            "decision": "pass" if passed else "insufficient_evidence",
             "strategy": strategy,
             "signal": "bm25" if passed else "none",
             "values": {"bm25": best_bm25},
@@ -128,6 +149,7 @@ def evaluate_evidence_gate(
 
         return {
             "passed": passed,
+            "decision": "pass" if passed else "insufficient_evidence",
             "strategy": strategy,
             "signal": sig,
             "values": {"dense_cosine": best_dense, "bm25": best_bm25},
@@ -143,6 +165,7 @@ def evaluate_evidence_gate(
         passed = bool(best_rerank >= min_rerank)
         return {
             "passed": passed,
+            "decision": "pass" if passed else "insufficient_evidence",
             "strategy": strategy,
             "signal": "rerank" if passed else "none",
             "values": {"rerank": best_rerank},
@@ -170,6 +193,8 @@ def execute_pipeline(
     reranker: Optional[Reranker] = None,
     index_run_ids: Optional[List[int]] = None,
     scope: Optional[Any] = None,
+    gate_config: Optional[GateConfig] = None,
+    reranker_model: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, float], List[int]]:
     """
     Execute end-to-end multi-strategy retrieval pipeline.
@@ -182,10 +207,20 @@ def execute_pipeline(
         raise ValueError(f"Invalid strategy '{strategy}'. Must be one of {valid_strategies}.")
 
     k = top_k if top_k is not None else config.TOP_K
-    n = candidates_n if candidates_n is not None else config.CANDIDATES_N
+    n = candidates_n if candidates_n is not None else (gate_config.candidates_n if gate_config else config.CANDIDATES_N)
     th_score = min_score if min_score is not None else config.MIN_SCORE
     th_bm25 = min_bm25 if min_bm25 is not None else config.MIN_BM25
     th_rerank = min_rerank if min_rerank is not None else config.MIN_RERANK
+    active_reranker_model = reranker_model or (gate_config.reranker_model if gate_config else None)
+
+    searched_source_names: List[str] = []
+    if db is not None and source_ids:
+        try:
+            from db import Source
+            s_rows = db.query(Source.name).filter(Source.id.in_(source_ids)).all()
+            searched_source_names = [str(r[0]) for r in s_rows if r and r[0]]
+        except Exception:
+            searched_source_names = []
 
     t_pipeline_start = time.perf_counter()
     latency_ms = {
@@ -363,7 +398,7 @@ def execute_pipeline(
                 candidates.append(candidate)
 
         else:  # hybrid_rerank
-            rerank_engine = reranker or get_reranker()
+            rerank_engine = reranker or get_reranker(model_name=active_reranker_model)
             if not getattr(rerank_engine, "is_neural_reranker", True):
                 # PassThroughReranker has no neural cross-encoder; fall back cleanly to RRF hybrid
                 strategy = "hybrid"
@@ -387,7 +422,7 @@ def execute_pipeline(
                     candidate["signals"] = signals
                     candidates.append(candidate)
             else:
-                top_candidates_for_rerank = fused[:config.RERANK_TOP_N]
+                top_candidates_for_rerank = fused[:max(n, config.RERANK_TOP_N)]
 
                 t0 = time.perf_counter()
                 reranked = rerank_engine.rerank(query=question, chunks=top_candidates_for_rerank)
@@ -420,6 +455,12 @@ def execute_pipeline(
         min_score=th_score,
         min_bm25=th_bm25,
         min_rerank=th_rerank,
+        question=question,
+        gate_config=gate_config,
+        min_score_explicit=min_score,
+        min_bm25_explicit=min_bm25,
+        min_rerank_explicit=min_rerank,
+        searched_sources=searched_source_names,
     )
 
     return candidates, evidence, latency_ms, run_ids
