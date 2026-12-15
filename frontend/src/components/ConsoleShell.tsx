@@ -25,6 +25,7 @@ import {
   BookOpen,
   Code2,
   BarChart3,
+  Target,
 } from "lucide-react";
 import { getMe, logout, logoutAll, AuthMeResponse } from "@/lib/auth";
 
@@ -42,6 +43,8 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
     if (
       pathname?.startsWith("/console/connectors") ||
       pathname?.startsWith("/console/keys") ||
+      pathname?.startsWith("/evaluation") ||
+      pathname?.startsWith("/doctor") ||
       pathname?.startsWith("/docs")
     ) {
       setDevToolsOpen(true);
@@ -100,6 +103,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
   ];
 
   const devNavItems = [
+    { href: "/evaluation", label: "Test & Fix Accuracy", icon: Target },
     { href: "/console/connectors", label: "Database Connectors", icon: Link2 },
     { href: "/console/keys", label: "API Keys", icon: Key },
     { href: "/docs", label: "Documentation", icon: BookOpen },
@@ -183,6 +187,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
                   const Icon = item.icon;
                   const active =
                     pathname === item.href ||
+                    (item.href === "/evaluation" && pathname?.startsWith("/doctor")) ||
                     (item.href !== "/console" && pathname?.startsWith(item.href));
                   return (
                     <Link
