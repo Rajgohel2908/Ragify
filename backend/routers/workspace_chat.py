@@ -26,6 +26,7 @@ from auth.dependencies import get_current_auth, AuthContext
 from auth.scope import Scope
 from generation.answer import execute_query, execute_query_stream
 from routers.public_chat import detect_conversational_intent
+from generation.traces import record_query_trace
 
 router = APIRouter(prefix="/workspace-chat", tags=["workspace-chat"])
 
@@ -302,7 +303,21 @@ def send_thread_message(
         db.commit()
         db.refresh(user_msg)
         db.refresh(assistant_msg)
+        trace_id = record_query_trace(
+            db=db,
+            tenant_id=auth.tenant_id,
+            raw_query=user_text,
+            history=history_turns,
+            route="greeting_fastpath",
+            route_reason="conversational_intent_greeting",
+            cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "greeting_fastpath"},
+            gate_decision="not_applicable",
+            raw_llm_output=greeting_reply,
+            final_status="answered",
+            latency_ms={"total": 1.0},
+        )
         return {
+            "trace_id": trace_id,
             "thread_title": thread.title,
             "user_message": {
                 "id": user_msg.id,
@@ -316,6 +331,7 @@ def send_thread_message(
                 "content": assistant_msg.content,
                 "citations": [],
                 "status": "answered",
+                "trace_id": trace_id,
                 "created_at": assistant_msg.created_at.isoformat(),
             },
         }
@@ -341,7 +357,20 @@ def send_thread_message(
         db.commit()
         db.refresh(user_msg)
         db.refresh(assistant_msg)
+        trace_id = record_query_trace(
+            db=db,
+            tenant_id=auth.tenant_id,
+            raw_query=user_text,
+            history=history_turns,
+            route="empty_scope",
+            route_reason="no_sources_in_scope",
+            cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "empty_scope"},
+            gate_decision="insufficient_evidence",
+            final_status="insufficient_evidence",
+            latency_ms={"total": 1.0},
+        )
         return {
+            "trace_id": trace_id,
             "thread_title": thread.title,
             "user_message": {
                 "id": user_msg.id,
@@ -355,6 +384,7 @@ def send_thread_message(
                 "content": assistant_msg.content,
                 "citations": [],
                 "status": "insufficient_evidence",
+                "trace_id": trace_id,
                 "created_at": assistant_msg.created_at.isoformat(),
             },
         }
@@ -401,6 +431,7 @@ def send_thread_message(
             db.refresh(user_msg)
             db.refresh(assistant_msg)
             payload = {
+                "trace_id": final_res.get("trace_id"),
                 "thread_title": thread.title,
                 "user_message": {
                     "id": user_msg.id,
@@ -415,6 +446,7 @@ def send_thread_message(
                     "citations": citations,
                     "claim_grounding": final_res.get("claim_grounding", []),
                     "query_id": final_res.get("query_id"),
+                    "trace_id": final_res.get("trace_id"),
                     "status": ans_status,
                     "created_at": assistant_msg.created_at.isoformat(),
                 },
@@ -463,6 +495,7 @@ def send_thread_message(
     db.refresh(assistant_msg)
 
     return {
+        "trace_id": result.get("trace_id"),
         "thread_title": thread.title,
         "user_message": {
             "id": user_msg.id,
@@ -476,6 +509,7 @@ def send_thread_message(
             "content": assistant_msg.content,
             "citations": assistant_msg.citations or [],
             "status": assistant_msg.status,
+            "trace_id": result.get("trace_id"),
             "created_at": assistant_msg.created_at.isoformat(),
         },
     }

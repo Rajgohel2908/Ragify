@@ -955,6 +955,8 @@ def execute_eval_run(
             active_judge = FakeJudgeClient(budget_tracker=budget_tracker)
 
     completed_count = 0
+    cache_attack_pairs: Dict[str, List[float]] = {}
+    cache_attack_embedder = None
 
     try:
         for idx, item in enumerate(items, start=1):
@@ -1024,7 +1026,8 @@ def execute_eval_run(
 
                             sv = (
                                 db.query(SourceVersion)
-                                .filter(SourceVersion.source_id == r_feats.target_source_id, SourceVersion.is_current.is_(True))
+                                .filter(SourceVersion.source_id == r_feats.target_source_id)
+                                .order_by(SourceVersion.version_no.desc())
                                 .first()
                             )
                             version_no = sv.version_no if sv else 1
@@ -1148,6 +1151,24 @@ def execute_eval_run(
             t_total = time.perf_counter() - t0
             latency_ms["total"] = round(t_total * 1000, 2)
 
+            # Cache-attack false-hit probe on paired near-duplicate items (observational measurement of active semantic cache threshold)
+            cache_attack_false_hit: Optional[float] = None
+            item_tags = [str(t) for t in (item.tags or [])]
+            if "cat:cache_attack" in item_tags:
+                pair_tag = next((t for t in item_tags if t.startswith("pair:")), None)
+                if pair_tag:
+                    if cache_attack_embedder is None:
+                        from indexing.embedder import get_embedder
+                        cache_attack_embedder = get_embedder()
+                    q_vec_probe = cache_attack_embedder.embed_query(item.question.strip())
+                    if pair_tag not in cache_attack_pairs:
+                        cache_attack_pairs[pair_tag] = q_vec_probe
+                    else:
+                        prev_vec = cache_attack_pairs[pair_tag]
+                        dot = sum(float(a) * float(b) for a, b in zip(prev_vec, q_vec_probe))
+                        cache_threshold = float(var.get("cache_threshold", 0.96))
+                        cache_attack_false_hit = 1.0 if dot >= cache_threshold else 0.0
+
             # Compute deterministic metrics
             item_metrics = compute_item_metrics(
                 item_type=item.item_type,
@@ -1164,6 +1185,8 @@ def execute_eval_run(
                 llm_calls=item_llm_calls,
                 structured_path_ran=structured_path_ran,
                 predicted_route=predicted_route,
+                reference_answer=item.reference_answer,
+                cache_attack_false_hit=cache_attack_false_hit,
             )
 
             # 4. Optional LLM Judge
@@ -1175,6 +1198,8 @@ def execute_eval_run(
                 rel_res = active_judge.evaluate_answer_relevance(
                     item.question, actual_answer
                 )
+                if "faithfulness" in item_metrics:
+                    item_metrics["deterministic_faithfulness"] = item_metrics["faithfulness"]
                 item_metrics["faithfulness"] = faith_res.get("score", 0.0)
                 item_metrics["answer_relevance"] = rel_res.get("score", 0.0)
                 item_judge_calls += 2
@@ -1328,8 +1353,11 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
         "context_precision_tokens@1", "context_precision_tokens@3", "context_precision_tokens@5", "context_precision_tokens@10",
         "ndcg@1", "ndcg@3", "ndcg@5", "ndcg@10", "mrr",
         "refusal_correct", "gate_pass_unanswerable", "unsafe_answer", "false_refusal",
+        "abstention_precision", "abstention_recall",
         "value_match", "route_accuracy",
-        "fact_recall", "answer_correct_strict", "citation_precision", "citation_recall", "invalid_citation_rate",
+        "fact_recall", "answer_correct_strict", "answer_correctness",
+        "citation_precision", "citation_recall", "invalid_citation_rate",
+        "unsupported_number_rate", "cache_false_hit_rate",
         "faithfulness", "answer_relevance",
     ]
 
@@ -1366,10 +1394,18 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
                     reason = "no_structured_items"
                 else:
                     reason = "router_bypassed"
-            elif k in ("fact_recall", "answer_correct_strict", "citation_precision", "citation_recall", "invalid_citation_rate"):
+            elif k in ("fact_recall", "answer_correct_strict", "citation_precision", "citation_recall", "invalid_citation_rate", "unsupported_number_rate"):
                 reason = "retrieval_only" if not run.generate else "no_answers_generated"
+            elif k == "answer_correctness":
+                reason = "retrieval_only" if not run.generate else "no_gold_answers"
+            elif k == "abstention_precision":
+                reason = "no_abstentions"
+            elif k == "abstention_recall":
+                reason = "no_unanswerable_items"
+            elif k == "cache_false_hit_rate":
+                reason = "no_cache_attack_items"
             elif k in ("faithfulness", "answer_relevance"):
-                reason = "judge_disabled" if not run.judge else "no_answers_to_judge"
+                reason = "retrieval_only" if not run.generate else ("judge_disabled" if not run.judge else "no_answers_to_judge")
             elif k in ("refusal_correct", "gate_pass_unanswerable", "unsafe_answer"):
                 reason = "no_unanswerable_items"
             elif k.startswith("recall") or k.startswith("precision") or k.startswith("hit") or k == "mrr" or k.startswith("ndcg") or k == "false_refusal":
@@ -1447,6 +1483,47 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
                     "reason": "no_metrics_in_slice",
                 }
         slices[rt] = {"n": len(rt_results), "slice_size": len(rt_results), "metrics": rt_metrics}
+
+    # Category slice breakdown from tags ("cat:<name>") with 95% bootstrap CIs
+    category_slices: Dict[str, Dict[str, Any]] = {}
+    items_by_id = {it.id: it for it in items}
+    cat_groups: Dict[str, List[EvalResult]] = {}
+    for r in results:
+        it = items_by_id.get(r.item_id)
+        if not it:
+            continue
+        for tg in (it.tags or []):
+            tgs = str(tg)
+            if tgs.startswith("cat:"):
+                cat_name = tgs[4:]
+                cat_groups.setdefault(cat_name, []).append(r)
+
+    cat_metric_keys = (
+        "hit@5", "recall@5", "precision@5", "mrr", "route_accuracy",
+        "abstention_recall", "abstention_precision", "faithfulness",
+        "answer_correctness", "unsupported_number_rate", "cache_false_hit_rate",
+        "value_match",
+    )
+    for cat_name in sorted(cat_groups.keys()):
+        cat_res = cat_groups[cat_name]
+        cat_metrics: Dict[str, Any] = {}
+        for k in cat_metric_keys:
+            vals = [
+                float(r.metrics[k])
+                for r in cat_res
+                if r.metrics and k in r.metrics and r.metrics[k] is not None
+                and isinstance(r.metrics[k], (int, float)) and not isinstance(r.metrics[k], bool)
+            ]
+            if vals:
+                ci_res = bootstrap_ci(vals, n_resamples=1000, seed=run.seed)
+                ci_res["slice_size"] = len(cat_res)
+                ci_res["na"] = False
+                cat_metrics[k] = ci_res
+        category_slices[cat_name] = {
+            "n": len(cat_res),
+            "slice_size": len(cat_res),
+            "metrics": cat_metrics,
+        }
 
     # Top failures categorization
     failures = []
@@ -1541,6 +1618,7 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
         "composition": composition,
         "metrics": aggregated_metrics,
         "slices": slices,
+        "category_slices": category_slices,
         "failures": failures,
         "confusion_matrix": confusion_data,
         "route_confusion_matrix": confusion_data,
@@ -1659,15 +1737,16 @@ def generate_markdown_scorecard(db: Session, run_ids: List[int], split: str = "a
     else:
         display_keys.extend(["gate_pass_unanswerable", "unsafe_answer"])
 
-    display_keys.extend(["false_refusal", "value_match", "route_accuracy"])
+    display_keys.extend(["false_refusal", "abstention_precision", "abstention_recall", "value_match", "route_accuracy", "cache_false_hit_rate"])
 
     if any(rep.get("generate", False) for rep in reports):
         display_keys.extend([
-            "fact_recall", "answer_correct_strict", "citation_precision", "citation_recall", "invalid_citation_rate"
+            "faithfulness", "fact_recall", "answer_correct_strict", "answer_correctness",
+            "citation_precision", "citation_recall", "invalid_citation_rate", "unsupported_number_rate",
         ])
 
     if has_judged:
-        display_keys.extend(["faithfulness", "answer_relevance"])
+        display_keys.extend(["answer_relevance"])
 
     header = "| Metric | " + " | ".join(f"Run {rep['run_id']} ({rep['name']})" for rep in reports) + " |"
     sep = "| :--- | " + " | ".join(":---:" for _ in reports) + " |"

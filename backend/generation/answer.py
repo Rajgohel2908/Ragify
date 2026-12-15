@@ -33,8 +33,24 @@ from routing.features import extract_features
 from routing.router import decide_route
 from structured.executor import execute_aggregation
 from structured.render import render_answer
+from generation.traces import (
+    extract_retrieved_chunk_traces,
+    new_trace_id,
+    record_query_trace,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _collect_enrichment_ids(chunks: Optional[List[Dict[str, Any]]]) -> List[int]:
+    ids: List[int] = []
+    seen: Set[int] = set()
+    for c in chunks or []:
+        for nid in c.get("enrichment_chunk_ids") or []:
+            if nid is not None and nid not in seen:
+                seen.add(int(nid))
+                ids.append(int(nid))
+    return ids
 
 
 def enrich_chunks_with_neighbor_context(
@@ -93,7 +109,7 @@ def enrich_chunks_with_neighbor_context(
             .all()
         )
         neighbor_map = {
-            (n.index_run_id, n.document_id, n.chunk_index): n.content
+            (n.index_run_id, n.document_id, n.chunk_index): (n.id, n.content)
             for n in neighbor_rows
         }
 
@@ -101,23 +117,32 @@ def enrich_chunks_with_neighbor_context(
             row = row_by_id.get(c.get("chunk_id"))
             if not row or row.document_id is None or row.record_id is not None:
                 continue
-            prev_text = neighbor_map.get((row.index_run_id, row.document_id, row.chunk_index - 1))
-            next_text = neighbor_map.get((row.index_run_id, row.document_id, row.chunk_index + 1))
+            prev_pair = neighbor_map.get((row.index_run_id, row.document_id, row.chunk_index - 1))
+            next_pair = neighbor_map.get((row.index_run_id, row.document_id, row.chunk_index + 1))
+            added_ids = list(c.get("enrichment_chunk_ids") or [])
 
-            if prev_text:
+            if prev_pair and prev_pair[1]:
+                prev_id, prev_text = prev_pair
                 prev_clean = prev_text.strip()
                 c["prev_context"] = (
                     "..." + prev_clean[-max_neighbor_chars:]
                     if len(prev_clean) > max_neighbor_chars
                     else prev_clean
                 )
-            if next_text:
+                if prev_id is not None and prev_id not in added_ids:
+                    added_ids.append(prev_id)
+            if next_pair and next_pair[1]:
+                next_id, next_text = next_pair
                 next_clean = next_text.strip()
                 c["next_context"] = (
                     next_clean[:max_neighbor_chars] + "..."
                     if len(next_clean) > max_neighbor_chars
                     else next_clean
                 )
+                if next_id is not None and next_id not in added_ids:
+                    added_ids.append(next_id)
+            if added_ids:
+                c["enrichment_chunk_ids"] = added_ids
     except Exception as exc:
         logger.debug("Neighbor context enrichment skipped: %s", exc)
 
@@ -388,6 +413,7 @@ def execute_query(
 
     pipeline_cfg = None
     cfg_index_runs = None
+    pipeline_config_version = "default"
     if pipeline_config_id is not None:
         from fastapi import HTTPException
         pipeline_cfg = db.query(PipelineConfig).filter(PipelineConfig.id == pipeline_config_id).first()
@@ -395,6 +421,7 @@ def execute_query(
             raise HTTPException(status_code=404, detail=f"Pipeline config {pipeline_config_id} not found.")
 
         cfg_spec = pipeline_cfg.spec or {}
+        pipeline_config_version = str(cfg_spec.get("version") or pipeline_cfg.spec_hash or pipeline_cfg.id)
         if not source_ids:
             source_ids = list(pipeline_cfg.source_ids or [])
         k = top_k if top_k is not None else cfg_spec.get("top_k", config.TOP_K)
@@ -415,6 +442,8 @@ def execute_query(
     route_name = None
     route_info_dict = {}
     answer_type = "generated"
+    trace_features: Optional[Dict[str, Any]] = None
+    trace_cache_decision: Dict[str, Any] = {"hit": False, "score": None, "key": None, "tier": "bypassed"}
 
     if strategy == "auto":
         # Baseline config disables router and structured path
@@ -431,6 +460,7 @@ def execute_query(
             t_route_start = time.perf_counter()
             context = build_schema_context(db=db, source_ids=source_ids, version=version)
             features = extract_features(question, context)
+            trace_features = features.model_dump()
 
             # Cross-encoder availability check
             cross_encoder_ok = True
@@ -529,8 +559,35 @@ def execute_query(
                             db.add(q_record)
                             db.commit()
 
+                            trace_id = record_query_trace(
+                                db=db,
+                                tenant_id=q_tenant_id,
+                                query_id=q_record.id,
+                                raw_query=question,
+                                history=history,
+                                condensed_query=None,
+                                features=trace_features,
+                                route="structured",
+                                route_reason="; ".join(getattr(decision, "reasons", []) or []) or None,
+                                cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "structured_route"},
+                                retrieved_chunks=[],
+                                gate_inputs={"route": "structured", "template": exec_res["template"], "signal": "no_numeric_values"},
+                                gate_decision="insufficient_evidence",
+                                enrichment_chunk_ids=[],
+                                final_prompt_chunk_ids=[],
+                                model_name=None,
+                                model_params={"strategy": "auto", "template": exec_res["template"], "pipeline_config_id": pipeline_config_id},
+                                raw_llm_output=None,
+                                verifier_results=None,
+                                final_status="insufficient_evidence",
+                                latency_ms=latency_ms,
+                                pipeline_config_id=pipeline_config_id,
+                                pipeline_config_version=pipeline_config_version,
+                            )
+
                             return {
                                 "query_id": q_record.id,
+                                "trace_id": trace_id,
                                 "status": "insufficient_evidence",
                                 "answer": None,
                                 "answer_type": "computed",
@@ -619,8 +676,35 @@ def execute_query(
                         db.add(q_record)
                         db.commit()
 
+                        trace_id = record_query_trace(
+                            db=db,
+                            tenant_id=q_tenant_id,
+                            query_id=q_record.id,
+                            raw_query=question,
+                            history=history,
+                            condensed_query=None,
+                            features=trace_features,
+                            route="structured",
+                            route_reason="; ".join(getattr(decision, "reasons", []) or []) or None,
+                            cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "structured_route"},
+                            retrieved_chunks=[],
+                            gate_inputs={"route": "structured", "template": exec_res["template"], "signal": "computed_aggregation"},
+                            gate_decision="pass",
+                            enrichment_chunk_ids=[],
+                            final_prompt_chunk_ids=[],
+                            model_name=None,
+                            model_params={"strategy": "auto", "template": exec_res["template"], "pipeline_config_id": pipeline_config_id},
+                            raw_llm_output=None,
+                            verifier_results={"citations": computed_citations, "raw_status": "answered"},
+                            final_status="answered",
+                            latency_ms=latency_ms,
+                            pipeline_config_id=pipeline_config_id,
+                            pipeline_config_version=pipeline_config_version,
+                        )
+
                         return {
                             "query_id": q_record.id,
+                            "trace_id": trace_id,
                             "status": "answered",
                             "answer": rendered_answer,
                             "answer_type": "computed",
@@ -680,8 +764,35 @@ def execute_query(
                 db.add(q_record)
                 db.commit()
 
+                trace_id = record_query_trace(
+                    db=db,
+                    tenant_id=q_tenant_id,
+                    query_id=q_record.id,
+                    raw_query=question,
+                    history=history,
+                    condensed_query=None,
+                    features=trace_features,
+                    route="structured",
+                    route_reason="; ".join(getattr(decision, "reasons", []) or []) or None,
+                    cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "structured_route"},
+                    retrieved_chunks=[],
+                    gate_inputs={"route": "structured", "signal": "row_identity_not_supported"},
+                    gate_decision="insufficient_evidence",
+                    enrichment_chunk_ids=[],
+                    final_prompt_chunk_ids=[],
+                    model_name=None,
+                    model_params={"strategy": "auto", "pipeline_config_id": pipeline_config_id},
+                    raw_llm_output=None,
+                    verifier_results=None,
+                    final_status="insufficient_evidence",
+                    latency_ms=latency_ms,
+                    pipeline_config_id=pipeline_config_id,
+                    pipeline_config_version=pipeline_config_version,
+                )
+
                 return {
                     "query_id": q_record.id,
+                    "trace_id": trace_id,
                     "status": "insufficient_evidence",
                     "reason": "row_identity_not_supported",
                     "answer": None,
@@ -729,6 +840,7 @@ def execute_query(
             question=search_question,
             embedder=embedder,
             source_ids=source_ids or [],
+            trace_meta=trace_cache_decision,
         )
         if cached is not None:
             t_total = round((time.perf_counter() - t_start) * 1000, 2)
@@ -755,8 +867,34 @@ def execute_query(
             db.add(q_rec)
             db.commit()
             db.refresh(q_rec)
+            trace_id = record_query_trace(
+                db=db,
+                tenant_id=q_tenant_id,
+                query_id=q_rec.id,
+                raw_query=question,
+                history=history,
+                condensed_query=None,
+                features=trace_features,
+                route=route_name,
+                route_reason=("; ".join(getattr(route_decision, "reasons", []) or []) or None) if route_decision else None,
+                cache_decision=trace_cache_decision,
+                retrieved_chunks=[],
+                gate_inputs={"cache_hit": True},
+                gate_decision="pass",
+                enrichment_chunk_ids=[],
+                final_prompt_chunk_ids=[],
+                model_name="semantic-cache",
+                model_params={"strategy": "cache", "top_k": k, "min_score": threshold},
+                raw_llm_output=None,
+                verifier_results={"cached_id": cached.id, "citations": cached.citations or [], "raw_status": "answered"},
+                final_status="answered",
+                latency_ms={"total": t_total, "generate": 0.0},
+                pipeline_config_id=pipeline_config_id,
+                pipeline_config_version=pipeline_config_version,
+            )
             return {
                 "query_id": q_rec.id,
+                "trace_id": trace_id,
                 "status": "answered",
                 "answer": cached.answer,
                 "answer_type": cached.answer_type or "generated",
@@ -770,6 +908,9 @@ def execute_query(
                 "latency_ms": {"total": t_total, "generate": 0.0},
                 "llm": {"provider": "cache", "model": "semantic-cache", "mock": False},
             }
+    else:
+        bypass_reason = "history_present" if history else ("filters_present" if filters and not filters.is_empty() else "mock_llm")
+        trace_cache_decision["reason"] = bypass_reason
     # If the router resolved a single target structured table (e.g. 'departments' for head_of_department / office_room),
     # retrieve from that table first so larger tables like 'courses' don't crowd it out of top_k.
     _target_sid = None
@@ -908,8 +1049,35 @@ def execute_query(
             db.add(rr)
         db.commit()
 
+        trace_id = record_query_trace(
+            db=db,
+            tenant_id=q_tenant_id,
+            query_id=q_record.id,
+            raw_query=question,
+            history=history,
+            condensed_query=None,
+            features=trace_features,
+            route=route_name,
+            route_reason=("; ".join(getattr(route_decision, "reasons", []) or []) or None) if route_decision else None,
+            cache_decision=trace_cache_decision,
+            retrieved_chunks=extract_retrieved_chunk_traces(retrieved_chunks),
+            gate_inputs=evidence,
+            gate_decision="insufficient_evidence",
+            enrichment_chunk_ids=[],
+            final_prompt_chunk_ids=[],
+            model_name=None,
+            model_params={"strategy": "auto" if route_decision else strategy, "top_k": k, "min_score": threshold},
+            raw_llm_output=None,
+            verifier_results=None,
+            final_status="insufficient_evidence",
+            latency_ms=latency_ms,
+            pipeline_config_id=pipeline_config_id,
+            pipeline_config_version=pipeline_config_version,
+        )
+
         resp = {
             "query_id": q_record.id,
+            "trace_id": trace_id,
             "status": status,
             "answer": answer,
             "answer_type": answer_type,
@@ -981,6 +1149,7 @@ def execute_query(
 
     # 4. Generate answer with LLM
     t_gen_start = time.perf_counter()
+    raw_answer = None
     answer = None
     status = "answered"
     valid_citations = []
@@ -1088,8 +1257,46 @@ def execute_query(
         db.add(rr)
     db.commit()
 
+    trace_id = record_query_trace(
+        db=db,
+        tenant_id=q_tenant_id,
+        query_id=q_record.id,
+        raw_query=question,
+        history=history,
+        condensed_query=None,
+        features=trace_features,
+        route=route_name,
+        route_reason=("; ".join(getattr(route_decision, "reasons", []) or []) or None) if route_decision else None,
+        cache_decision=trace_cache_decision,
+        retrieved_chunks=extract_retrieved_chunk_traces(retrieved_chunks),
+        gate_inputs=evidence,
+        gate_decision="pass",
+        enrichment_chunk_ids=_collect_enrichment_ids(prompt_chunks),
+        final_prompt_chunk_ids=[c["chunk_id"] for c in prompt_chunks if c.get("chunk_id") is not None],
+        model_name=getattr(llm, "model_name", config.GEMINI_MODEL),
+        model_params={
+            "provider": getattr(llm, "provider", config.LLM_PROVIDER),
+            "temperature": getattr(llm, "temperature", None),
+            "top_k": k,
+            "min_score": threshold,
+            "strategy": "auto" if route_decision else strategy,
+        },
+        raw_llm_output=raw_answer,
+        verifier_results={
+            "raw_status": status,
+            "valid_citations": valid_citations,
+            "invalid_citations": invalid_citations,
+            "claim_grounding": claim_grounding,
+        },
+        final_status=status,
+        latency_ms=latency_ms,
+        pipeline_config_id=pipeline_config_id,
+        pipeline_config_version=pipeline_config_version,
+    )
+
     resp = {
         "query_id": q_record.id,
+        "trace_id": trace_id,
         "status": status,
         "answer": answer,
         "answer_type": answer_type,
@@ -1198,9 +1405,12 @@ def _lookup_semantic_cache(
     embedder: Embedder,
     source_ids: List[int],
     threshold: float = 0.96,
+    trace_meta: Optional[Dict[str, Any]] = None,
 ):
     try:
         idx_key = _active_index_version_key(db, source_ids)
+        if trace_meta is not None:
+            trace_meta.update({"hit": False, "score": None, "key": idx_key, "threshold": threshold, "tier": "semantic"})
         rows = (
             db.query(SemanticCacheEntry)
             .filter(
@@ -1217,11 +1427,16 @@ def _lookup_semantic_cache(
         q_vec = embedder.embed_query(question)
         best_row = None
         best_sim = 0.0
+        best_any_sim = 0.0
         for r in rows:
             sim = _cosine_sim(q_vec, r.question_embedding or [])
+            if sim > best_any_sim:
+                best_any_sim = sim
             if sim >= threshold and sim > best_sim:
                 best_sim = sim
                 best_row = r
+        if trace_meta is not None:
+            trace_meta.update({"hit": best_row is not None, "score": round(best_any_sim, 4)})
         return best_row, q_vec
     except Exception:
         return None, None
@@ -1336,6 +1551,7 @@ def execute_query_stream(
     claim_grounding: List[Dict[str, Any]] = []
     answer: Optional[str] = None
 
+    raw_answer = None
     try:
         for delta in llm.generate_stream(prompt):
             if delta:
@@ -1403,10 +1619,48 @@ def execute_query_stream(
         ))
     db.commit()
 
+    trace_id = record_query_trace(
+        db=db,
+        tenant_id=q_tenant_id,
+        query_id=q_record.id,
+        raw_query=question,
+        history=history,
+        condensed_query=None,
+        features=None,
+        route="rag",
+        route_reason="streaming_rag",
+        cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "streaming"},
+        retrieved_chunks=extract_retrieved_chunk_traces(retrieved_chunks),
+        gate_inputs=evidence,
+        gate_decision="pass",
+        enrichment_chunk_ids=_collect_enrichment_ids(prompt_chunks),
+        final_prompt_chunk_ids=[c["chunk_id"] for c in prompt_chunks if c.get("chunk_id") is not None],
+        model_name=getattr(llm, "model_name", config.GEMINI_MODEL),
+        model_params={
+            "provider": getattr(llm, "provider", config.LLM_PROVIDER),
+            "temperature": getattr(llm, "temperature", None),
+            "top_k": k,
+            "min_score": threshold,
+            "strategy": strategy,
+        },
+        raw_llm_output=raw_answer,
+        verifier_results={
+            "raw_status": status,
+            "valid_citations": valid_citations,
+            "invalid_citations": invalid_citations,
+            "claim_grounding": claim_grounding,
+        },
+        final_status=status,
+        latency_ms=latency_ms,
+        pipeline_config_id=None,
+        pipeline_config_version="default",
+    )
+
     yield {
         "type": "done",
         "result": {
             "query_id": q_record.id,
+            "trace_id": trace_id,
             "status": status,
             "answer": answer,
             "answer_type": "generated",

@@ -391,6 +391,37 @@ class QueryRecord(Base):
     created_at     = Column(DateTime, default=datetime.utcnow)
 
 
+class QueryTrace(Base):
+    """Complete per-query observability trace (Phase H0+)."""
+    __tablename__ = "query_traces"
+
+    id                      = Column(Integer, primary_key=True, index=True)
+    tenant_id               = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
+    trace_id                = Column(String(64), nullable=False, unique=True, index=True)
+    query_id                = Column(Integer, ForeignKey("queries.id", ondelete="SET NULL"), nullable=True, index=True)
+    raw_query               = Column(Text, nullable=False)
+    history_hash            = Column(String(64), nullable=True)
+    condensed_query         = Column(Text, nullable=True)
+    features                = Column(JSONB, nullable=True)
+    route                   = Column(String(64), nullable=True)
+    route_reason            = Column(Text, nullable=True)
+    cache_decision          = Column(JSONB, nullable=True)
+    retrieved_chunks        = Column(JSONB, nullable=True)
+    gate_inputs             = Column(JSONB, nullable=True)
+    gate_decision           = Column(String(64), nullable=True)
+    enrichment_chunk_ids    = Column(JSONB, nullable=True)
+    final_prompt_chunk_ids  = Column(JSONB, nullable=True)
+    model_name              = Column(String(128), nullable=True)
+    model_params            = Column(JSONB, nullable=True)
+    raw_llm_output          = Column(Text, nullable=True)
+    verifier_results        = Column(JSONB, nullable=True)
+    final_status            = Column(String(64), nullable=False, index=True)
+    latency_ms              = Column(JSONB, nullable=True)
+    pipeline_config_id      = Column(Integer, ForeignKey("pipeline_configs.id", ondelete="SET NULL"), nullable=True)
+    pipeline_config_version = Column(String(64), nullable=True)
+    created_at              = Column(DateTime, default=datetime.utcnow)
+
+
 class RetrievalResult(Base):
     """
     One row per retrieved chunk for a query.
@@ -1034,6 +1065,7 @@ def init_db():
         "014_spaces_assistants_keys.sql", "015_connectors_vault.sql",
         "016_semantic_layer.sql", "017_chat_threads_rls.sql",
         "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
+        "021_phase_h0_traces.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():
@@ -1119,7 +1151,7 @@ TENANT_SCOPED_TABLES = frozenset({
     "cleaning_proposals", "column_roles", "connector_audit", "connectors", "doctor_findings",
     "doctor_reports", "document_overrides", "documents", "eval_items", "eval_results",
     "eval_runs", "eval_suites", "files", "index_runs", "metrics", "pipeline_configs",
-    "quality_reports", "queries", "query_feedback", "recommendations", "records",
+    "quality_reports", "queries", "query_feedback", "query_traces", "recommendations", "records",
     "retrieval_results", "semantic_cache", "semantic_columns", "semantic_tables",
     "source_versions", "sources", "space_sources", "spaces", "sync_runs", "tenant_keys",
     "tenant_webhooks", "transform_log",
