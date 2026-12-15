@@ -43,9 +43,4 @@ CREATE POLICY tenant_isolation_policy ON query_traces
     USING (tenant_id = NULLIF(current_setting('locus.tenant_id', true), '')::integer)
     WITH CHECK (tenant_id = NULLIF(current_setting('locus.tenant_id', true), '')::integer);
 
-DO $$ BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'locus_app') THEN
-        GRANT SELECT, INSERT, UPDATE, DELETE ON query_traces TO locus_app;
-        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO locus_app;
-    END IF;
-END $$;
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'locus_app') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON query_traces TO locus_app; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO locus_app; END IF; END $$;

@@ -1,4 +1,4 @@
--- migrations/021_phase_h0_traces.down.sql
+-- migrations/down/021_phase_h0_traces.down.sql
 -- Phase H0 reversible rollback: drop query_traces table and its indexes/RLS policy.
 
 DROP POLICY IF EXISTS tenant_isolation_policy ON query_traces;

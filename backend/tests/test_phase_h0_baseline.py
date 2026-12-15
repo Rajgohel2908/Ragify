@@ -133,7 +133,7 @@ def _seed_mini_kb(db):
 def test_migration_files_up_down_and_orm_registration():
     mig_dir = Path(__file__).resolve().parent.parent / "migrations"
     up_sql = (mig_dir / "021_phase_h0_traces.sql").read_text(encoding="utf-8")
-    down_sql = (mig_dir / "021_phase_h0_traces.down.sql").read_text(encoding="utf-8")
+    down_sql = (mig_dir / "down" / "021_phase_h0_traces.down.sql").read_text(encoding="utf-8")
 
     assert "CREATE TABLE IF NOT EXISTS query_traces" in up_sql
     assert "ENABLE ROW LEVEL SECURITY" in up_sql
