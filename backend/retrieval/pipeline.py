@@ -51,6 +51,7 @@ def evaluate_evidence_gate(
     min_bm25_explicit: Optional[float] = None,
     min_rerank_explicit: Optional[float] = None,
     searched_sources: Optional[List[str]] = None,
+    context_config: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Evaluate explicit, per-strategy evidence gate:
@@ -67,6 +68,7 @@ def evaluate_evidence_gate(
             min_bm25_override=min_bm25_explicit,
             min_rerank_override=min_rerank_explicit,
             searched_sources=searched_sources,
+            context_config=context_config,
         )
 
     if not candidates:
@@ -195,6 +197,7 @@ def execute_pipeline(
     scope: Optional[Any] = None,
     gate_config: Optional[GateConfig] = None,
     reranker_model: Optional[str] = None,
+    context_config: Optional[Any] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, float], List[int]]:
     """
     Execute end-to-end multi-strategy retrieval pipeline.
@@ -461,6 +464,7 @@ def execute_pipeline(
         min_bm25_explicit=min_bm25,
         min_rerank_explicit=min_rerank,
         searched_sources=searched_source_names,
+        context_config=context_config,
     )
 
     return candidates, evidence, latency_ms, run_ids

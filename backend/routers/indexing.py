@@ -116,6 +116,88 @@ class IndexRequest(BaseModel):
     chunk_size: Optional[int] = None
     chunk_overlap: Optional[int] = None
     chunk_strategy: Optional[str] = "paragraph"
+    chunker_version: Optional[str] = None
+    rechunk: bool = False
+
+
+def create_rechunk_source_version(
+    db: Session,
+    source_id: int,
+    base_version: int,
+    note: str = "rechunk",
+) -> int:
+    """
+    Create a new immutable SourceVersion when re-chunking, cloning active Document and
+    Record rows from `base_version` to `new_version` without modifying prior version data.
+    """
+    max_ver = (
+        db.query(func.max(SourceVersion.version_no))
+        .filter(SourceVersion.source_id == source_id)
+        .scalar()
+    )
+    new_version = (int(max_ver) if max_ver is not None else int(base_version)) + 1
+    base_sv = (
+        db.query(SourceVersion)
+        .filter(SourceVersion.source_id == source_id, SourceVersion.version_no == base_version)
+        .first()
+    )
+    source = db.query(Source).filter(Source.id == source_id).first()
+    t_id = source.tenant_id if source else (base_sv.tenant_id if base_sv else 1)
+
+    new_sv = SourceVersion(
+        tenant_id=t_id,
+        source_id=source_id,
+        version_no=new_version,
+        parent_version=base_version,
+        note=note,
+        profile=dict(base_sv.profile) if (base_sv and isinstance(base_sv.profile, dict)) else {},
+    )
+    db.add(new_sv)
+
+    active_docs = (
+        db.query(Document)
+        .filter(Document.source_id == source_id, Document.version_no == base_version, Document.status == "active")
+        .order_by(Document.id.asc())
+        .all()
+    )
+    for d in active_docs:
+        db.add(Document(
+            tenant_id=d.tenant_id,
+            source_id=d.source_id,
+            modality=d.modality,
+            title=d.title,
+            url=d.url,
+            page_number=d.page_number,
+            content=d.content,
+            content_hash=d.content_hash,
+            word_count=d.word_count,
+            extraction_confidence=d.extraction_confidence,
+            published_at=d.published_at,
+            metadata_=dict(d.metadata_) if isinstance(d.metadata_, dict) else {},
+            quality=dict(d.quality) if isinstance(d.quality, dict) else {},
+            version_no=new_version,
+            status="active",
+        ))
+
+    active_recs = (
+        db.query(Record)
+        .filter(Record.source_id == source_id, Record.version_no == base_version, Record.status == "active")
+        .order_by(Record.id.asc())
+        .all()
+    )
+    for r in active_recs:
+        db.add(Record(
+            tenant_id=r.tenant_id,
+            source_id=r.source_id,
+            row_index=r.row_index,
+            data=dict(r.data) if isinstance(r.data, dict) else r.data,
+            version_no=new_version,
+            status="active",
+            metadata_=dict(r.metadata_) if isinstance(r.metadata_, dict) else {},
+        ))
+
+    db.commit()
+    return new_version
 
 
 # Run lifecycle guarantees (no schema change needed):
@@ -179,6 +261,7 @@ def _serialize_run(run: IndexRun) -> dict:
         "embed_dim": run.embed_dim,
         "chunk_size": run.chunk_size,
         "chunk_overlap": run.chunk_overlap,
+        "chunker_version": getattr(run, "chunker_version", "chunker-v1"),
         "chunk_count": run.chunk_count,
         "status": run.status,
         "error": run.error,
@@ -215,7 +298,7 @@ def _flush_chunk_batch(
     if not still_running:
         raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
 
-    texts = [c["content"] for c in batch]
+    texts = [c.get("embedded_content") or c["content"] for c in batch]
     _log_memory("before_embed_batch", run_id=run_id, source_id=source_id, chunks=total_chunks_so_far, batch=batch_num)
     logger.info(
         "Embedding batch started (run_id=%s, source_id=%s, batch=%d, batch_size=%d, total_after=%d)",
@@ -231,6 +314,7 @@ def _flush_chunk_batch(
 
     added_chunks = []
     for c_data, emb in zip(batch, embeddings):
+        c_meta = c_data.get("metadata") or {}
         ch = Chunk(
             tenant_id=tenant_id,
             index_run_id=run_id,
@@ -242,7 +326,13 @@ def _flush_chunk_batch(
             content_hash=c_data["content_hash"],
             token_estimate=c_data["token_estimate"],
             embedding=emb,
-            metadata_=safe_json(c_data["metadata"]),
+            source_version=int(c_data.get("source_version") or c_meta.get("source_version") or 1),
+            section_id=c_data.get("section_id") or c_meta.get("section_id"),
+            heading_path=c_data.get("heading_path") or c_meta.get("heading_path"),
+            origin=c_data.get("origin") or c_meta.get("origin") or "native_text",
+            origin_confidence=c_data.get("origin_confidence") if c_data.get("origin_confidence") is not None else c_meta.get("origin_confidence"),
+            chunker_version=c_data.get("chunker_version") or c_meta.get("chunker_version") or "chunker-v1",
+            metadata_=safe_json(c_meta),
         )
         db.add(ch)
         added_chunks.append(ch)
@@ -425,6 +515,8 @@ def perform_indexing(
     chunk_overlap: Optional[int] = None,
     chunk_strategy: Optional[str] = "paragraph",
     existing_run_id: Optional[int] = None,
+    chunker_version: Optional[str] = None,
+    rechunk: bool = False,
 ) -> IndexRun:
     """
     Perform indexing of active content for a source version into pgvector
@@ -439,6 +531,10 @@ def perform_indexing(
     source_type = source.source_type
     t_id = source.tenant_id   # verified parent source (NOT NULL)
 
+    c_size = chunk_size if chunk_size is not None else config.CHUNK_SIZE
+    c_overlap = chunk_overlap if chunk_overlap is not None else config.CHUNK_OVERLAP
+    eff_chunker_ver = chunker_version or getattr(config, "CHUNKER_VERSION", "chunker-v2-tok")
+
     if version is not None:
         target_version = version
     else:
@@ -449,16 +545,41 @@ def perform_indexing(
         )
         target_version = latest_ver if latest_ver is not None else 1
 
-    c_size = chunk_size if chunk_size is not None else config.CHUNK_SIZE
-    c_overlap = chunk_overlap if chunk_overlap is not None else config.CHUNK_OVERLAP
-
     if existing_run_id is not None:
         run_id = existing_run_id
         run = db.query(IndexRun).filter(IndexRun.id == run_id, IndexRun.source_id == source_id).first()
         if not run:
             raise HTTPException(status_code=404, detail=f"Index run {run_id} not found.")
+        if getattr(run, "chunker_version", None):
+            eff_chunker_ver = run.chunker_version
     else:
         reap_stale_index_runs(db, source_id)
+        if version is None:
+            prev_completed = (
+                db.query(IndexRun)
+                .filter(
+                    IndexRun.source_id == source_id,
+                    IndexRun.source_version == target_version,
+                    IndexRun.status == "completed",
+                )
+                .order_by(IndexRun.id.desc())
+                .first()
+            )
+            params_changed = bool(
+                prev_completed
+                and (
+                    getattr(prev_completed, "chunker_version", "chunker-v1") != eff_chunker_ver
+                    or prev_completed.chunk_size != c_size
+                    or prev_completed.chunk_overlap != c_overlap
+                )
+            )
+            if rechunk or params_changed:
+                target_version = create_rechunk_source_version(
+                    db,
+                    source_id=source_id,
+                    base_version=target_version,
+                    note=f"rechunk:{eff_chunker_ver}",
+                )
 
         # 1. Create index_runs row in 'running' status
         run = IndexRun(
@@ -470,6 +591,7 @@ def perform_indexing(
             chunk_size=c_size,
             chunk_overlap=c_overlap,
             chunk_count=0,
+            chunker_version=eff_chunker_ver,
             status="running",
             error=None,
         )
@@ -577,6 +699,8 @@ def perform_indexing(
                 chunk_strategy=chunk_strategy or "paragraph",
                 seen_hashes=seen_hashes,
                 start_chunk_index=total_chunks + len(pending_batch),
+                chunker_version=eff_chunker_ver,
+                embed_model=config.EMBED_MODEL,
             )
             logger.info(
                 "Chunks generated for document batch (run_id=%s, source_id=%s, doc_count=%d, chunks=%d)",
@@ -634,6 +758,8 @@ def perform_indexing(
                 chunk_strategy=chunk_strategy or "paragraph",
                 seen_hashes=seen_hashes,
                 start_chunk_index=total_chunks + len(pending_batch),
+                chunker_version=eff_chunker_ver,
+                embed_model=config.EMBED_MODEL,
             )
             _log_memory("chunk_generation", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks + len(pending_batch), batch=batch_num)
             for c_data in rec_chunks:
@@ -758,6 +884,7 @@ def _run_indexing_background(
     chunk_size: int,
     chunk_overlap: int,
     chunk_strategy: str,
+    chunker_version: Optional[str] = None,
 ) -> None:
     """Background worker entrypoint for async POST /sources/{id}/index."""
     logger.info("Background indexing worker started (run_id=%s, source_id=%s, version=%s)", run_id, source_id, version)
@@ -774,6 +901,7 @@ def _run_indexing_background(
             chunk_overlap=chunk_overlap,
             chunk_strategy=chunk_strategy,
             existing_run_id=run_id,
+            chunker_version=chunker_version,
         )
     except BaseException as exc:
         # Ensure run_id is never left permanently 'running' even if perform_indexing
@@ -841,6 +969,34 @@ def create_index_run(
     c_size = req.chunk_size if req.chunk_size is not None else config.CHUNK_SIZE
     c_overlap = req.chunk_overlap if req.chunk_overlap is not None else config.CHUNK_OVERLAP
     c_strategy = req.chunk_strategy or "paragraph"
+    eff_chunker_ver = req.chunker_version or getattr(config, "CHUNKER_VERSION", "chunker-v2-tok")
+
+    if req.version is None:
+        prev_completed = (
+            db.query(IndexRun)
+            .filter(
+                IndexRun.source_id == source_id,
+                IndexRun.source_version == target_version,
+                IndexRun.status == "completed",
+            )
+            .order_by(IndexRun.id.desc())
+            .first()
+        )
+        params_changed = bool(
+            prev_completed
+            and (
+                getattr(prev_completed, "chunker_version", "chunker-v1") != eff_chunker_ver
+                or prev_completed.chunk_size != c_size
+                or prev_completed.chunk_overlap != c_overlap
+            )
+        )
+        if req.rechunk or params_changed:
+            target_version = create_rechunk_source_version(
+                db,
+                source_id=source_id,
+                base_version=target_version,
+                note=f"rechunk:{eff_chunker_ver}",
+            )
 
     config.validate_embed_dim(config.EMBED_DIM_COLUMN)
     reap_stale_index_runs(db, source_id)
@@ -870,6 +1026,7 @@ def create_index_run(
         chunk_size=c_size,
         chunk_overlap=c_overlap,
         chunk_count=0,
+        chunker_version=eff_chunker_ver,
         status="running",
         error=None,
     )
@@ -893,6 +1050,7 @@ def create_index_run(
             c_size,
             c_overlap,
             c_strategy,
+            eff_chunker_ver,
         )
     except Exception:
         with _ACTIVE_RUNS_LOCK:

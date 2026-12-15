@@ -182,16 +182,23 @@ def extract_gate_signals(
     candidates: List[Dict[str, Any]],
     question: Optional[str] = None,
     top_k: int = 5,
+    context_config: Any = None,
 ) -> Tuple[Dict[str, Any], List[str]]:
     """
     Extract non-rank retrieval signals per native scale (rerank logit, dense cosine,
     BM25 score, top-1 minus top-2 margin, and query key-term lexical coverage).
-    Never conflates RRF rank scores with cosine or cross-encoder scales.
+    Excludes any context_only neighbor chunks and never conflates RRF rank scores with
+    cosine or cross-encoder scales.
+    Applies provenance trust weighting when low-trust OCR/VLM-caption chunks dominate.
     """
+    from retrieval.context import get_chunk_origin_info, resolve_context_config
+
+    ctx_cfg = context_config if context_config is not None else resolve_context_config()
+    primary_candidates = [c for c in (candidates or []) if not c.get("context_only")]
     rerank_scores: List[float] = []
     dense_scores: List[float] = []
     bm25_scores: List[float] = []
-    eval_cands = candidates[:top_k]
+    eval_cands = primary_candidates[:top_k]
 
     for c in eval_cands:
         sig = c.get("signals") or {}
@@ -234,19 +241,40 @@ def extract_gate_signals(
     )
 
     top_bm25 = bm25_sorted[0] if bm25_sorted else None
-    cov, matched_terms, missing_terms = compute_query_term_coverage(question, candidates, top_k=top_k)
+    cov, matched_terms, missing_terms = compute_query_term_coverage(question, primary_candidates, top_k=top_k)
+
+    # Phase H3: Provenance weighting (OCR low-confidence / VLM captions)
+    origin_infos = [get_chunk_origin_info(c) for c in eval_cands] if eval_cands else []
+    top_origin_info = origin_infos[0] if origin_infos else {"origin": "native_text", "confidence": None, "low_trust": False}
+    all_low_trust = bool(origin_infos and all(oi["low_trust"] for oi in origin_infos))
+    low_trust_weighted = bool(ctx_cfg.provenance_gate_weighting and top_origin_info["low_trust"])
+    trust_weight = float(ctx_cfg.low_trust_weight) if low_trust_weighted else 1.0
+
+    raw_top_rerank = round(top_rerank, 4) if top_rerank is not None else None
+    raw_top_dense = round(top_dense, 4) if top_dense is not None else None
+    eff_top_rerank = round(top_rerank * trust_weight, 4) if top_rerank is not None else None
+    eff_top_dense = round(top_dense * trust_weight, 4) if top_dense is not None else None
 
     signals_dict = {
-        "top_rerank": round(top_rerank, 4) if top_rerank is not None else None,
+        "top_rerank": eff_top_rerank,
+        "raw_top_rerank": raw_top_rerank,
         "top2_rerank": round(top2_rerank, 4) if top2_rerank is not None else None,
         "rerank_margin": rerank_margin,
-        "top_dense": round(top_dense, 4) if top_dense is not None else None,
+        "top_dense": eff_top_dense,
+        "raw_top_dense": raw_top_dense,
         "top2_dense": round(top2_dense, 4) if top2_dense is not None else None,
         "dense_margin": dense_margin,
         "top_bm25": round(top_bm25, 4) if top_bm25 is not None else None,
         "key_term_coverage": cov,
         "matched_terms_count": len(matched_terms),
         "missing_terms": missing_terms,
+        "top_origin": top_origin_info["origin"],
+        "top_origin_confidence": top_origin_info["confidence"],
+        "low_trust_top": top_origin_info["low_trust"],
+        "low_trust_all": all_low_trust,
+        "low_trust_weighted": low_trust_weighted,
+        "low_trust_weight": trust_weight,
+        "low_trust_calibration": getattr(ctx_cfg, "low_trust_weight_calibration", "unmeasured_default") if low_trust_weighted else None,
     }
     return signals_dict, missing_terms
 
@@ -288,15 +316,22 @@ def evaluate_calibrated_gate(
     min_bm25_override: Optional[float] = None,
     min_rerank_override: Optional[float] = None,
     searched_sources: Optional[List[str]] = None,
+    context_config: Any = None,
 ) -> Dict[str, Any]:
     """
     Evaluate non-rank calibrated 3-tier evidence gate (`pass` | `weak_evidence` | `insufficient_evidence`).
     Each retrieval strategy validates signals against its own calibrated score scale.
     """
     active_cfg = cfg or GateConfig()
-    signals, missing_terms = extract_gate_signals(strategy, candidates, question=question)
+    primary_candidates = [c for c in (candidates or []) if not c.get("context_only")]
+    signals, missing_terms = extract_gate_signals(
+        strategy,
+        primary_candidates,
+        question=question,
+        context_config=context_config,
+    )
 
-    if not candidates:
+    if not primary_candidates:
         msg = build_insufficient_evidence_detail(question, searched_sources, missing_terms, "no_candidates")
         return {
             "passed": False,
@@ -415,6 +450,10 @@ def evaluate_calibrated_gate(
             sig_reason = "partial_key_term_coverage"
     else:
         raise ValueError(f"Unknown retrieval strategy: {strategy}")
+
+    if decision == "pass" and signals.get("low_trust_weighted") and signals.get("low_trust_all"):
+        decision = "weak_evidence"
+        sig_reason = f"low_trust_origin_{signals.get('top_origin', 'unverified')}"
 
     passed = decision in ("pass", "weak_evidence")
     detail_msg = None

@@ -129,6 +129,7 @@ def retrieve_dense(
             SELECT 
                 id, index_run_id, source_id, document_id, record_id,
                 chunk_index, content, metadata,
+                source_version, section_id, heading_path, origin, origin_confidence, chunker_version,
                 1.0 - (embedding <=> CAST(:vec_literal AS vector)) AS score
             FROM chunks
             WHERE {where_sql}
@@ -150,6 +151,12 @@ def retrieve_dense(
                 "document_id": r.document_id,
                 "record_id": r.record_id,
                 "index_run_id": r.index_run_id,
+                "source_version": getattr(r, "source_version", meta.get("source_version", 1)),
+                "section_id": getattr(r, "section_id", meta.get("section_id")),
+                "heading_path": getattr(r, "heading_path", meta.get("heading_path")),
+                "origin": getattr(r, "origin", meta.get("origin")),
+                "origin_confidence": getattr(r, "origin_confidence", meta.get("origin_confidence")),
+                "chunker_version": getattr(r, "chunker_version", meta.get("chunker_version")),
             })
     else:
         # SQLite / in-memory fallback for testing
@@ -190,6 +197,12 @@ def retrieve_dense(
                 "document_id": ch.document_id,
                 "record_id": ch.record_id,
                 "index_run_id": ch.index_run_id,
+                "source_version": getattr(ch, "source_version", meta.get("source_version", 1)),
+                "section_id": getattr(ch, "section_id", meta.get("section_id")),
+                "heading_path": getattr(ch, "heading_path", meta.get("heading_path")),
+                "origin": getattr(ch, "origin", meta.get("origin")),
+                "origin_confidence": getattr(ch, "origin_confidence", meta.get("origin_confidence")),
+                "chunker_version": getattr(ch, "chunker_version", meta.get("chunker_version")),
             })
 
     return results, run_ids, query_vec

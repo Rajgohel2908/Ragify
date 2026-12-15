@@ -29,7 +29,7 @@ sys.path.insert(0, str(backend_dir))
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Ragify Hallucination Benchmark Runner")
     parser.add_argument("--live", action="store_true", help="Run live Gemini generation over the full regression suite")
-    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab"], help="Which phase benchmark to execute")
+    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab", "h3_ab"], help="Which phase benchmark to execute")
     parser.add_argument("--budget", type=int, default=150, help="Max LLM calls for live run")
     parser.add_argument(
         "--out-dir",
@@ -299,6 +299,185 @@ def main() -> int:
             extra_meta["before_legacy_stats"] = _lat_and_cv(run_a.id)
             extra_meta["after_calibrated_stats"] = _lat_and_cv(run_b.id)
             print(f"[H2 A/B] Completed 96-item Run {run_a.id} (legacy) & Run {run_b.id} (calibrated)")
+        elif args.phase == "h3_ab":
+            import numpy as np
+            from db import Chunk, IndexRun, PipelineConfig, EvalItem, EvalResult, SourceVersion
+            from indexing.chunker import count_embedder_tokens, get_embedder_max_tokens
+            from routers.indexing import perform_indexing
+            from retrieval.pipeline import execute_pipeline
+            from retrieval.context import ContextConfig, assemble_context_chunks
+            import config as cfg
+
+            # 1. Build explicit v1 (chunker-v1 legacy) vs v2 (chunker-v2-tok rechunk creating SourceVersion v2)
+            # Note seed_hallucination_regression_suite indexed v1 using default chunker-v2-tok;
+            # Build clean comparison runs using perform_indexing on each source:
+            v1_runs = {}
+            v2_runs = {}
+            max_ver_before = {}
+            max_ver_after = {}
+            for sid in seed_info["source_ids"]:
+                # Explicit v1 legacy index run on version 1
+                r_v1 = perform_indexing(
+                    db=db, source_id=sid, version=1,
+                    chunk_size=800, chunk_overlap=120,
+                    chunk_strategy="paragraph", chunker_version="chunker-v1",
+                )
+                v1_runs[str(sid)] = r_v1.id
+                max_ver_before[sid] = db.query(SourceVersion).filter(SourceVersion.source_id == sid).count()
+                # Re-chunking with different chunker_version automatically creates immutable SourceVersion v2!
+                r_v2 = perform_indexing(
+                    db=db, source_id=sid,
+                    chunk_size=800, chunk_overlap=120,
+                    chunk_strategy="paragraph", chunker_version="chunker-v2-tok",
+                    rechunk=True,
+                )
+                v2_runs[str(sid)] = r_v2.id
+                max_ver_after[sid] = db.query(SourceVersion).filter(SourceVersion.source_id == sid).count()
+
+            def _hist(run_map: dict):
+                rids = list(run_map.values())
+                chs = db.query(Chunk).filter(Chunk.index_run_id.in_(rids)).all()
+                limit = get_embedder_max_tokens(cfg.EMBED_MODEL)
+                toks = []
+                for ch in chs:
+                    m = ch.metadata_ if isinstance(ch.metadata_, dict) else {}
+                    t_str = m.get("embedded_content") or ch.content
+                    toks.append(count_embedder_tokens(t_str, cfg.EMBED_MODEL))
+                arr = np.array(toks, dtype=np.int32)
+                return {
+                    "chunk_count": len(toks),
+                    "embedder_limit": limit,
+                    "min_tokens": int(arr.min()) if len(arr) else 0,
+                    "p50_tokens": round(float(np.percentile(arr, 50)), 1) if len(arr) else 0.0,
+                    "p95_tokens": round(float(np.percentile(arr, 95)), 1) if len(arr) else 0.0,
+                    "max_tokens": int(arr.max()) if len(arr) else 0,
+                    "overflow_gt_limit_count": int(sum(1 for t in toks if t > limit)),
+                }
+
+            spec_before = {
+                "router_enabled": True,
+                "structured_route_enabled": True,
+                "strategy_default": "hybrid",
+                "condense": {"enabled": True, "max_history_turns": 4},
+                "gate": {"mode": "calibrated", "rerank_all_routes": False, "candidates_n": 30},
+                "context": {
+                    "chunker_version": "chunker-v1",
+                    "neighbor_mode": "legacy_blind",
+                    "lost_in_middle_reorder": False,
+                    "provenance_gate_weighting": False,
+                },
+            }
+            spec_after = {
+                "router_enabled": True,
+                "structured_route_enabled": True,
+                "strategy_default": "hybrid",
+                "condense": {"enabled": True, "max_history_turns": 4},
+                "gate": {"mode": "calibrated", "rerank_all_routes": False, "candidates_n": 30},
+                "context": {
+                    "chunker_version": "chunker-v2-tok",
+                    "neighbor_mode": "section_aware",
+                    "lost_in_middle_reorder": True,
+                    "provenance_gate_weighting": True,
+                },
+            }
+            pc_before = PipelineConfig(
+                tenant_id=1, name="h3_before_pc", kind="baseline",
+                source_ids=seed_info["source_ids"],
+                spec=spec_before,
+                spec_hash=_cfg_hash(spec_before),
+                index_runs=v1_runs,
+            )
+            pc_after = PipelineConfig(
+                tenant_id=1, name="h3_after_pc", kind="recommended",
+                source_ids=seed_info["source_ids"],
+                spec=spec_after,
+                spec_hash=_cfg_hash(spec_after),
+                index_runs=v2_runs,
+            )
+            db.add(pc_before)
+            db.add(pc_after)
+            db.commit()
+            db.refresh(pc_before)
+            db.refresh(pc_after)
+
+            var_a = {
+                "strategy": "auto", "top_k": 5, "use_rerank": False, "rerank_all_routes": False,
+                "pipeline_config_id": pc_before.id, "strategy_default": "hybrid",
+                "chunker_version": "chunker-v1", "neighbor_mode": "legacy_blind", "lost_in_middle_reorder": False,
+            }
+            var_b = {
+                "strategy": "auto", "top_k": 5, "use_rerank": False, "rerank_all_routes": False,
+                "pipeline_config_id": pc_after.id, "strategy_default": "hybrid",
+                "chunker_version": "chunker-v2-tok", "neighbor_mode": "section_aware", "lost_in_middle_reorder": True,
+            }
+
+            run_a = EvalRun(
+                tenant_id=1, suite_id=seed_info["suite_id"], name="h3_ab_96_before_context",
+                variant=var_a, config_hash=_cfg_hash(var_a) + "_h3a",
+                generate=False, judge=False, include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False}, judge_llm={},
+                status="queued", seed=42,
+            )
+            run_b = EvalRun(
+                tenant_id=1, suite_id=seed_info["suite_id"], name="h3_ab_96_after_context",
+                variant=var_b, config_hash=_cfg_hash(var_b) + "_h3b",
+                generate=False, judge=False, include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False}, judge_llm={},
+                status="queued", seed=42,
+            )
+            db.add(run_a)
+            db.add(run_b)
+            db.commit()
+            db.refresh(run_a)
+            db.refresh(run_b)
+
+            execute_eval_run(db=db, run_id=run_a.id)
+            execute_eval_run(db=db, run_id=run_b.id)
+
+            rep_a = generate_run_report(db, run_a.id, split="all")
+            rep_b = generate_run_report(db, run_b.id, split="all")
+            run_ids = [run_a.id, run_b.id]
+            reports = {"ab_96_before_context": rep_a, "ab_96_after_context": rep_b}
+
+            # Adjacent-record confusion & row-neighbor leakage check (n=8)
+            adj_items = [
+                it for it in db.query(EvalItem).filter(EvalItem.suite_id == seed_info["suite_id"]).order_by(EvalItem.position).all()
+                if "cat:adjacent_record" in (it.tags or [])
+            ]
+            v1_list = list(v1_runs.values())
+            v2_list = list(v2_runs.values())
+            adj_audit = {"before": {"n": len(adj_items), "row_neighbor_expanded": 0, "top1_exact_match": 0},
+                         "after": {"n": len(adj_items), "row_neighbor_expanded": 0, "top1_exact_match": 0}}
+            for it in adj_items:
+                exp_key = None
+                for ev in (it.expected_evidence or []):
+                    if isinstance(ev, dict) and ev.get("row_key"):
+                        exp_key = ev["row_key"]
+                # Before (v1 + legacy_blind)
+                ch_a, _, _, _ = execute_pipeline(db=db, question=it.question, source_ids=seed_info["source_ids"], index_run_ids=v1_list, strategy="hybrid", top_k=5)
+                if ch_a and exp_key and exp_key in (ch_a[0].get("content") or ""):
+                    adj_audit["before"]["top1_exact_match"] += 1
+                as_a, _ = assemble_context_chunks(db, ch_a, ctx_cfg=ContextConfig(neighbor_mode="legacy_blind", lost_in_middle_reorder=False))
+                if any(c.get("enrichment_chunk_ids") for c in as_a):
+                    adj_audit["before"]["row_neighbor_expanded"] += 1
+                # After (v2 + section_aware)
+                ch_b, _, _, _ = execute_pipeline(db=db, question=it.question, source_ids=seed_info["source_ids"], index_run_ids=v2_list, strategy="hybrid", top_k=5)
+                if ch_b and exp_key and exp_key in (ch_b[0].get("content") or ""):
+                    adj_audit["after"]["top1_exact_match"] += 1
+                as_b, _ = assemble_context_chunks(db, ch_b, ctx_cfg=ContextConfig(neighbor_mode="section_aware", lost_in_middle_reorder=True))
+                if any(c.get("enrichment_chunk_ids") for c in as_b):
+                    adj_audit["after"]["row_neighbor_expanded"] += 1
+
+            extra_meta["chunk_size_histogram"] = {
+                "chunker_v1_800chars": _hist(v1_runs),
+                "chunker_v2_200tokens": _hist(v2_runs),
+            }
+            extra_meta["rechunk_source_versions"] = {
+                "versions_before_rechunk": max_ver_before,
+                "versions_after_rechunk": max_ver_after,
+            }
+            extra_meta["adjacent_record_confusion_audit"] = adj_audit
+            print(f"[H3 A/B] Completed 96-item Run {run_a.id} (v1) & Run {run_b.id} (v2) + token histogram & adjacent_record audit")
         else:
             # Run 1: Unchanged pipeline, retrieval + router + structured fast-path (0 LLM calls)
             var_ret = {"strategy": "auto", "top_k": 5, "use_rerank": False, "cache_threshold": 0.96}
@@ -407,7 +586,7 @@ def main() -> int:
 
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab"}
+        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab", "h3_ab": "h3_context_ab"}
         prefix = prefix_map.get(args.phase, "h0_baseline")
         (out_dir / f"{prefix}_scorecard.md").write_text(scorecard_md, encoding="utf-8")
         payload = {

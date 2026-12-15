@@ -164,16 +164,26 @@ class BM25Retriever(LexicalRetriever):
         tokenized_corpus = []
 
         for ch in chunks:
-            toks = tokenize(ch.content)
+            meta = ch.metadata_ if isinstance(ch.metadata_, dict) else {}
+            title_hdr = meta.get("title") or ""
+            sec_hdr = getattr(ch, "heading_path", None) or meta.get("heading_path") or ""
+            lex_text = " ".join(p for p in (title_hdr, sec_hdr, ch.content) if p)
+            toks = tokenize(lex_text)
             tokenized_corpus.append(toks)
             chunk_data.append({
                 "chunk_id": ch.id,
                 "content": ch.content,
-                "metadata": ch.metadata_ if isinstance(ch.metadata_, dict) else {},
+                "metadata": meta,
                 "source_id": ch.source_id,
                 "document_id": ch.document_id,
                 "record_id": ch.record_id,
                 "index_run_id": ch.index_run_id,
+                "source_version": getattr(ch, "source_version", meta.get("source_version", 1)),
+                "section_id": getattr(ch, "section_id", meta.get("section_id")),
+                "heading_path": getattr(ch, "heading_path", meta.get("heading_path")),
+                "origin": getattr(ch, "origin", meta.get("origin")),
+                "origin_confidence": getattr(ch, "origin_confidence", meta.get("origin_confidence")),
+                "chunker_version": getattr(ch, "chunker_version", meta.get("chunker_version")),
             })
 
         # When corpus is empty or tokens empty, BM25Okapi handles it if corpus has at least 1 doc

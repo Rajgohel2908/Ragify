@@ -89,6 +89,17 @@ GEMINI_OCR_TIMEOUT: int = max(5, int(os.getenv("GEMINI_OCR_TIMEOUT", "30")))
 # Chunking defaults
 CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "800"))
 CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "120"))
+CHUNKER_VERSION: str = os.getenv("CHUNKER_VERSION", "chunker-v2-tok").strip()
+CHUNK_MAX_TOKENS: int = int(os.getenv("CHUNK_MAX_TOKENS", "200"))
+CHUNK_OVERLAP_TOKENS: int = int(os.getenv("CHUNK_OVERLAP_TOKENS", "30"))
+EMBED_MAX_TOKENS: int = int(os.getenv("EMBED_MAX_TOKENS", "256"))
+
+# Phase H3: Context Assembly, Neighbors, Provenance & Ordering
+NEIGHBOR_MODE: str = os.getenv("NEIGHBOR_MODE", "section_aware").strip().lower()
+CONTEXT_TOKEN_BUDGET: int = int(os.getenv("CONTEXT_TOKEN_BUDGET", "2800"))
+LOST_IN_MIDDLE_REORDER: bool = _env_bool("LOST_IN_MIDDLE_REORDER", default=True)
+PROVENANCE_GATE_WEIGHTING: bool = _env_bool("PROVENANCE_GATE_WEIGHTING", default=True)
+LOW_TRUST_ORIGIN_WEIGHT: float = float(os.getenv("LOW_TRUST_ORIGIN_WEIGHT", "0.85"))
 
 # Retrieval defaults
 TOP_K: int = int(os.getenv("TOP_K", "5"))

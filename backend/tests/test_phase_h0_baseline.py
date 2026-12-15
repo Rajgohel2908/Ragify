@@ -190,7 +190,7 @@ def test_execute_query_and_stream_emit_complete_traces(h0_db):
         question="How many days of paid annual leave do employees receive?",
         source_ids=[source_ids[0]],
         strategy="dense",
-        min_score=0.0,
+        min_score=-1.0,  # FakeEmbedder hash vectors range in [-1, 1]; keep >= -1 so LLM trace always runs
         embedder=emb,
         llm_client=llm,
     )
@@ -231,7 +231,7 @@ def test_execute_query_and_stream_emit_complete_traces(h0_db):
         question="What is the compliance extension?",
         source_ids=[source_ids[0]],
         strategy="dense",
-        min_score=0.0,
+        min_score=-1.0,  # FakeEmbedder hash vectors range in [-1, 1]; keep >= -1 so LLM trace always runs
         embedder=emb,
         llm_client=llm,
     ):

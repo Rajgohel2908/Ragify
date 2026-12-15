@@ -963,10 +963,12 @@ def execute_eval_run(
         else None
     )
     from generation.condense import condense_query, resolve_condense_config
+    from retrieval.context import assemble_context_chunks, resolve_context_config
     from retrieval.gate import resolve_gate_config
     from routing.features import FilterValueMatch
     eval_condense_cfg = resolve_condense_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_gate_cfg = resolve_gate_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_ctx_cfg = resolve_context_config(pipeline_cfg=p_cfg_obj, variant=var)
 
     try:
         for idx, item in enumerate(items, start=1):
@@ -1155,6 +1157,7 @@ def execute_eval_run(
                     min_rerank=var.get("min_rerank"),
                     gate_config=eval_gate_cfg,
                     reranker_model=eval_gate_cfg.reranker_model,
+                    context_config=eval_ctx_cfg,
                 )
 
                 latency_ms = stage_latencies
@@ -1189,7 +1192,11 @@ def execute_eval_run(
                             budget_tracker.record_generation_call()
                         item_llm_calls += 1
 
-                        top_chunks = chunks_pool[:top_k]
+                        top_chunks, _ = assemble_context_chunks(
+                            db,
+                            chunks_pool[: min(top_k, eval_ctx_cfg.max_k)],
+                            ctx_cfg=eval_ctx_cfg,
+                        )
                         prompt = build_rag_prompt(item.question, top_chunks, history=item_history)
                         t_gen_start = time.perf_counter()
                         try:

@@ -335,12 +335,13 @@ class IndexRun(Base):
     embed_model    = Column(Text, nullable=False)
     embed_dim      = Column(Integer, nullable=False)
     chunk_size     = Column(Integer, nullable=False)
-    chunk_overlap  = Column(Integer, nullable=False)
-    chunk_count    = Column(Integer, default=0)
-    status         = Column(Text, nullable=False)  # 'running' | 'completed' | 'failed'
-    error          = Column(Text, nullable=True)
-    created_at     = Column(DateTime, default=datetime.utcnow)
-    finished_at    = Column(DateTime, nullable=True)
+    chunk_overlap   = Column(Integer, nullable=False)
+    chunk_count     = Column(Integer, default=0)
+    status          = Column(Text, nullable=False)  # 'running' | 'completed' | 'failed'
+    error           = Column(Text, nullable=True)
+    chunker_version = Column(Text, nullable=False, default="chunker-v1")
+    created_at      = Column(DateTime, default=datetime.utcnow)
+    finished_at     = Column(DateTime, nullable=True)
 
 
 class Chunk(Base):
@@ -358,9 +359,15 @@ class Chunk(Base):
     chunk_index    = Column(Integer, nullable=False)
     content        = Column(Text, nullable=False)
     content_hash   = Column(Text, nullable=False)
-    token_estimate = Column(Integer, nullable=False)
-    embedding      = Column(VectorType(384), nullable=True)
-    metadata_      = Column("metadata", JSONB, default=dict)
+    token_estimate    = Column(Integer, nullable=False)
+    embedding         = Column(VectorType(384), nullable=True)
+    source_version    = Column(Integer, nullable=False, default=1)
+    section_id        = Column(Text, nullable=True)
+    heading_path      = Column(Text, nullable=True)
+    origin            = Column(Text, nullable=False, default="native_text")
+    origin_confidence = Column(Float, nullable=True)
+    chunker_version   = Column(Text, nullable=False, default="chunker-v1")
+    metadata_         = Column("metadata", JSONB, default=dict)
 
 
 class QueryRecord(Base):
@@ -1065,7 +1072,7 @@ def init_db():
         "014_spaces_assistants_keys.sql", "015_connectors_vault.sql",
         "016_semantic_layer.sql", "017_chat_threads_rls.sql",
         "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
-        "021_phase_h0_traces.sql",
+        "021_phase_h0_traces.sql", "022_phase_h3_context_provenance.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():
@@ -1078,7 +1085,7 @@ def init_db():
                         except Exception:
                             if engine.dialect.name != "postgresql" and any(
                                 kw in statement.lower()
-                                for kw in ("vector", "row level security", "create policy", "drop policy", "do $$", "grant ")
+                                for kw in ("vector", "row level security", "create policy", "drop policy", "do $$", "grant ", "add column if not exists")
                             ):
                                 pass
                             else:
