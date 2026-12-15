@@ -29,10 +29,16 @@ from retrieval.rerank import Reranker
 from retrieval.pipeline import execute_pipeline
 from generation.llm import LLMClient, LLMError, get_llm_client
 from routing.context import build_schema_context
-from routing.features import extract_features
+from routing.features import FilterValueMatch, extract_features
 from routing.router import decide_route
 from structured.executor import execute_aggregation
 from structured.render import render_answer
+from generation.condense import (
+    CondenseConfig,
+    condense_query,
+    needs_condensation,
+    resolve_condense_config,
+)
 from generation.traces import (
     extract_retrieved_chunk_traces,
     new_trace_id,
@@ -390,6 +396,8 @@ def execute_query(
     assistant_guidelines: Optional[str] = None,
     history: Optional[List[Dict[str, Any]]] = None,
     model_name: Optional[str] = None,
+    condense_llm_client: Optional[LLMClient] = None,
+    condense_config: Optional[CondenseConfig] = None,
 ) -> Dict[str, Any]:
     """
     Execute full RAG pipeline or structured computed path for a user question:
@@ -445,6 +453,31 @@ def execute_query(
     trace_features: Optional[Dict[str, Any]] = None
     trace_cache_decision: Dict[str, Any] = {"hit": False, "score": None, "key": None, "tier": "bypassed"}
 
+    condense_cfg = resolve_condense_config(pipeline_cfg=pipeline_cfg, explicit=condense_config)
+    schema_context = None
+    if strategy == "auto" or (condense_cfg.enabled and history):
+        schema_context = build_schema_context(db=db, source_ids=source_ids, version=version)
+
+    condense_llm = condense_llm_client or llm_client
+    if condense_cfg.enabled and needs_condensation(question, history)[0] and condense_llm is None:
+        try:
+            condense_llm = get_llm_client(model_name=condense_cfg.model or model_name)
+        except Exception:
+            condense_llm = None
+
+    condense_res = condense_query(
+        question,
+        history,
+        llm_client=condense_llm,
+        schema_context=schema_context,
+        cfg=condense_cfg,
+        allow_llm=True,
+    )
+    effective_question = condense_res.standalone_query if condense_cfg.enabled else question
+    trace_condensed_query = effective_question if (condense_cfg.enabled and condense_res.did_condense and effective_question != question.strip()) else None
+    carried_filter_objs = [FilterValueMatch(**cf) for cf in condense_res.carried_filters]
+    carried_id_list = list(condense_res.carried_identifiers)
+
     if strategy == "auto":
         # Baseline config disables router and structured path
         if pipeline_cfg and (pipeline_cfg.kind == "baseline" or not pipeline_cfg.spec.get("router_enabled", True)):
@@ -458,8 +491,13 @@ def execute_query(
             answer_type = "generated"
         else:
             t_route_start = time.perf_counter()
-            context = build_schema_context(db=db, source_ids=source_ids, version=version)
-            features = extract_features(question, context)
+            context = schema_context if schema_context is not None else build_schema_context(db=db, source_ids=source_ids, version=version)
+            features = extract_features(
+                effective_question,
+                context,
+                carried_entity_filters=carried_filter_objs if condense_cfg.enabled else None,
+                carried_identifiers=carried_id_list if condense_cfg.enabled else None,
+            )
             trace_features = features.model_dump()
 
             # Cross-encoder availability check
@@ -565,7 +603,7 @@ def execute_query(
                                 query_id=q_record.id,
                                 raw_query=question,
                                 history=history,
-                                condensed_query=None,
+                                condensed_query=trace_condensed_query,
                                 features=trace_features,
                                 route="structured",
                                 route_reason="; ".join(getattr(decision, "reasons", []) or []) or None,
@@ -682,7 +720,7 @@ def execute_query(
                             query_id=q_record.id,
                             raw_query=question,
                             history=history,
-                            condensed_query=None,
+                            condensed_query=trace_condensed_query,
                             features=trace_features,
                             route="structured",
                             route_reason="; ".join(getattr(decision, "reasons", []) or []) or None,
@@ -770,7 +808,7 @@ def execute_query(
                     query_id=q_record.id,
                     raw_query=question,
                     history=history,
-                    condensed_query=None,
+                    condensed_query=trace_condensed_query,
                     features=trace_features,
                     route="structured",
                     route_reason="; ".join(getattr(decision, "reasons", []) or []) or None,
@@ -824,15 +862,38 @@ def execute_query(
     embedder = embedder or get_embedder()
     llm = llm_client or get_llm_client(model_name=model_name)
 
-    # 1. Pipeline retrieval (contextualize follow-up queries using recent history)
-    search_question = contextualize_search_query(question, history)
-    if search_question != question:
-        route_info_dict["rewritten_question"] = search_question
+    # 1. Pipeline retrieval (uses condensed standalone query when H1 condensation enabled; else legacy fallback)
+    if condense_cfg.enabled:
+        search_question = effective_question
+        if condense_res.did_condense or not condense_res.validator_passed:
+            route_info_dict["condense"] = {
+                "did_condense": condense_res.did_condense,
+                "used_llm": condense_res.used_llm,
+                "validator_passed": condense_res.validator_passed,
+                "validator_reason": condense_res.validator_reason,
+                "skipped_reason": condense_res.skipped_reason,
+                "carried_identifiers": condense_res.carried_identifiers,
+                "carried_filters": condense_res.carried_filters,
+            }
+    else:
+        search_question = contextualize_search_query(question, history)
+        if search_question != question:
+            route_info_dict["rewritten_question"] = search_question
 
-    # 1b. Semantic Answer Cache lookup (only when no history/filters and not mock)
+    # 1b. Semantic Answer Cache lookup (allow if no history, OR H1 resolved standalone/condensed query safely)
     cache_q_vec: Optional[List[float]] = None
     cache_scope_key = ",".join(str(s) for s in sorted(source_ids or []))
-    if not history and (filters is None or filters.is_empty()) and not getattr(llm, "is_mock", False):
+    cache_allowed_for_history = (
+        not history
+        or (
+            condense_cfg.enabled
+            and (
+                condense_res.skipped_reason == "standalone_query"
+                or (condense_res.did_condense and condense_res.validator_passed)
+            )
+        )
+    )
+    if cache_allowed_for_history and (filters is None or filters.is_empty()) and not getattr(llm, "is_mock", False):
         cached, cache_q_vec = _lookup_semantic_cache(
             db=db,
             tenant_id=q_tenant_id,
@@ -873,7 +934,7 @@ def execute_query(
                 query_id=q_rec.id,
                 raw_query=question,
                 history=history,
-                condensed_query=None,
+                condensed_query=trace_condensed_query,
                 features=trace_features,
                 route=route_name,
                 route_reason=("; ".join(getattr(route_decision, "reasons", []) or []) or None) if route_decision else None,
@@ -1055,7 +1116,7 @@ def execute_query(
             query_id=q_record.id,
             raw_query=question,
             history=history,
-            condensed_query=None,
+            condensed_query=trace_condensed_query,
             features=trace_features,
             route=route_name,
             route_reason=("; ".join(getattr(route_decision, "reasons", []) or []) or None) if route_decision else None,
@@ -1180,7 +1241,7 @@ def execute_query(
         claim_grounding = verify_answer_claims(answer or "", prompt_chunks)
         route_info_dict["claim_grounding"] = claim_grounding
 
-        if status == "answered" and not is_mock and not history and (filters is None or filters.is_empty()):
+        if status == "answered" and not is_mock and cache_allowed_for_history and (filters is None or filters.is_empty()):
             _store_semantic_cache(
                 db=db,
                 tenant_id=q_tenant_id,
@@ -1263,7 +1324,7 @@ def execute_query(
         query_id=q_record.id,
         raw_query=question,
         history=history,
-        condensed_query=None,
+        condensed_query=trace_condensed_query,
         features=trace_features,
         route=route_name,
         route_reason=("; ".join(getattr(route_decision, "reasons", []) or []) or None) if route_decision else None,
@@ -1488,6 +1549,8 @@ def execute_query_stream(
     model_name: Optional[str] = None,
     llm_client: Optional[LLMClient] = None,
     embedder: Optional[Embedder] = None,
+    condense_llm_client: Optional[LLMClient] = None,
+    condense_config: Optional[CondenseConfig] = None,
 ) -> Iterator[Dict[str, Any]]:
     """
     Stream RAG tokens via llm.generate_stream() for SSE endpoints.
@@ -1504,16 +1567,37 @@ def execute_query_stream(
     embedder = embedder or get_embedder()
     llm = llm_client or get_llm_client(model_name=model_name)
 
+    condense_cfg = resolve_condense_config(explicit=condense_config)
+    stream_ctx = build_schema_context(db=db, source_ids=source_ids) if (strategy == "auto" or (condense_cfg.enabled and history)) else None
+    condense_res = condense_query(
+        question,
+        history,
+        llm_client=condense_llm_client or llm,
+        schema_context=stream_ctx,
+        cfg=condense_cfg,
+        allow_llm=True,
+    )
+    effective_question = condense_res.standalone_query if condense_cfg.enabled else question
+    trace_condensed_query = effective_question if (condense_cfg.enabled and condense_res.did_condense and effective_question != question.strip()) else None
+    carried_filter_objs = [FilterValueMatch(**cf) for cf in condense_res.carried_filters]
+    carried_id_list = list(condense_res.carried_identifiers)
+
     # Check structured route or non-RAG fast paths via execute_query
     if strategy == "auto":
-        ctx = build_schema_context(db=db, source_ids=source_ids)
-        feats = extract_features(question, ctx)
+        ctx = stream_ctx if stream_ctx is not None else build_schema_context(db=db, source_ids=source_ids)
+        feats = extract_features(
+            effective_question if condense_cfg.enabled else question,
+            ctx,
+            carried_entity_filters=carried_filter_objs if condense_cfg.enabled else None,
+            carried_identifiers=carried_id_list if condense_cfg.enabled else None,
+        )
         decision = decide_route(feats, availability={"cross_encoder_available": True})
         if decision.route == "structured":
             res = execute_query(
                 db=db, question=question, source_ids=source_ids, top_k=k, min_score=threshold,
                 strategy=strategy, scope=scope, assistant_guidelines=assistant_guidelines,
                 history=history, model_name=model_name, llm_client=llm, embedder=embedder,
+                condense_llm_client=condense_llm_client, condense_config=condense_config,
             )
             if res.get("answer"):
                 yield {"type": "delta", "delta": res["answer"]}
@@ -1521,7 +1605,7 @@ def execute_query_stream(
             return
         strategy = decision.strategy
 
-    search_question = contextualize_search_query(question, history)
+    search_question = effective_question if condense_cfg.enabled else contextualize_search_query(question, history)
     retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
         db=db, question=search_question, source_ids=source_ids, strategy=strategy,
         top_k=k, min_score=threshold, embedder=embedder, scope=scope,
@@ -1625,7 +1709,7 @@ def execute_query_stream(
         query_id=q_record.id,
         raw_query=question,
         history=history,
-        condensed_query=None,
+        condensed_query=trace_condensed_query,
         features=None,
         route="rag",
         route_reason="streaming_rag",

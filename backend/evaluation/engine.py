@@ -957,6 +957,14 @@ def execute_eval_run(
     completed_count = 0
     cache_attack_pairs: Dict[str, List[float]] = {}
     cache_attack_embedder = None
+    p_cfg_obj = (
+        db.query(PipelineConfig).filter(PipelineConfig.id == pipeline_config_id).first()
+        if pipeline_config_id
+        else None
+    )
+    from generation.condense import condense_query, resolve_condense_config
+    from routing.features import FilterValueMatch
+    eval_condense_cfg = resolve_condense_config(pipeline_cfg=p_cfg_obj, variant=var)
 
     try:
         for idx, item in enumerate(items, start=1):
@@ -979,11 +987,57 @@ def execute_eval_run(
             item_llm_calls = 0
             item_judge_calls = 0
 
+            # Extract conversation history from EvalItem tags if present ("history_json:...")
+            item_history = None
+            for tg in (item.tags or []):
+                tgs = str(tg)
+                if tgs.startswith("history_json:"):
+                    try:
+                        parsed_hist = json.loads(tgs[len("history_json:"):])
+                        if isinstance(parsed_hist, list):
+                            item_history = parsed_hist
+                    except Exception:
+                        pass
+                    break
+
+            # Build schema context once per item & apply H1 condensation before router & retrieval
+            try:
+                r_ctx = build_schema_context(db=db, source_ids=source_ids)
+            except Exception:
+                r_ctx = None
+
+            if eval_condense_cfg.enabled:
+                cond_res = condense_query(
+                    item.question.strip(),
+                    item_history,
+                    llm_client=active_llm if run.generate else None,
+                    schema_context=r_ctx,
+                    cfg=eval_condense_cfg,
+                    allow_llm=bool(run.generate),
+                )
+                if cond_res.used_llm:
+                    if budget_tracker:
+                        budget_tracker.record_generation_call()
+                    item_llm_calls += 1
+                effective_question = cond_res.standalone_query
+                carried_filters = [FilterValueMatch(**cf) for cf in cond_res.carried_filters]
+                carried_ids = list(cond_res.carried_identifiers)
+            else:
+                effective_question = item.question.strip()
+                carried_filters = None
+                carried_ids = None
+
             # Dry-run the router for EVERY item independently of the retrieval strategy (zero cost)
             predicted_route = None
             try:
-                r_ctx = build_schema_context(db=db, source_ids=source_ids)
-                r_feats = extract_features(item.question.strip(), r_ctx)
+                if r_ctx is None:
+                    r_ctx = build_schema_context(db=db, source_ids=source_ids)
+                r_feats = extract_features(
+                    effective_question,
+                    r_ctx,
+                    carried_entity_filters=carried_filters,
+                    carried_identifiers=carried_ids,
+                )
                 r_dec = decide_route(r_feats)
                 predicted_route = r_dec.route
             except Exception:
@@ -1085,7 +1139,7 @@ def execute_eval_run(
 
                 chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
                     db=db,
-                    question=item.question,
+                    question=effective_question,
                     source_ids=source_ids,
                     index_run_id=None,
                     index_run_ids=resolved_index_runs_list,
@@ -1131,7 +1185,7 @@ def execute_eval_run(
                         item_llm_calls += 1
 
                         top_chunks = chunks_pool[:top_k]
-                        prompt = build_rag_prompt(item.question, top_chunks)
+                        prompt = build_rag_prompt(item.question, top_chunks, history=item_history)
                         t_gen_start = time.perf_counter()
                         try:
                             gen_resp = active_llm.generate(prompt)

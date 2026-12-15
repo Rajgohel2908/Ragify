@@ -172,7 +172,12 @@ GENERAL_AGG_WORDS = {
 
 # ── Core Feature Extractor ───────────────────────────────────────────────────
 
-def extract_features(question: str, context: KBSchemaContext) -> QueryFeatures:
+def extract_features(
+    question: str,
+    context: KBSchemaContext,
+    carried_entity_filters: Optional[List[FilterValueMatch]] = None,
+    carried_identifiers: Optional[List[str]] = None,
+) -> QueryFeatures:
     """
     Extract pure QueryFeatures from question and schema context.
     Deterministic, rule-based, no LLM.
@@ -193,6 +198,11 @@ def extract_features(question: str, context: KBSchemaContext) -> QueryFeatures:
     # Deduplicate candidates preserving order
     unique_candidates = list(dict.fromkeys(candidates))
     identifier_hits = list(context.resolve_identifiers(unique_candidates))
+    if carried_identifiers and not identifier_hits:
+        for cid in carried_identifiers:
+            if cid and cid not in unique_candidates:
+                unique_candidates.append(cid)
+        identifier_hits = list(context.resolve_identifiers(unique_candidates))
 
     # 2. Aggregation Intent
     agg_intent: Optional[AggregationIntent] = None
@@ -309,6 +319,15 @@ def extract_features(question: str, context: KBSchemaContext) -> QueryFeatures:
                             source_id=sid,
                         ))
 
+    if carried_entity_filters:
+        existing_col_keys = {(f.source_id, f.column) for f in filter_values}
+        for cf in carried_entity_filters:
+            if (cf.source_id, cf.column) not in existing_col_keys:
+                key = (cf.source_id, cf.column, cf.value)
+                if key not in seen_filters:
+                    seen_filters.add(key)
+                    filter_values.append(cf)
+
     # Parse top_n
     top_n = 1
     m_top = re.search(r"\btop\s+(\d+)\b", q_clean, re.IGNORECASE)
@@ -388,6 +407,12 @@ def extract_features(question: str, context: KBSchemaContext) -> QueryFeatures:
         if agg_intent:
             agg_phrase_words.update(re.findall(r"[a-zA-Z0-9]+", agg_intent.matched_phrase.lower()))
 
+        carryover_pronouns = (
+            {"he", "she", "him", "his", "her", "hers", "they", "them", "uski", "uska", "uske", "unka", "unki", "unke", "this", "that", "it", "its"}
+            if (carried_entity_filters or carried_identifiers)
+            else set()
+        )
+
         for w in q_words:
             if (
                 w in STOPWORDS
@@ -396,6 +421,7 @@ def extract_features(question: str, context: KBSchemaContext) -> QueryFeatures:
                 or w in GROUP_BY_WORDS
                 or w in GENERAL_AGG_WORDS
                 or w in agg_phrase_words
+                or w in carryover_pronouns
                 or (m_top and w in (str(top_n), "top"))
             ):
                 continue

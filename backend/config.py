@@ -109,6 +109,11 @@ GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "30"))
 
+# Phase H1: Conversation-aware query condensation
+CONDENSE_ENABLED: bool = _env_bool("CONDENSE_ENABLED", default=True)
+CONDENSE_MODEL: Optional[str] = os.getenv("CONDENSE_MODEL", "").strip() or None
+CONDENSE_MAX_HISTORY_TURNS: int = _env_int("CONDENSE_MAX_HISTORY_TURNS", 4)
+
 # Stage 3: LLM Tier Guard & Public Chat Priors
 LLM_TIER: str = os.getenv("LLM_TIER", "unpaid").lower()  # paid | unpaid
 FREE_TIER_MODEL: str = os.getenv("FREE_TIER_MODEL", "gemini-3.5-flash-lite")
