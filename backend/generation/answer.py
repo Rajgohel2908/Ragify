@@ -375,6 +375,7 @@ def execute_query(
     condense_config: Optional[CondenseConfig] = None,
     gate_config: Optional[GateConfig] = None,
     context_config: Optional[Any] = None,
+    cache_config: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Execute full RAG pipeline or structured computed path for a user question:
@@ -414,7 +415,7 @@ def execute_query(
         if filters is None and cfg_spec.get("filters_default"):
             filters = RetrievalFilters(**cfg_spec["filters_default"])
         if index_run_id is None:
-            cfg_index_runs = [int(rid) for rid in (pipeline_cfg.index_runs or {}).values() if rid]
+            cfg_index_runs = [int(rid) for rid in (pipeline_cfg.index_runs or {}).values() if rid] or None
     else:
         k = top_k if top_k is not None else config.TOP_K
         cand_n = candidates_n if candidates_n is not None else config.CANDIDATES_N
@@ -424,7 +425,17 @@ def execute_query(
     th_rerank = min_rerank if min_rerank is not None else config.MIN_RERANK
     gate_cfg = resolve_gate_config(pipeline_cfg=pipeline_cfg, explicit=gate_config)
     from retrieval.context import assemble_context_chunks, resolve_context_config
+    from generation.cache import (
+        build_cache_scope_hash,
+        build_kb_version_key,
+        build_pipeline_config_version,
+        detect_answer_language,
+        lookup_semantic_cache_h4,
+        resolve_cache_config,
+        store_semantic_cache_h4,
+    )
     ctx_cfg = resolve_context_config(pipeline_cfg=pipeline_cfg, explicit=context_config)
+    cache_cfg = resolve_cache_config(pipeline_cfg=pipeline_cfg, explicit=cache_config)
     if candidates_n is None and pipeline_cfg is None:
         cand_n = gate_cfg.candidates_n
     k = min(k, ctx_cfg.max_k) if top_k is None else k
@@ -868,9 +879,14 @@ def execute_query(
         if search_question != question:
             route_info_dict["rewritten_question"] = search_question
 
-    # 1b. Semantic Answer Cache lookup (allow if no history, OR H1 resolved standalone/condensed query safely)
+    # 1b. Semantic Answer Cache lookup (H4: scoped, version-pinned, entity-guarded, route-bypassed)
     cache_q_vec: Optional[List[float]] = None
     cache_scope_key = ",".join(str(s) for s in sorted(source_ids or []))
+    cache_tenant_id = q_tenant_id if q_tenant_id is not None else 1
+    cache_scope_hash = build_cache_scope_hash(cache_tenant_id, source_ids, scope=scope)
+    cache_kb_ver = build_kb_version_key(db, source_ids, run_ids=cfg_index_runs)
+    cache_pc_ver = build_pipeline_config_version(pipeline_cfg, gate_cfg, ctx_cfg, cache_cfg)
+    cache_lang = detect_answer_language(search_question)
     cache_allowed_for_history = (
         not history
         or (
@@ -882,13 +898,20 @@ def execute_query(
         )
     )
     if cache_allowed_for_history and (filters is None or filters.is_empty()) and not getattr(llm, "is_mock", False):
-        cached, cache_q_vec = _lookup_semantic_cache(
+        cached, cache_q_vec = lookup_semantic_cache_h4(
             db=db,
-            tenant_id=q_tenant_id,
+            tenant_id=cache_tenant_id,
             scope_key=cache_scope_key,
+            scope_hash=cache_scope_hash,
+            kb_version=cache_kb_ver,
+            pipeline_config_version=cache_pc_ver,
+            answer_language=cache_lang,
             question=search_question,
             embedder=embedder,
             source_ids=source_ids or [],
+            cache_cfg=cache_cfg,
+            route_name=route_name,
+            legacy_idx_key=_active_index_version_key(db, source_ids or []),
             trace_meta=trace_cache_decision,
         )
         if cached is not None:
@@ -903,7 +926,7 @@ def execute_query(
                 strategy="cache",
                 filters={},
                 route=route_name,
-                route_info=safe_json({"cache_hit": True, "cached_id": cached.id}),
+                route_info=safe_json({"cache_hit": True, "cached_id": cached.id, "cache_tier": trace_cache_decision.get("tier")}),
                 answer_type=cached.answer_type or "generated",
                 status="answered",
                 answer=cached.answer,
@@ -928,7 +951,7 @@ def execute_query(
                 route_reason=("; ".join(getattr(route_decision, "reasons", []) or []) or None) if route_decision else None,
                 cache_decision=trace_cache_decision,
                 retrieved_chunks=[],
-                gate_inputs={"cache_hit": True},
+                gate_inputs={"cache_hit": True, "cache_tier": trace_cache_decision.get("tier")},
                 gate_decision="pass",
                 enrichment_chunk_ids=[],
                 final_prompt_chunk_ids=[],
@@ -951,7 +974,7 @@ def execute_query(
                 "invalid_citations": [],
                 "claim_grounding": [],
                 "retrieved": [],
-                "evidence": {"passed": True, "cache_hit": True},
+                "evidence": {"passed": True, "cache_hit": True, "cache_tier": trace_cache_decision.get("tier")},
                 "config": {"strategy": "cache", "top_k": k, "min_score": threshold},
                 "pipeline_config_id": pipeline_config_id,
                 "latency_ms": {"total": t_total, "generate": 0.0},
@@ -959,7 +982,7 @@ def execute_query(
             }
     else:
         bypass_reason = "history_present" if history else ("filters_present" if filters and not filters.is_empty() else "mock_llm")
-        trace_cache_decision["reason"] = bypass_reason
+        trace_cache_decision.update({"reason": bypass_reason, "tier": "bypassed"})
     # If the router resolved a single target structured table (e.g. 'departments' for head_of_department / office_room),
     # retrieve from that table first so larger tables like 'courses' don't crowd it out of top_k.
     _target_sid = None
@@ -1266,23 +1289,31 @@ def execute_query(
 
         if (
             status == "answered"
-            and gate_decision_label != "weak_evidence"
+            and gate_decision_label == "pass"
+            and len(invalid_citations) == 0
             and not is_mock
             and cache_allowed_for_history
             and (filters is None or filters.is_empty())
         ):
-            _store_semantic_cache(
+            store_semantic_cache_h4(
                 db=db,
-                tenant_id=q_tenant_id,
+                tenant_id=cache_tenant_id,
                 scope_key=cache_scope_key,
+                scope_hash=cache_scope_hash,
+                kb_version=build_kb_version_key(db, source_ids, run_ids=resolved_run_ids),
+                pipeline_config_version=cache_pc_ver,
+                answer_language=cache_lang,
                 run_ids=resolved_run_ids,
                 question=search_question,
                 q_vec=cache_q_vec,
                 embedder=embedder,
                 answer=answer or "",
                 citations=valid_citations,
-                route=route_name,
+                route=route_name or "rag",
                 answer_type=answer_type,
+                cache_cfg=cache_cfg,
+                verified=True,
+                gate_decision=gate_decision_label,
             )
 
     except LLMError as e:
@@ -1501,39 +1532,28 @@ def _lookup_semantic_cache(
     threshold: float = 0.96,
     trace_meta: Optional[Dict[str, Any]] = None,
 ):
-    try:
-        idx_key = _active_index_version_key(db, source_ids)
-        if trace_meta is not None:
-            trace_meta.update({"hit": False, "score": None, "key": idx_key, "threshold": threshold, "tier": "semantic"})
-        rows = (
-            db.query(SemanticCacheEntry)
-            .filter(
-                SemanticCacheEntry.tenant_id == tenant_id,
-                SemanticCacheEntry.scope_key == scope_key,
-                SemanticCacheEntry.index_version_key == idx_key,
-            )
-            .order_by(SemanticCacheEntry.id.desc())
-            .limit(100)
-            .all()
-        )
-        if not rows:
-            return None, None
-        q_vec = embedder.embed_query(question)
-        best_row = None
-        best_sim = 0.0
-        best_any_sim = 0.0
-        for r in rows:
-            sim = _cosine_sim(q_vec, r.question_embedding or [])
-            if sim > best_any_sim:
-                best_any_sim = sim
-            if sim >= threshold and sim > best_sim:
-                best_sim = sim
-                best_row = r
-        if trace_meta is not None:
-            trace_meta.update({"hit": best_row is not None, "score": round(best_any_sim, 4)})
-        return best_row, q_vec
-    except Exception:
-        return None, None
+    from generation.cache import (
+        CacheConfig,
+        build_cache_scope_hash,
+        build_kb_version_key,
+        detect_answer_language,
+        lookup_semantic_cache_h4,
+    )
+    return lookup_semantic_cache_h4(
+        db=db,
+        tenant_id=tenant_id,
+        scope_key=scope_key,
+        scope_hash=build_cache_scope_hash(tenant_id, source_ids),
+        kb_version=build_kb_version_key(db, source_ids),
+        pipeline_config_version="default",
+        answer_language=detect_answer_language(question),
+        question=question,
+        embedder=embedder,
+        source_ids=source_ids,
+        cache_cfg=CacheConfig(mode="legacy", threshold=threshold),
+        legacy_idx_key=_active_index_version_key(db, source_ids),
+        trace_meta=trace_meta,
+    )
 
 
 def _store_semantic_cache(
@@ -1549,24 +1569,25 @@ def _store_semantic_cache(
     route: str,
     answer_type: str,
 ) -> None:
-    try:
-        vec = q_vec if q_vec is not None else embedder.embed_query(question)
-        idx_key = ",".join(str(r) for r in sorted(run_ids or [])) or "none"
-        entry = SemanticCacheEntry(
-            tenant_id=tenant_id,
-            scope_key=scope_key,
-            index_version_key=idx_key,
-            question=question,
-            question_embedding=vec,
-            answer=answer,
-            citations=safe_json(citations),
-            route=route,
-            answer_type=answer_type,
-        )
-        db.add(entry)
-        db.commit()
-    except Exception:
-        db.rollback()
+    from generation.cache import CacheConfig, store_semantic_cache_h4
+    store_semantic_cache_h4(
+        db=db,
+        tenant_id=tenant_id,
+        scope_key=scope_key,
+        scope_hash="",
+        kb_version=",".join(str(r) for r in sorted(run_ids or [])) or "none",
+        pipeline_config_version="default",
+        answer_language="en",
+        run_ids=run_ids,
+        question=question,
+        q_vec=q_vec,
+        embedder=embedder,
+        answer=answer,
+        citations=citations,
+        route=route,
+        answer_type=answer_type,
+        cache_cfg=CacheConfig(mode="legacy"),
+    )
 
 
 def execute_query_stream(

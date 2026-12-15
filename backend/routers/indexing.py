@@ -197,6 +197,8 @@ def create_rechunk_source_version(
         ))
 
     db.commit()
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=t_id, source_id=source_id)
     return new_version
 
 
@@ -810,6 +812,8 @@ def perform_indexing(
                                chunk_count=total_chunks, finished_at=datetime.utcnow()):
             raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
         db.commit()
+        from generation.cache import invalidate_semantic_cache
+        invalidate_semantic_cache(db, tenant_id=t_id, source_id=source_id)
         logger.info(
             "Index run status transition (run_id=%s, source_id=%s, status=running->completed, chunk_count=%d)",
             run_id, source_id, total_chunks,

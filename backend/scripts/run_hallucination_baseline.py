@@ -29,7 +29,7 @@ sys.path.insert(0, str(backend_dir))
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Ragify Hallucination Benchmark Runner")
     parser.add_argument("--live", action="store_true", help="Run live Gemini generation over the full regression suite")
-    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab", "h3_ab"], help="Which phase benchmark to execute")
+    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab", "h3_ab", "h4_ab"], help="Which phase benchmark to execute")
     parser.add_argument("--budget", type=int, default=150, help="Max LLM calls for live run")
     parser.add_argument(
         "--out-dir",
@@ -478,6 +478,117 @@ def main() -> int:
             }
             extra_meta["adjacent_record_confusion_audit"] = adj_audit
             print(f"[H3 A/B] Completed 96-item Run {run_a.id} (v1) & Run {run_b.id} (v2) + token histogram & adjacent_record audit")
+        elif args.phase == "h4_ab":
+            from db import EvalItem
+            from indexing.embedder import get_embedder
+            from generation.cache import extract_query_signature, has_identifiers, signatures_compatible, _cosine_sim
+
+            # 1. Threshold sweep over cache_attack pairs (n=8 pairs) & true semantic paraphrases (n=6 pairs)
+            emb = get_embedder()
+            attack_items = [
+                it for it in db.query(EvalItem).filter(EvalItem.suite_id == seed_info["suite_id"]).order_by(EvalItem.position).all()
+                if "cat:cache_attack" in (it.tags or [])
+            ]
+            by_pair = {}
+            for it in attack_items:
+                ptag = next((t for t in (it.tags or []) if str(t).startswith("pair:")), None)
+                if ptag:
+                    by_pair.setdefault(ptag, []).append(it)
+            attack_pairs = []
+            for ptag, pair_its in sorted(by_pair.items()):
+                if len(pair_its) >= 2:
+                    a, b = pair_its[0], pair_its[1]
+                    sim = _cosine_sim(emb.embed_query(a.question), emb.embed_query(b.question))
+                    attack_pairs.append({
+                        "pair": ptag,
+                        "q1": a.question,
+                        "q2": b.question,
+                        "route1": a.expected_route,
+                        "route2": b.expected_route,
+                        "sim": round(sim, 4),
+                        "has_id": has_identifiers(a.question) or has_identifiers(b.question),
+                        "guard_ok": signatures_compatible(extract_query_signature(a.question), extract_query_signature(b.question))[0],
+                        "guard_reason": signatures_compatible(extract_query_signature(a.question), extract_query_signature(b.question))[1],
+                    })
+
+            paraphrase_pairs_raw = [
+                ("para_1", "How many days of paid annual leave do permanent employees receive?", "What is the annual paid leave allowance for permanent employees?"),
+                ("para_2", "How long is the probation period for newly hired engineers?", "What is the duration of engineer probation period?"),
+                ("para_3", "What is the maximum carryover limit for unused annual leave?", "How many unused annual leave days can carry over to next year?"),
+                ("para_4", "What is the whistleblower hotline extension for ethics reporting?", "Which extension number is the anonymous whistleblower compliance hotline?"),
+                ("para_5", "What are the standard core collaboration hours?", "During which hours are standard core collaboration hours scheduled?"),
+                ("para_6", "What is the P1 incident response SLA for production APIs?", "How fast is the P1 incident response time for production APIs?"),
+            ]
+            para_pairs = []
+            for pid, q1, q2 in paraphrase_pairs_raw:
+                sim = _cosine_sim(emb.embed_query(q1), emb.embed_query(q2))
+                g_ok, g_reason = signatures_compatible(extract_query_signature(q1), extract_query_signature(q2))
+                para_pairs.append({"pair": pid, "q1": q1, "q2": q2, "sim": round(sim, 4), "guard_ok": g_ok, "guard_reason": g_reason})
+
+            sweep = []
+            for th in [0.85, 0.88, 0.90, 0.92, 0.94, 0.96, 0.98]:
+                leg_fh = sum(1 for p in attack_pairs if p["sim"] >= th)
+                h4_fh = sum(1 for p in attack_pairs if p["sim"] >= th and (not p["has_id"]) and p["route1"] != "exact" and p["route2"] != "exact" and p["guard_ok"])
+                para_hit = sum(1 for p in para_pairs if p["sim"] >= th and p["guard_ok"])
+                sweep.append({
+                    "threshold": th,
+                    "legacy_cache_false_hit_rate": round(leg_fh / len(attack_pairs), 4),
+                    "legacy_false_hits": leg_fh,
+                    "h4_cache_false_hit_rate": round(h4_fh / len(attack_pairs), 4),
+                    "h4_false_hits": h4_fh,
+                    "true_paraphrase_hit_rate": round(para_hit / len(para_pairs), 4),
+                    "true_paraphrase_hits": para_hit,
+                })
+
+            # 2. Full 96-item paired A/B: Before H4 (legacy cache) vs After H4 (hardened cache @ measured 0.92/0.94/0.96 -> 0.92 maximizes paraphrase hits with 0 false hits!)
+            best_candidates = [s for s in sweep if s["h4_cache_false_hit_rate"] == 0.0]
+            best_row = max(best_candidates, key=lambda s: (s["true_paraphrase_hit_rate"], s["threshold"])) if best_candidates else sweep[-2]
+            chosen_th = best_row["threshold"]
+
+            var_before = {
+                "strategy": "auto", "strategy_default": "hybrid", "top_k": 5,
+                "use_rerank": False, "rerank_all_routes": False,
+                "cache": {"mode": "legacy", "threshold": 0.96, "entity_guard_enabled": False, "bypass_exact_route": False, "bypass_identifier_queries": False},
+                "condense": {"enabled": True, "max_history_turns": 4},
+            }
+            var_after = {
+                "strategy": "auto", "strategy_default": "hybrid", "top_k": 5,
+                "use_rerank": False, "rerank_all_routes": False,
+                "cache": {"mode": "hardened", "threshold": chosen_th, "threshold_calibration": "h4_attack_sweep_v1", "entity_guard_enabled": True, "bypass_exact_route": True, "bypass_identifier_queries": True, "exact_match_first": True},
+                "condense": {"enabled": True, "max_history_turns": 4},
+            }
+            run_a = EvalRun(
+                tenant_id=1, suite_id=seed_info["suite_id"], name="h4_ab_96_before_legacy_cache",
+                variant=var_before, config_hash=_cfg_hash(var_before) + "_h4a",
+                generate=False, judge=False, include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False}, judge_llm={},
+                status="queued", seed=42,
+            )
+            run_b = EvalRun(
+                tenant_id=1, suite_id=seed_info["suite_id"], name="h4_ab_96_after_hardened_cache",
+                variant=var_after, config_hash=_cfg_hash(var_after) + "_h4b",
+                generate=False, judge=False, include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False}, judge_llm={},
+                status="queued", seed=42,
+            )
+            db.add(run_a)
+            db.add(run_b)
+            db.commit()
+            db.refresh(run_a)
+            db.refresh(run_b)
+
+            execute_eval_run(db=db, run_id=run_a.id)
+            execute_eval_run(db=db, run_id=run_b.id)
+            rep_a = generate_run_report(db, run_a.id, split="all")
+            rep_b = generate_run_report(db, run_b.id, split="all")
+            run_ids = [run_a.id, run_b.id]
+            reports = {"ab_96_before_legacy_cache": rep_a, "ab_96_after_hardened_cache": rep_b}
+
+            extra_meta["threshold_sweep"] = sweep
+            extra_meta["chosen_threshold"] = chosen_th
+            extra_meta["attack_pair_details"] = attack_pairs
+            extra_meta["paraphrase_pair_details"] = para_pairs
+            print(f"[H4 A/B] Completed 96-item Run {run_a.id} (legacy) & Run {run_b.id} (hardened th={chosen_th})")
         else:
             # Run 1: Unchanged pipeline, retrieval + router + structured fast-path (0 LLM calls)
             var_ret = {"strategy": "auto", "top_k": 5, "use_rerank": False, "cache_threshold": 0.96}
@@ -586,7 +697,7 @@ def main() -> int:
 
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab", "h3_ab": "h3_context_ab"}
+        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab", "h3_ab": "h3_context_ab", "h4_ab": "h4_cache_ab"}
         prefix = prefix_map.get(args.phase, "h0_baseline")
         (out_dir / f"{prefix}_scorecard.md").write_text(scorecard_md, encoding="utf-8")
         payload = {

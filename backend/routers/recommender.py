@@ -362,6 +362,8 @@ def apply_recommendation(
         rec.decided_at = datetime.utcnow()
 
     db.commit()
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=rec.tenant_id)
     db.refresh(baseline_cfg)
     db.refresh(recommended_cfg)
     db.refresh(rec)

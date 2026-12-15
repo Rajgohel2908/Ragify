@@ -985,13 +985,21 @@ class QueryFeedback(Base):
 
 
 class SemanticCacheEntry(Base):
-    """Semantic answer cache keyed by tenant, scope, and active index runs."""
+    """Semantic answer cache keyed by tenant, scope_hash, kb_version, config version, language, and TTL."""
     __tablename__ = "semantic_cache"
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     scope_key = Column(Text, nullable=False, index=True)
     index_version_key = Column(Text, nullable=False, index=True)
+    normalized_question = Column(Text, nullable=True)
+    scope_hash = Column(Text, nullable=True, index=True)
+    kb_version = Column(Text, nullable=True, index=True)
+    pipeline_config_version = Column(Text, nullable=False, default="default")
+    answer_language = Column(Text, nullable=False, default="en")
+    verified = Column(Boolean, nullable=False, default=True)
+    entity_signature = Column(JSONB, nullable=False, default=dict)
+    expires_at = Column(DateTime, nullable=True)
     question = Column(Text, nullable=False)
     question_embedding = Column(JSONB, nullable=False)
     answer = Column(Text, nullable=False)
@@ -1072,7 +1080,7 @@ def init_db():
         "014_spaces_assistants_keys.sql", "015_connectors_vault.sql",
         "016_semantic_layer.sql", "017_chat_threads_rls.sql",
         "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
-        "021_phase_h0_traces.sql", "022_phase_h3_context_provenance.sql",
+        "021_phase_h0_traces.sql", "022_phase_h3_context_provenance.sql", "023_phase_h4_semantic_cache.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():

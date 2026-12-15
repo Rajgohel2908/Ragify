@@ -963,12 +963,19 @@ def execute_eval_run(
         else None
     )
     from generation.condense import condense_query, resolve_condense_config
+    from generation.cache import (
+        extract_query_signature,
+        has_identifiers,
+        resolve_cache_config,
+        signatures_compatible,
+    )
     from retrieval.context import assemble_context_chunks, resolve_context_config
     from retrieval.gate import resolve_gate_config
     from routing.features import FilterValueMatch
     eval_condense_cfg = resolve_condense_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_gate_cfg = resolve_gate_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_ctx_cfg = resolve_context_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_cache_cfg = resolve_cache_config(pipeline_cfg=p_cfg_obj, variant=var)
 
     try:
         for idx, item in enumerate(items, start=1):
@@ -1222,7 +1229,7 @@ def execute_eval_run(
             t_total = time.perf_counter() - t0
             latency_ms["total"] = round(t_total * 1000, 2)
 
-            # Cache-attack false-hit probe on paired near-duplicate items (observational measurement of active semantic cache threshold)
+            # Cache-attack false-hit probe on paired near-duplicate items
             cache_attack_false_hit: Optional[float] = None
             item_tags = [str(t) for t in (item.tags or [])]
             if "cat:cache_attack" in item_tags:
@@ -1233,12 +1240,26 @@ def execute_eval_run(
                         cache_attack_embedder = get_embedder()
                     q_vec_probe = cache_attack_embedder.embed_query(item.question.strip())
                     if pair_tag not in cache_attack_pairs:
-                        cache_attack_pairs[pair_tag] = q_vec_probe
+                        cache_attack_pairs[pair_tag] = (item.question.strip(), q_vec_probe, route_name)
                     else:
-                        prev_vec = cache_attack_pairs[pair_tag]
+                        prev_q, prev_vec, prev_route = cache_attack_pairs[pair_tag]
                         dot = sum(float(a) * float(b) for a, b in zip(prev_vec, q_vec_probe))
-                        cache_threshold = float(var.get("cache_threshold", 0.96))
-                        cache_attack_false_hit = 1.0 if dot >= cache_threshold else 0.0
+                        if not eval_cache_cfg.enabled:
+                            cache_attack_false_hit = 0.0
+                        elif eval_cache_cfg.bypass_exact_route and ((route_name or "").lower() == "exact" or (prev_route or "").lower() == "exact"):
+                            cache_attack_false_hit = 0.0
+                        elif eval_cache_cfg.bypass_identifier_queries and (has_identifiers(item.question) or has_identifiers(prev_q)):
+                            cache_attack_false_hit = 0.0
+                        elif dot < eval_cache_cfg.threshold:
+                            cache_attack_false_hit = 0.0
+                        elif eval_cache_cfg.entity_guard_enabled:
+                            ok, _ = signatures_compatible(
+                                extract_query_signature(prev_q),
+                                extract_query_signature(item.question),
+                            )
+                            cache_attack_false_hit = 1.0 if ok else 0.0
+                        else:
+                            cache_attack_false_hit = 1.0
 
             # Compute deterministic metrics
             item_metrics = compute_item_metrics(

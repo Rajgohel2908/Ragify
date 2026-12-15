@@ -244,7 +244,8 @@ def test_e2e_condense_flows_into_router_cache_retrieval_and_trace(h1_db):
     ))
     h1_db.commit()
 
-    # 1. Execute follow-up -> router + cache use condensed query -> cache hits with trace logging both raw and condensed
+    # 1. Execute follow-up -> router + cache use condensed query -> cache hits with legacy exact-route mode
+    from generation.cache import CacheConfig
     res = execute_query(
         db=h1_db,
         question="And what is his annual salary?",
@@ -255,6 +256,7 @@ def test_e2e_condense_flows_into_router_cache_retrieval_and_trace(h1_db):
         llm_client=ans_llm,
         condense_llm_client=cond_llm,
         embedder=emb,
+        cache_config=CacheConfig(mode="legacy", bypass_exact_route=False, bypass_identifier_queries=False),
     )
     assert res["answer"] == "Cached: EMP-101 earns 145000 [1]."
     tr = h1_db.query(QueryTrace).filter(QueryTrace.trace_id == res["trace_id"]).first()

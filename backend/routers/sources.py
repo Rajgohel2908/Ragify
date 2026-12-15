@@ -550,6 +550,8 @@ def delete_source(
         )
 
     db.commit()
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=auth.tenant_id, source_id=source_id)
     return {"deleted": True, "source_id": source_id}
 
 
@@ -641,6 +643,8 @@ def activate_source_version(
         )
     )
     db.commit()
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=tenant_id, source_id=source_id)
     return {
         "source_id": source_id,
         "activated_from_version": version_no,
@@ -729,6 +733,8 @@ def refresh_url_source(
         )
     )
     db.commit()
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=tenant_id, source_id=source_id)
     return {"source_id": source_id, "changed": True, "new_version": new_ver, "content_hash": new_hash}
 
 

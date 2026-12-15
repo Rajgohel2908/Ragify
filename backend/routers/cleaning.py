@@ -275,6 +275,8 @@ def approve_proposal(proposal_id: int, db: Session = Depends(get_db)):
         )
     prop.status     = "approved"
     prop.decided_at = datetime.utcnow()
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=getattr(prop, "tenant_id", None), source_id=prop.source_id)
     db.commit()
     db.refresh(prop)
     return _proposal_dict(prop)
@@ -337,6 +339,9 @@ def approve_all_proposals(
             p.decided_at = now
             approved_count += 1
 
+    if approved_count:
+        from generation.cache import invalidate_semantic_cache
+        invalidate_semantic_cache(db, source_id=source_id)
     db.commit()
     return {
         "approved_count": approved_count,
@@ -366,6 +371,8 @@ def apply_source_proposals(source_id: int, db: Session = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, source_id=source_id)
     return result
 
 

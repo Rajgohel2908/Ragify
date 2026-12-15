@@ -101,6 +101,15 @@ LOST_IN_MIDDLE_REORDER: bool = _env_bool("LOST_IN_MIDDLE_REORDER", default=True)
 PROVENANCE_GATE_WEIGHTING: bool = _env_bool("PROVENANCE_GATE_WEIGHTING", default=True)
 LOW_TRUST_ORIGIN_WEIGHT: float = float(os.getenv("LOW_TRUST_ORIGIN_WEIGHT", "0.85"))
 
+# Phase H4: Semantic Cache Safety & Entity/Scope Guard
+CACHE_MODE: str = os.getenv("CACHE_MODE", "hardened").strip().lower()
+SEMANTIC_CACHE_THRESHOLD: float = float(os.getenv("SEMANTIC_CACHE_THRESHOLD", "0.88"))
+CACHE_TTL_SECONDS: int = int(os.getenv("CACHE_TTL_SECONDS", "86400"))
+CACHE_EXACT_MATCH_FIRST: bool = _env_bool("CACHE_EXACT_MATCH_FIRST", default=True)
+CACHE_ENTITY_GUARD: bool = _env_bool("CACHE_ENTITY_GUARD", default=True)
+CACHE_BYPASS_EXACT_ROUTE: bool = _env_bool("CACHE_BYPASS_EXACT_ROUTE", default=True)
+CACHE_BYPASS_IDENTIFIER_QUERIES: bool = _env_bool("CACHE_BYPASS_IDENTIFIER_QUERIES", default=True)
+
 # Retrieval defaults
 TOP_K: int = int(os.getenv("TOP_K", "5"))
 MIN_SCORE: float = float(os.getenv("MIN_SCORE", "0.30"))
