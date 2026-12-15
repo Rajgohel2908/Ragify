@@ -926,6 +926,11 @@ def execute_eval_run(
     if not run.include_unreviewed:
         items_query = items_query.filter(EvalItem.reviewed.is_(True))
     items = items_query.order_by(EvalItem.position).all()
+    if isinstance(var.get("eval_split"), str) and var["eval_split"] in ("dev", "holdout"):
+        items = [it for it in items if (getattr(it, "split", None) or "dev") == var["eval_split"]]
+    if isinstance(var.get("eval_categories"), list) and var["eval_categories"]:
+        allowed_cats = {f"cat:{c}" if not str(c).startswith("cat:") else str(c) for c in var["eval_categories"]}
+        items = [it for it in items if any(str(t) in allowed_cats for t in (it.tags or []))]
 
     total_items = len(items)
     run.progress = {"total": total_items, "completed": 0, "status": "running"}
@@ -969,6 +974,13 @@ def execute_eval_run(
         resolve_cache_config,
         signatures_compatible,
     )
+    from generation.verifier import (
+        build_fail_safe_answer,
+        build_regeneration_prompt,
+        render_structured_answer,
+        resolve_verifier_config,
+        verify_generated_answer,
+    )
     from retrieval.context import assemble_context_chunks, resolve_context_config
     from retrieval.gate import resolve_gate_config
     from routing.features import FilterValueMatch
@@ -976,6 +988,7 @@ def execute_eval_run(
     eval_gate_cfg = resolve_gate_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_ctx_cfg = resolve_context_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_cache_cfg = resolve_cache_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_verifier_cfg = resolve_verifier_config(pipeline_cfg=p_cfg_obj, variant=var)
 
     try:
         for idx, item in enumerate(items, start=1):
@@ -1204,24 +1217,108 @@ def execute_eval_run(
                             chunks_pool[: min(top_k, eval_ctx_cfg.max_k)],
                             ctx_cfg=eval_ctx_cfg,
                         )
-                        prompt = build_rag_prompt(item.question, top_chunks, history=item_history)
+                        is_hardened_v = eval_verifier_cfg.mode == "hardened"
+                        use_struct_json = bool(is_hardened_v and eval_verifier_cfg.structured_json)
+                        prompt = build_rag_prompt(
+                            item.question,
+                            top_chunks,
+                            history=item_history,
+                            structured_json=use_struct_json,
+                            strict_weak_evidence=(evidence.get("decision") == "weak_evidence"),
+                        )
                         t_gen_start = time.perf_counter()
                         try:
                             gen_resp = active_llm.generate(prompt)
-                            t_gen_end = time.perf_counter()
-                            latency_ms["generate"] = round((t_gen_end - t_gen_start) * 1000, 2)
-                            actual_answer = gen_resp.text if hasattr(gen_resp, "text") else str(gen_resp)
-                            # Citation validation
-                            cit_res = parse_and_validate_citations(actual_answer, top_chunks)
-                            citations = list(cit_res["valid_ids"])
-                            all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
-                            if cit_res["invalid_citations"]:
-                                actual_status = "unverified"
-                            if evidence.get("decision") == "weak_evidence":
-                                from generation.answer import verify_answer_claims
-                                cg = verify_answer_claims(actual_answer or "", top_chunks)
-                                if not cg or any(not c.get("supported", False) for c in cg) or not citations:
+                            raw_text = gen_resp.text if hasattr(gen_resp, "text") else str(gen_resp)
+
+                            if is_hardened_v:
+                                ver_res = verify_generated_answer(
+                                    question=item.question,
+                                    raw_output=raw_text,
+                                    primary_chunks=top_chunks,
+                                    gate_decision=evidence.get("decision") or "pass",
+                                    cfg=eval_verifier_cfg,
+                                    judge_client=active_judge if eval_verifier_cfg.entailment_mode == "judge_model" else None,
+                                )
+                                if (not ver_res["passed"]) and eval_verifier_cfg.max_regenerations > 0:
+                                    can_regen = True
+                                    if budget_tracker:
+                                        try:
+                                            budget_tracker.record_generation_call()
+                                        except Exception:
+                                            can_regen = False
+                                    if can_regen:
+                                        item_llm_calls += 1
+                                        regen_prompt = build_regeneration_prompt(
+                                            prompt,
+                                            ver_res.get("failed_claims") or [],
+                                            (ver_res.get("coverage") or {}).get("uncovered_parts") or [],
+                                            strict=(evidence.get("decision") == "weak_evidence"),
+                                        )
+                                        regen_resp = active_llm.generate(regen_prompt)
+                                        raw_text = regen_resp.text if hasattr(regen_resp, "text") else str(regen_resp)
+                                        ver_res = verify_generated_answer(
+                                            question=item.question,
+                                            raw_output=raw_text,
+                                            primary_chunks=top_chunks,
+                                            gate_decision=evidence.get("decision") or "pass",
+                                            cfg=eval_verifier_cfg,
+                                            judge_client=active_judge if eval_verifier_cfg.entailment_mode == "judge_model" else None,
+                                        )
+
+                                t_gen_end = time.perf_counter()
+                                latency_ms["generate"] = round((t_gen_end - t_gen_start) * 1000, 2)
+
+                                if ver_res["passed"]:
+                                    if ver_res.get("parsed_json"):
+                                        if (not ver_res.get("verified_segments")) and ver_res.get("unanswered_parts"):
+                                            actual_status = "insufficient_evidence"
+                                            actual_answer = None
+                                            citations = []
+                                            all_cited_ids = []
+                                        else:
+                                            actual_answer = render_structured_answer(
+                                                ver_res["parsed"],
+                                                valid_chunk_ids=set(ver_res.get("valid_ids") or []),
+                                            )
+                                            cit_res = parse_and_validate_citations(actual_answer, top_chunks)
+                                            citations = list(cit_res["valid_ids"])
+                                            all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
+                                    else:
+                                        actual_answer = raw_text
+                                        cit_res = parse_and_validate_citations(actual_answer, top_chunks)
+                                        citations = list(cit_res["valid_ids"])
+                                        all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
+                                else:
+                                    fs_ans, abstained_all = build_fail_safe_answer(
+                                        verified_segments=ver_res.get("verified_segments") or [],
+                                        unanswered_parts=ver_res.get("unanswered_parts") or [],
+                                        failed_claims=ver_res.get("failed_claims") or [],
+                                    )
+                                    actual_answer = fs_ans
+                                    actual_status = "verification_failed" if abstained_all else "unverified"
+                                    cit_res = parse_and_validate_citations(actual_answer or "", top_chunks)
+                                    citations = list(cit_res["valid_ids"])
+                                    all_cited_ids = list(dict.fromkeys(
+                                        list(cit_res["valid_ids"])
+                                        + list(cit_res["invalid_citations"])
+                                        + list(ver_res.get("invalid_citations") or [])
+                                    ))
+                            else:
+                                t_gen_end = time.perf_counter()
+                                latency_ms["generate"] = round((t_gen_end - t_gen_start) * 1000, 2)
+                                actual_answer = raw_text
+                                # Citation validation (legacy baseline)
+                                cit_res = parse_and_validate_citations(actual_answer, top_chunks)
+                                citations = list(cit_res["valid_ids"])
+                                all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
+                                if cit_res["invalid_citations"]:
                                     actual_status = "unverified"
+                                if evidence.get("decision") == "weak_evidence":
+                                    from generation.answer import verify_answer_claims
+                                    cg = verify_answer_claims(actual_answer or "", top_chunks)
+                                    if not cg or any(not c.get("supported", False) for c in cg) or not citations:
+                                        actual_status = "unverified"
                         except Exception as e:
                             actual_status = "failed"
                             actual_answer = f"LLM error: {str(e)}"

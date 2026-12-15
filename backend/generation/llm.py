@@ -38,6 +38,11 @@ class LLMClient(ABC):
             yield text
 
 
+def _clamp_generation_temperature(temperature: Optional[float]) -> float:
+    raw = config.LLM_TEMPERATURE if temperature is None else float(temperature)
+    return max(0.0, min(0.2, raw))
+
+
 class GeminiLLMClient(LLMClient):
     """
     Google GenAI client using the official google-genai SDK.
@@ -52,6 +57,7 @@ class GeminiLLMClient(LLMClient):
         timeout: Optional[int] = None,
         max_retries: int = 3,
         initial_backoff: float = 1.0,
+        temperature: Optional[float] = None,
     ):
         self.api_key = api_key if api_key is not None else config.GEMINI_API_KEY
         self.provider = config.LLM_PROVIDER
@@ -59,6 +65,7 @@ class GeminiLLMClient(LLMClient):
         self.timeout = timeout or config.LLM_TIMEOUT
         self.max_retries = max_retries
         self.initial_backoff = initial_backoff
+        self.temperature = _clamp_generation_temperature(temperature)
         self._client = None
         self.is_mock = False
 
@@ -84,11 +91,15 @@ class GeminiLLMClient(LLMClient):
         client = self._get_client()
         last_exception = None
 
+        from google.genai import types as genai_types
+        gen_cfg = genai_types.GenerateContentConfig(temperature=self.temperature)
+
         for attempt in range(self.max_retries + 1):
             try:
                 response = client.models.generate_content(
                     model=self.model_name,
                     contents=prompt,
+                    config=gen_cfg,
                 )
                 if response and hasattr(response, "text") and response.text:
                     return response.text
@@ -121,9 +132,12 @@ class GeminiLLMClient(LLMClient):
             )
         client = self._get_client()
         try:
+            from google.genai import types as genai_types
+            gen_cfg = genai_types.GenerateContentConfig(temperature=self.temperature)
             stream = client.models.generate_content_stream(
                 model=self.model_name,
                 contents=prompt,
+                config=gen_cfg,
             )
             for chunk in stream:
                 txt = getattr(chunk, "text", None)
@@ -145,6 +159,7 @@ class FakeLLMClient(LLMClient):
         fail_times: int = 0,
         always_fail: bool = False,
         is_mock: bool = False,
+        temperature: Optional[float] = None,
     ):
         self.response = response
         self.fail_times = fail_times
@@ -154,6 +169,7 @@ class FakeLLMClient(LLMClient):
         self.provider = "mock"
         self.model_name = "mock"
         self.is_mock = is_mock
+        self.temperature = _clamp_generation_temperature(temperature)
 
     def generate(self, prompt: str) -> str:
         self.call_count += 1
@@ -176,12 +192,14 @@ class OpenAILLMClient(LLMClient):
         model_name: Optional[str] = None,
         base_url: Optional[str] = None,
         timeout: Optional[int] = None,
+        temperature: Optional[float] = None,
     ):
         self.api_key = (api_key if api_key is not None else os.getenv("OPENAI_API_KEY", "")).strip()
         self.provider = "openai"
         self.model_name = model_name or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         self.base_url = (base_url or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")).rstrip("/")
         self.timeout = timeout or config.LLM_TIMEOUT
+        self.temperature = _clamp_generation_temperature(temperature)
         self.is_mock = False
 
     def _require_key(self):
@@ -195,7 +213,11 @@ class OpenAILLMClient(LLMClient):
                 r = client.post(
                     f"{self.base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={"model": self.model_name, "messages": [{"role": "user", "content": prompt}]},
+                    json={
+                        "model": self.model_name,
+                        "temperature": self.temperature,
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
                 )
                 r.raise_for_status()
                 data = r.json()
@@ -211,7 +233,12 @@ class OpenAILLMClient(LLMClient):
                     "POST",
                     f"{self.base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={"model": self.model_name, "messages": [{"role": "user", "content": prompt}], "stream": True},
+                    json={
+                        "model": self.model_name,
+                        "temperature": self.temperature,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "stream": True,
+                    },
                 ) as resp:
                     resp.raise_for_status()
                     for line in resp.iter_lines():
@@ -237,12 +264,14 @@ class AnthropicLLMClient(LLMClient):
         model_name: Optional[str] = None,
         base_url: Optional[str] = None,
         timeout: Optional[int] = None,
+        temperature: Optional[float] = None,
     ):
         self.api_key = (api_key if api_key is not None else os.getenv("ANTHROPIC_API_KEY", "")).strip()
         self.provider = "anthropic"
         self.model_name = model_name or os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest")
         self.base_url = (base_url or os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")).rstrip("/")
         self.timeout = timeout or config.LLM_TIMEOUT
+        self.temperature = _clamp_generation_temperature(temperature)
         self.is_mock = False
 
     def _headers(self) -> dict:
@@ -261,7 +290,12 @@ class AnthropicLLMClient(LLMClient):
                 r = client.post(
                     f"{self.base_url}/messages",
                     headers=headers,
-                    json={"model": self.model_name, "max_tokens": 1024, "messages": [{"role": "user", "content": prompt}]},
+                    json={
+                        "model": self.model_name,
+                        "max_tokens": 1024,
+                        "temperature": self.temperature,
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
                 )
                 r.raise_for_status()
                 blocks = r.json().get("content") or []
@@ -277,7 +311,13 @@ class AnthropicLLMClient(LLMClient):
                     "POST",
                     f"{self.base_url}/messages",
                     headers=headers,
-                    json={"model": self.model_name, "max_tokens": 1024, "messages": [{"role": "user", "content": prompt}], "stream": True},
+                    json={
+                        "model": self.model_name,
+                        "max_tokens": 1024,
+                        "temperature": self.temperature,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "stream": True,
+                    },
                 ) as resp:
                     resp.raise_for_status()
                     for line in resp.iter_lines():
@@ -295,7 +335,13 @@ class AnthropicLLMClient(LLMClient):
 class OllamaLLMClient(LLMClient):
     """Local Ollama client over httpx with NDJSON streaming."""
 
-    def __init__(self, model_name: Optional[str] = None, base_url: Optional[str] = None, timeout: Optional[int] = None):
+    def __init__(
+        self,
+        model_name: Optional[str] = None,
+        base_url: Optional[str] = None,
+        timeout: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ):
         raw_model = model_name or os.getenv("OLLAMA_MODEL", "llama3.1")
         if raw_model.startswith("ollama/"):
             raw_model = raw_model[len("ollama/"):]
@@ -303,6 +349,7 @@ class OllamaLLMClient(LLMClient):
         self.provider = "ollama"
         self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")).rstrip("/")
         self.timeout = timeout or config.LLM_TIMEOUT
+        self.temperature = _clamp_generation_temperature(temperature)
         self.is_mock = False
 
     def generate(self, prompt: str) -> str:
@@ -310,7 +357,12 @@ class OllamaLLMClient(LLMClient):
             with httpx.Client(timeout=self.timeout) as client:
                 r = client.post(
                     f"{self.base_url}/api/generate",
-                    json={"model": self.model_name, "prompt": prompt, "stream": False},
+                    json={
+                        "model": self.model_name,
+                        "prompt": prompt,
+                        "stream": False,
+                        "options": {"temperature": self.temperature},
+                    },
                 )
                 r.raise_for_status()
                 return r.json().get("response", "")
@@ -323,7 +375,12 @@ class OllamaLLMClient(LLMClient):
                 with client.stream(
                     "POST",
                     f"{self.base_url}/api/generate",
-                    json={"model": self.model_name, "prompt": prompt, "stream": True},
+                    json={
+                        "model": self.model_name,
+                        "prompt": prompt,
+                        "stream": True,
+                        "options": {"temperature": self.temperature},
+                    },
                 ) as resp:
                     resp.raise_for_status()
                     for line in resp.iter_lines():

@@ -138,6 +138,14 @@ GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 # GEMINI_MODEL must come from env, no hardcoded model name in generation code
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "30"))
+LLM_TEMPERATURE: float = max(0.0, min(0.2, float(os.getenv("LLM_TEMPERATURE", "0.1"))))
+
+# Phase H5: Generation Prompt Hardening & Layered Verification
+VERIFIER_MODE: str = os.getenv("VERIFIER_MODE", "hardened").strip().lower()
+VERIFIER_STRUCTURED_JSON: bool = _env_bool("VERIFIER_STRUCTURED_JSON", default=True)
+VERIFIER_MAX_REGENERATIONS: int = max(0, int(os.getenv("VERIFIER_MAX_REGENERATIONS", "1")))
+VERIFIER_STRICT_WEAK_EVIDENCE: bool = _env_bool("VERIFIER_STRICT_WEAK_EVIDENCE", default=True)
+VERIFIER_ENTAILMENT_MODE: str = os.getenv("VERIFIER_ENTAILMENT_MODE", "deterministic_polarity").strip().lower()
 
 # Phase H1: Conversation-aware query condensation
 CONDENSE_ENABLED: bool = _env_bool("CONDENSE_ENABLED", default=True)

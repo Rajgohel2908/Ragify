@@ -696,7 +696,14 @@ def refresh_url_source(
     if not res.get("ok"):
         raise HTTPException(status_code=502, detail=res.get("error") or "Failed to fetch target URL.")
 
-    body = res.get("content") or ""
+    from crawler.extractor import extract_content, sanitize_crawled_text
+    raw_html = res.get("content") or ""
+    extracted_refresh = extract_content(
+        raw_html,
+        source.origin,
+        last_modified_header=res.get("last_modified"),
+    )
+    body = sanitize_crawled_text(extracted_refresh.get("text") or raw_html)
     new_hash = compute_content_hash(body)
     if prev_hash and new_hash == prev_hash:
         return {"source_id": source_id, "changed": False, "content_hash": new_hash}
@@ -713,13 +720,13 @@ def refresh_url_source(
             tenant_id=tenant_id,
             source_id=source_id,
             modality="web",
-            title=source.name,
+            title=extracted_refresh.get("title") or source.name,
             content=body,
             word_count=len(body.split()),
             content_hash=new_hash,
             version_no=new_ver,
             status="active",
-            metadata_={"url": source.origin},
+            metadata_={"url": source.origin, "origin": "web_crawl"},
         )
     )
     db.add(

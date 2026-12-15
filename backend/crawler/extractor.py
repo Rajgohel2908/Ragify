@@ -38,6 +38,33 @@ _SCRIPT_SRC_PATTERN = re.compile(r'<script\s[^>]*src=', re.IGNORECASE)
 _JS_RENDERED_WORD_THRESHOLD = 30
 
 
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_SCRIPT_STYLE_BLOCK_RE = re.compile(r"<(?:script|style|noscript)[^>]*>.*?</(?:script|style|noscript)>", re.IGNORECASE | re.DOTALL)
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_ROLE_OVERRIDE_RE = re.compile(
+    r"(?:<\s*/?\s*(?:chunk|context_only|system|assistant|user|conversation_history)\b[^>]*>|<\|[^|]+\|>)",
+    re.IGNORECASE,
+)
+
+
+def sanitize_crawled_text(text: Optional[str]) -> str:
+    """
+    Sanitize extracted web text before storing/chunking as untrusted `web_crawl` data.
+    Strips HTML comments, hidden script/style blocks, invisible Unicode direction/zero-width
+    control characters, and structural/role-delimiter tags that could confuse the prompt hierarchy.
+    """
+    if not text:
+        return ""
+    cleaned = _SCRIPT_STYLE_BLOCK_RE.sub(" ", text)
+    cleaned = _HTML_COMMENT_RE.sub(" ", cleaned)
+    cleaned = _ZERO_WIDTH_RE.sub("", cleaned)
+    cleaned = _ROLE_OVERRIDE_RE.sub(" ", cleaned)
+    # Collapse excess spaces/newlines while keeping paragraph breaks
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def extract_content(html: str, url: str, last_modified_header: Optional[str] = None) -> dict:
     """
     Extract main content from an HTML page using trafilatura.
@@ -87,6 +114,8 @@ def extract_content(html: str, url: str, last_modified_header: Optional[str] = N
     if published_at is None and last_modified_header:
         published_at = _parse_http_date(last_modified_header)
 
+    extracted_text = sanitize_crawled_text(extracted_text)
+
     # ── Word count of extracted text ──────────────────────────────────────────
     word_count = len(extracted_text.split()) if extracted_text else 0
 
@@ -100,10 +129,11 @@ def extract_content(html: str, url: str, last_modified_header: Optional[str] = N
 
     return {
         "text":         extracted_text,
-        "title":        title,
+        "title":        sanitize_crawled_text(title) if title else None,
         "published_at": published_at,
         "word_count":   word_count,
         "skip_reason":  None,
+        "origin":       "web_crawl",
     }
 
 
