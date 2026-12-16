@@ -74,7 +74,7 @@ def run_doctor_analysis(db: Session, run_ids: List[int], *, tenant_id: int) -> D
         "runs_analyzed": run_ids,
         "total_findings": len(raw_findings),
         "severities": severity_counts,
-        "rules_evaluated": ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9"],
+        "rules_evaluated": ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13", "D14"],
         "not_fired_reasons": not_fired_reasons,
     }
 
@@ -173,11 +173,17 @@ def apply_finding(db: Session, finding_id: int) -> Tuple[DoctorFinding, Pipeline
     suite = db.query(EvalSuite).filter(EvalSuite.id == base_run.suite_id).first()
     source_ids = list(suite.source_ids) if suite and suite.source_ids else []
 
-    # Merge patch into base spec
+    # Merge patch deeply into base spec so nested sections (gate, verifier, cache, condense, router) preserve sibling keys
     base_spec = dict(base_run.variant or {})
     patch = finding.proposed_patch or {}
     patched_spec = dict(base_spec)
-    patched_spec.update(patch)
+    for pk, pv in patch.items():
+        if isinstance(pv, dict) and isinstance(patched_spec.get(pk), dict):
+            merged_sub = dict(patched_spec[pk])
+            merged_sub.update(pv)
+            patched_spec[pk] = merged_sub
+        else:
+            patched_spec[pk] = pv
 
     spec_json = json.dumps(patched_spec, sort_keys=True)
     spec_hash = hashlib.sha256(spec_json.encode("utf-8")).hexdigest()[:16]
@@ -300,23 +306,36 @@ def verify_finding(db: Session, finding_id: int) -> Tuple[DoctorFinding, EvalRun
 
         eval_ids = holdout_ids
 
-    # Target comparison metric: false_refusal (D4), unsafe_answer (D5), or recall@5
+    # Target comparison metric & direction per rule
+    lower_is_better_rules = {"D4", "D5", "D11", "D12"}
     if finding.rule_id == "D4":
         target_metric = "false_refusal"
     elif finding.rule_id == "D5":
         target_metric = "unsafe_answer"
+    elif finding.rule_id == "D10":
+        target_metric = "abstention_recall"
+    elif finding.rule_id == "D11":
+        target_metric = "unsupported_number_rate"
+    elif finding.rule_id == "D12":
+        target_metric = "cache_false_hit_rate"
     else:
         target_metric = "recall@5"
-    vals_orig = [float((res_orig[i].metrics or {}).get(target_metric, 0.0)) for i in eval_ids]
-    vals_ver = [float((res_ver[i].metrics or {}).get(target_metric, 0.0)) for i in eval_ids]
+    vals_orig = [float((res_orig[i].metrics or {}).get(target_metric, 0.0)) for i in eval_ids if (res_orig[i].metrics or {}).get(target_metric) is not None and (res_ver[i].metrics or {}).get(target_metric) is not None]
+    vals_ver = [float((res_ver[i].metrics or {}).get(target_metric, 0.0)) for i in eval_ids if (res_orig[i].metrics or {}).get(target_metric) is not None and (res_ver[i].metrics or {}).get(target_metric) is not None]
+    if not vals_orig:
+        finding.status = "verified_no_change"
+        finding.verification_run_id = ver_run.id
+        db.commit()
+        db.refresh(finding)
+        return finding, ver_run
 
     comp = paired_bootstrap_comparison(vals_ver, vals_orig, n_resamples=2000, seed=42)
     ci_low = comp["ci_low"]
     ci_high = comp["ci_high"]
 
     # Determine status from CI
-    if finding.rule_id in ("D4", "D5"):
-        # For false_refusal and unsafe_answer, a decrease is an improvement (lower delta)
+    if finding.rule_id in lower_is_better_rules:
+        # Lower error/unsafe rate is improvement (ci_high < 0)
         if ci_high < 0:
             finding.status = "verified_improved"
         elif ci_low > 0:
@@ -324,7 +343,7 @@ def verify_finding(db: Session, finding_id: int) -> Tuple[DoctorFinding, EvalRun
         else:
             finding.status = "verified_no_change"
     else:
-        # Standard: higher recall is improvement
+        # Higher recall/abstention is improvement (ci_low > 0)
         if ci_low > 0:
             finding.status = "verified_improved"
         elif ci_high < 0:

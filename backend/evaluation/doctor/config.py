@@ -32,3 +32,10 @@ class DoctorConfig:
     # D9 Rerank No Gain
     RERANK_MIN_LATENCY_SAVING_MS: float = 15.0  # reranker adds >= 15 ms
 
+    # D10-D14 Phase H8 Hallucination Hardening Rules (explicit prior thresholds)
+    ABSTENTION_RECALL_MIN: float = 0.70          # abstention_recall below 0.70 -> gate/rerank patch
+    UNSUPPORTED_NUMBER_MAX_RATE: float = 0.05    # unsupported_number_rate > 0.05 -> hardened verifier
+    CACHE_FALSE_HIT_MAX_RATE: float = 0.01       # cache_false_hit_rate > 0.01 -> entity guard & threshold
+    FOLLOWUP_RECALL_GAP: float = 0.15            # followup slice recall deficit >= 0.15
+    MULTIPART_RECALL_GAP: float = 0.15           # multi-part slice recall deficit >= 0.15
+

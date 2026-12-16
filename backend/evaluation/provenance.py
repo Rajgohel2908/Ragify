@@ -117,11 +117,17 @@ def capture_provenance(
         or getattr(config, "RERANK_MODEL", "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1")
     )
 
+    resolved_embedder = (
+        var.get("embed_model")
+        or (var.get("infra") or {}).get("embed_model")
+        or getattr(config, "EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+    )
+
     return {
         "git_commit": commit,
         "dirty": dirty,
         "diff_sha256": diff_sha256,
-        "embedder": getattr(config, "EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
+        "embedder": resolved_embedder,
         "embedder_used": True,
         "reranker": resolved_reranker,
         "reranker_used": use_rerank,

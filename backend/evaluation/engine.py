@@ -2015,12 +2015,16 @@ def generate_markdown_scorecard(db: Session, run_ids: List[int], split: str = "a
     else:
         display_keys.extend(["gate_pass_unanswerable", "unsafe_answer"])
 
-    display_keys.extend(["false_refusal", "abstention_precision", "abstention_recall", "value_match", "route_accuracy", "cache_false_hit_rate"])
+    display_keys.extend([
+        "false_refusal", "abstention_precision", "abstention_recall",
+        "value_match", "route_accuracy", "cache_false_hit_rate",
+        "faithfulness", "citation_precision", "citation_recall",
+        "unsupported_number_rate", "answer_correctness",
+    ])
 
     if any(rep.get("generate", False) for rep in reports):
         display_keys.extend([
-            "faithfulness", "fact_recall", "answer_correct_strict", "answer_correctness",
-            "citation_precision", "citation_recall", "invalid_citation_rate", "unsupported_number_rate",
+            "fact_recall", "answer_correct_strict", "invalid_citation_rate",
         ])
 
     if has_judged:
@@ -2171,7 +2175,12 @@ def generate_paired_comparison_md(db: Session, run_a_id: int, run_b_id: int, spl
     if not common_item_ids:
         return f"No common items between the two runs for split='{split}'."
 
-    metrics_to_compare = ["recall@5", "precision@5", "mrr", "hit@5", "false_refusal"]
+    metrics_to_compare = [
+        "recall@5", "precision_norm@5", "precision@5", "mrr", "hit@5",
+        "false_refusal", "abstention_recall", "abstention_precision",
+        "route_accuracy", "faithfulness", "citation_precision", "citation_recall",
+        "unsupported_number_rate", "answer_correctness", "cache_false_hit_rate",
+    ]
     md = [f"Overall paired evaluation (split: `{split}`; metrics evaluated strictly over applicable items):\n"]
     md.append("| Metric | Mean A | Mean B | Mean Δ (A - B) | 95% Paired CI | W / L / T | Verdict |")
     md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :--- |")

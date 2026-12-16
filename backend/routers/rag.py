@@ -13,7 +13,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from db import get_db, set_tenant_context, QueryRecord, RetrievalResult, Chunk, QueryFeedback
+from db import get_db, set_tenant_context, QueryRecord, QueryTrace, RetrievalResult, Chunk, QueryFeedback
+from evaluation.online_loop import submit_trace_feedback
 from auth.dependencies import AuthContext, get_current_auth, require_tenant
 from auth.scope import Scope
 from retrieval.filters import RetrievalFilters
@@ -468,6 +469,7 @@ class WorkspaceFeedbackRequest(BaseModel):
     rating: str
     reason: Optional[str] = None
     comment: Optional[str] = None
+    trace_id: Optional[str] = None
 
 
 @router.post("/queries/{query_id}/feedback", summary="Submit workspace feedback on a query answer")
@@ -484,9 +486,14 @@ def submit_workspace_feedback(
     q = db.query(QueryRecord).filter(QueryRecord.id == query_id, QueryRecord.tenant_id == tenant_id).first()
     if not q:
         raise HTTPException(status_code=404, detail=f"Query {query_id} not found.")
+    resolved_trace_id = req.trace_id
+    if not resolved_trace_id:
+        tr = db.query(QueryTrace).filter(QueryTrace.query_id == q.id, QueryTrace.tenant_id == tenant_id).order_by(QueryTrace.id.desc()).first()
+        resolved_trace_id = tr.trace_id if tr else None
     fb = QueryFeedback(
         tenant_id=tenant_id,
         query_id=q.id,
+        trace_id=resolved_trace_id,
         assistant_id=q.assistant_id,
         rating=req.rating,
         reason=req.reason,
@@ -495,4 +502,24 @@ def submit_workspace_feedback(
     db.add(fb)
     db.commit()
     db.refresh(fb)
-    return {"id": fb.id, "query_id": q.id, "rating": fb.rating}
+    return {"id": fb.id, "query_id": q.id, "trace_id": fb.trace_id, "rating": fb.rating}
+
+
+@router.post("/traces/{trace_id}/feedback", summary="Submit feedback tied directly to a query trace_id")
+def submit_feedback_by_trace(
+    trace_id: str,
+    req: WorkspaceFeedbackRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    fb = submit_trace_feedback(
+        db,
+        tenant_id=tenant_id,
+        trace_id=trace_id,
+        rating=req.rating,
+        reason=req.reason,
+        comment=req.comment,
+    )
+    return {"id": fb.id, "trace_id": fb.trace_id, "query_id": fb.query_id, "rating": fb.rating}

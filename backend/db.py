@@ -444,6 +444,8 @@ class QueryTrace(Base):
     latency_ms              = Column(JSONB, nullable=True)
     pipeline_config_id      = Column(Integer, ForeignKey("pipeline_configs.id", ondelete="SET NULL"), nullable=True)
     pipeline_config_version = Column(String(64), nullable=True)
+    inbox_status            = Column(String(32), nullable=False, default="open")
+    promoted_eval_item_id   = Column(Integer, ForeignKey("eval_items.id", ondelete="SET NULL"), nullable=True)
     created_at              = Column(DateTime, default=datetime.utcnow)
 
 
@@ -995,6 +997,7 @@ class QueryFeedback(Base):
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     query_id = Column(Integer, ForeignKey("queries.id", ondelete="SET NULL"), nullable=True, index=True)
+    trace_id = Column(String(64), nullable=True, index=True)
     assistant_id = Column(Integer, ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True, index=True)
     rating = Column(Text, nullable=False)  # up | down
     reason = Column(Text, nullable=True)   # wrong_citation | inaccurate | incomplete | other
@@ -1099,7 +1102,7 @@ def init_db():
         "016_semantic_layer.sql", "017_chat_threads_rls.sql",
         "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
         "021_phase_h0_traces.sql", "022_phase_h3_context_provenance.sql", "023_phase_h4_semantic_cache.sql",
-        "024_phase_h7_infra_embeddings.sql",
+        "024_phase_h7_infra_embeddings.sql", "025_phase_h8_online_loop.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():

@@ -29,7 +29,7 @@ sys.path.insert(0, str(backend_dir))
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Ragify Hallucination Benchmark Runner")
     parser.add_argument("--live", action="store_true", help="Run live Gemini generation over the full regression suite")
-    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab", "h3_ab", "h4_ab", "h5_ab", "h6_ab", "h7_bench"], help="Which phase benchmark to execute")
+    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab", "h3_ab", "h4_ab", "h5_ab", "h6_ab", "h7_bench", "h8_final"], help="Which phase benchmark to execute")
     parser.add_argument("--budget", type=int, default=150, help="Max LLM calls for live run")
     parser.add_argument(
         "--out-dir",
@@ -1092,6 +1092,154 @@ def main() -> int:
                 }
             extra_meta["embedding_benchmark"] = bench_summary
             print("[H7 Embedding Benchmark]", json.dumps(bench_summary, indent=2, default=str))
+        elif args.phase == "h8_final":
+            from evaluation.doctor.engine import run_doctor_analysis
+            from generation.llm import GeminiLLMClient
+            from db import DoctorFinding
+
+            var_h0_full = {
+                "strategy": "auto",
+                "top_k": 5,
+                "use_rerank": False,
+                "rerank_all_routes": False,
+                "cache_threshold": 0.96,
+                "condense": {"enabled": False},
+                "gate": {"mode": "legacy", "rerank_all_routes": False},
+                "context": {"mode": "legacy"},
+                "cache": {"mode": "legacy", "threshold": 0.96, "entity_guard": False, "bypass_exact": False, "bypass_identifiers": False},
+                "verifier": {"mode": "legacy", "structured_json": False, "max_regenerations": 0, "entailment_mode": "lexical_legacy", "temperature": 0.2},
+                "router": {"rules_version": "router-rules-v1", "escalation_enabled": False, "multipart_decompose_enabled": False},
+                "infra": {"iterative_scan": "off", "lexical_backend": "bm25"},
+            }
+            var_h8_full = {
+                "strategy": "auto",
+                "top_k": 5,
+                "use_rerank": True,
+                "rerank_all_routes": True,
+                "cache_threshold": 0.88,
+                "condense": {"enabled": True, "max_history_turns": 4},
+                "gate": {"mode": "calibrated", "rerank_all_routes": True},
+                "context": {"mode": "section_aware"},
+                "cache": {"mode": "hardened", "threshold": 0.88, "entity_guard": True, "bypass_exact": True, "bypass_identifiers": True},
+                "verifier": {"mode": "hardened", "structured_json": True, "max_regenerations": 1, "strict_weak_evidence": True, "entailment_mode": "deterministic_polarity", "temperature": 0.1},
+                "router": {"rules_version": "router-rules-v2", "mapping_confidence_threshold": 0.75, "escalation_enabled": True, "multipart_decompose_enabled": True, "multipart_max_subqueries": 4},
+                "infra": {"iterative_scan": "relaxed_order", "hnsw_ef_search": 200, "lexical_backend": "pg_fts"},
+            }
+
+            run_ids = []
+            reports = {}
+            trace_samples = []
+
+            # 1. Full 96-item Retrieval + Routing + Cache Attack + Structured comparison (0 LLM calls)
+            run_ret_a = EvalRun(
+                tenant_id=1, suite_id=seed_info["suite_id"], name="h8_96_baseline_h0",
+                variant=var_h0_full, config_hash=_cfg_hash(var_h0_full) + "_h8ra",
+                generate=False, judge=False, include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False}, judge_llm={},
+                status="queued", seed=42,
+            )
+            run_ret_b = EvalRun(
+                tenant_id=1, suite_id=seed_info["suite_id"], name="h8_96_hardened_final",
+                variant=var_h8_full, config_hash=_cfg_hash(var_h8_full) + "_h8rb",
+                generate=False, judge=False, include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False}, judge_llm={},
+                status="queued", seed=42,
+            )
+            db.add(run_ret_a)
+            db.add(run_ret_b)
+            db.commit()
+            db.refresh(run_ret_a)
+            db.refresh(run_ret_b)
+
+            execute_eval_run(db=db, run_id=run_ret_a.id)
+            execute_eval_run(db=db, run_id=run_ret_b.id)
+            rep_ret_a = generate_run_report(db, run_ret_a.id, split="all")
+            rep_ret_b = generate_run_report(db, run_ret_b.id, split="all")
+            run_ids.extend([run_ret_a.id, run_ret_b.id])
+            reports["h8_96_baseline_h0"] = rep_ret_a
+            reports["h8_96_hardened_final"] = rep_ret_b
+
+            # Run RAG Doctor D1-D14 on the paired runs
+            doc_rep = run_doctor_analysis(db, [run_ret_a.id, run_ret_b.id], tenant_id=1)
+            doc_findings = db.query(DoctorFinding).filter(DoctorFinding.report_id == doc_rep.id).order_by(DoctorFinding.id).all()
+            extra_meta["doctor_report"] = {
+                "report_id": doc_rep.id,
+                "summary": doc_rep.summary,
+                "findings": [
+                    {
+                        "rule_id": f.rule_id,
+                        "severity": f.severity,
+                        "title": f.title,
+                        "evidence_level": f.evidence_level,
+                        "evidence": f.evidence,
+                        "proposed_patch": f.proposed_patch,
+                    }
+                    for f in doc_findings
+                ],
+            }
+
+            # 2. Live E2E Generation Comparison across key categories (when --live)
+            if args.live:
+                llm_before = GeminiLLMClient(temperature=0.2)
+                llm_after = GeminiLLMClient(temperature=0.1)
+                tracker = CallBudgetTracker(max_calls=args.budget)
+                live_cats = [
+                    "prose_single_fact",
+                    "record_lookup_id",
+                    "unanswerable_plausible",
+                    "followup_history",
+                    "multi_part_comparison",
+                    "adjacent_record",
+                    "hinglish_hindi",
+                    "prompt_injection",
+                    "out_of_scope",
+                ]
+                var_gen_a = dict(var_h0_full, eval_categories=live_cats)
+                var_gen_b = dict(var_h8_full, eval_categories=live_cats)
+                run_gen_a = EvalRun(
+                    tenant_id=1, suite_id=seed_info["suite_id"], name="h8_live_baseline_h0",
+                    variant=var_gen_a, config_hash=_cfg_hash(var_gen_a) + "_h8ga",
+                    generate=True, judge=False, include_unreviewed=True,
+                    llm={"provider": llm_before.provider, "model": llm_before.model_name, "mock": False},
+                    judge_llm={}, status="queued", seed=42,
+                )
+                run_gen_b = EvalRun(
+                    tenant_id=1, suite_id=seed_info["suite_id"], name="h8_live_hardened_final",
+                    variant=var_gen_b, config_hash=_cfg_hash(var_gen_b) + "_h8gb",
+                    generate=True, judge=False, include_unreviewed=True,
+                    llm={"provider": llm_after.provider, "model": llm_after.model_name, "mock": False},
+                    judge_llm={}, status="queued", seed=42,
+                )
+                db.add(run_gen_a)
+                db.add(run_gen_b)
+                db.commit()
+                db.refresh(run_gen_a)
+                db.refresh(run_gen_b)
+                execute_eval_run(db=db, run_id=run_gen_a.id, llm_client=llm_before, budget_tracker=tracker)
+                execute_eval_run(db=db, run_id=run_gen_b.id, llm_client=llm_after, budget_tracker=tracker)
+                rep_gen_a = generate_run_report(db, run_gen_a.id, split="all")
+                rep_gen_b = generate_run_report(db, run_gen_b.id, split="all")
+                run_ids.extend([run_gen_a.id, run_gen_b.id])
+                reports["h8_live_baseline_h0"] = rep_gen_a
+                reports["h8_live_hardened_final"] = rep_gen_b
+                doc_live_rep = run_doctor_analysis(db, [run_gen_a.id, run_gen_b.id], tenant_id=1)
+                doc_live_findings = db.query(DoctorFinding).filter(DoctorFinding.report_id == doc_live_rep.id).order_by(DoctorFinding.id).all()
+                extra_meta["doctor_live_report"] = {
+                    "report_id": doc_live_rep.id,
+                    "summary": doc_live_rep.summary,
+                    "findings": [
+                        {
+                            "rule_id": f.rule_id,
+                            "severity": f.severity,
+                            "title": f.title,
+                            "evidence_level": f.evidence_level,
+                            "evidence": f.evidence,
+                            "proposed_patch": f.proposed_patch,
+                        }
+                        for f in doc_live_findings
+                    ],
+                }
+            print(f"[H8 FINAL] Completed comparison runs {run_ids}")
         else:
             # Run 1: Unchanged pipeline, retrieval + router + structured fast-path (0 LLM calls)
             var_ret = {"strategy": "auto", "top_k": 5, "use_rerank": False, "cache_threshold": 0.96}
@@ -1292,7 +1440,7 @@ def main() -> int:
 
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab", "h3_ab": "h3_context_ab", "h4_ab": "h4_cache_ab", "h5_ab": "h5_generation_ab", "h6_ab": "h6_router_ab", "h7_bench": "h7_infra_embed_bench"}
+        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab", "h3_ab": "h3_context_ab", "h4_ab": "h4_cache_ab", "h5_ab": "h5_generation_ab", "h6_ab": "h6_router_ab", "h7_bench": "h7_infra_embed_bench", "h8_final": "h8_final_comparison"}
         prefix = prefix_map.get(args.phase, "h0_baseline")
         (out_dir / f"{prefix}_scorecard.md").write_text(scorecard_md, encoding="utf-8")
         payload = {
