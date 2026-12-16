@@ -427,6 +427,7 @@ def execute_query(
     verifier_config: Optional[Any] = None,
     judge_client: Optional[Any] = None,
     router_config: Optional[Any] = None,
+    infra_config: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Execute full RAG pipeline or structured computed path for a user question:
@@ -493,10 +494,12 @@ def execute_query(
         verify_generated_answer,
     )
     from routing.router import resolve_router_config
+    from retrieval.infra import resolve_infra_config
     ctx_cfg = resolve_context_config(pipeline_cfg=pipeline_cfg, explicit=context_config)
     cache_cfg = resolve_cache_config(pipeline_cfg=pipeline_cfg, explicit=cache_config)
     verifier_cfg = resolve_verifier_config(pipeline_cfg=pipeline_cfg, explicit=verifier_config)
     router_cfg = resolve_router_config(pipeline_cfg=pipeline_cfg, explicit=router_config)
+    infra_cfg = resolve_infra_config(pipeline_cfg=pipeline_cfg, explicit=infra_config)
     if candidates_n is None and pipeline_cfg is None:
         cand_n = gate_cfg.candidates_n
     k = min(k, ctx_cfg.max_k) if top_k is None else k
@@ -1119,7 +1122,17 @@ def execute_query(
                 route_info_dict = {"decision": decision.model_dump(), "executed_strategy": strategy}
                 answer_type = "generated"
 
-    embedder = embedder or get_embedder()
+    if embedder is None:
+        if infra_cfg.embed_model != config.EMBED_MODEL or infra_cfg.query_prefix:
+            embedder = get_embedder(
+                model_name=infra_cfg.embed_model,
+                query_prefix=infra_cfg.query_prefix,
+                passage_prefix=infra_cfg.passage_prefix,
+                max_tokens=infra_cfg.embed_max_tokens,
+                strict_dim_check=False,
+            )
+        else:
+            embedder = get_embedder()
     llm = llm_client or get_llm_client(model_name=model_name)
 
     # 1. Pipeline retrieval (uses condensed standalone query when H1 condensation enabled; else legacy fallback)
@@ -1147,6 +1160,10 @@ def execute_query(
     cache_scope_hash = build_cache_scope_hash(cache_tenant_id, source_ids, scope=scope)
     cache_kb_ver = build_kb_version_key(db, source_ids, run_ids=cfg_index_runs)
     cache_pc_ver = build_pipeline_config_version(pipeline_cfg, gate_cfg, ctx_cfg, cache_cfg)
+    if infra_cfg.embed_model != config.EMBED_MODEL or infra_cfg.lexical_backend != getattr(config, "LEXICAL_BACKEND", "pg_fts"):
+        cache_pc_ver = f"{cache_pc_ver}:{infra_cfg.embed_model}:{infra_cfg.lexical_backend}"
+    if isinstance(trace_features, dict):
+        trace_features["infra"] = infra_cfg.to_dict()
     cache_lang = detect_answer_language(search_question)
     cache_allowed_for_history = (
         not history
@@ -1276,6 +1293,7 @@ def execute_query(
             reranker_model=gate_cfg.reranker_model,
             context_config=ctx_cfg,
             max_subqueries=router_cfg.multipart_max_subqueries,
+            infra_config=infra_cfg,
         )
         route_info_dict["multipart"] = multipart_info
     elif _target_sid is not None:
@@ -1299,6 +1317,7 @@ def execute_query(
             gate_config=gate_cfg,
             reranker_model=gate_cfg.reranker_model,
             context_config=ctx_cfg,
+            infra_config=infra_cfg,
         )
         if not evidence.get("passed"):
             retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
@@ -1321,6 +1340,7 @@ def execute_query(
                 gate_config=gate_cfg,
                 reranker_model=gate_cfg.reranker_model,
                 context_config=ctx_cfg,
+                infra_config=infra_cfg,
             )
     else:
         retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
@@ -1343,6 +1363,7 @@ def execute_query(
             gate_config=gate_cfg,
             reranker_model=gate_cfg.reranker_model,
             context_config=ctx_cfg,
+            infra_config=infra_cfg,
         )
 
     # Phase H6 Escalation Ladder: if exact route returns empty / failed gate -> escalate to hybrid_rerank
@@ -1380,6 +1401,7 @@ def execute_query(
             gate_config=gate_cfg,
             reranker_model=gate_cfg.reranker_model,
             context_config=ctx_cfg,
+            infra_config=infra_cfg,
         )
 
     retrieved_summary = [
@@ -2086,7 +2108,17 @@ def execute_query_stream(
 
     k = top_k if top_k is not None else config.TOP_K
     threshold = min_score if min_score is not None else config.MIN_SCORE
-    embedder = embedder or get_embedder()
+    if embedder is None:
+        if infra_cfg.embed_model != config.EMBED_MODEL or infra_cfg.query_prefix:
+            embedder = get_embedder(
+                model_name=infra_cfg.embed_model,
+                query_prefix=infra_cfg.query_prefix,
+                passage_prefix=infra_cfg.passage_prefix,
+                max_tokens=infra_cfg.embed_max_tokens,
+                strict_dim_check=False,
+            )
+        else:
+            embedder = get_embedder()
     llm = llm_client or get_llm_client(model_name=model_name)
 
     condense_cfg = resolve_condense_config(explicit=condense_config)

@@ -813,7 +813,15 @@ def perform_indexing(
             raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
         db.commit()
         from generation.cache import invalidate_semantic_cache
+        from retrieval.lexical import get_lexical_retriever
         invalidate_semantic_cache(db, tenant_id=t_id, source_id=source_id)
+        try:
+            all_src_runs = [r[0] for r in db.query(IndexRun.id).filter(IndexRun.source_id == source_id).all()]
+            lex = get_lexical_retriever()
+            if hasattr(lex, "invalidate_runs"):
+                lex.invalidate_runs(all_src_runs or [run_id])
+        except Exception:
+            pass
         logger.info(
             "Index run status transition (run_id=%s, source_id=%s, status=running->completed, chunk_count=%d)",
             run_id, source_id, total_chunks,

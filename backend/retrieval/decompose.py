@@ -207,6 +207,7 @@ def execute_multipart_retrieval(
     reranker_model: Optional[str] = None,
     context_config: Optional[Any] = None,
     max_subqueries: int = 4,
+    infra_config: Optional[Any] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, float], List[int], Dict[str, Any]]:
     """
     Execute per-sub-query hybrid/rerank retrieval, interleave & deduplicate results,
@@ -239,6 +240,7 @@ def execute_multipart_retrieval(
             gate_config=gate_config,
             reranker_model=reranker_model,
             context_config=context_config,
+            infra_config=infra_config,
         )
         return chunks, evidence, latencies, run_ids, {
             "decomposed": False,
@@ -277,6 +279,7 @@ def execute_multipart_retrieval(
             gate_config=gate_config,
             reranker_model=reranker_model,
             context_config=context_config,
+            infra_config=infra_config,
         )
         per_sub_chunks.append(sq_chunks)
         evidences.append(sq_ev)

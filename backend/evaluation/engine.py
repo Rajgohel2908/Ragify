@@ -985,6 +985,7 @@ def execute_eval_run(
     from retrieval.gate import resolve_gate_config
     from routing.features import FilterValueMatch
     from routing.router import resolve_router_config
+    from retrieval.infra import resolve_infra_config
     from structured.executor import execute_multi_source_aggregation
     eval_condense_cfg = resolve_condense_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_gate_cfg = resolve_gate_config(pipeline_cfg=p_cfg_obj, variant=var)
@@ -992,6 +993,7 @@ def execute_eval_run(
     eval_cache_cfg = resolve_cache_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_verifier_cfg = resolve_verifier_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_router_cfg = resolve_router_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_infra_cfg = resolve_infra_config(pipeline_cfg=p_cfg_obj, variant=var)
 
     try:
         for idx, item in enumerate(items, start=1):
@@ -1225,6 +1227,7 @@ def execute_eval_run(
                         reranker_model=eval_gate_cfg.reranker_model,
                         context_config=eval_ctx_cfg,
                         max_subqueries=eval_router_cfg.multipart_max_subqueries,
+                        infra_config=eval_infra_cfg,
                     )
                 else:
                     chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
@@ -1243,6 +1246,7 @@ def execute_eval_run(
                         gate_config=eval_gate_cfg,
                         reranker_model=eval_gate_cfg.reranker_model,
                         context_config=eval_ctx_cfg,
+                        infra_config=eval_infra_cfg,
                     )
                     if predicted_route == "exact" and eval_router_cfg.escalation_enabled and (not chunks_pool or not evidence.get("passed")) and actual_strategy != "hybrid_rerank":
                         actual_strategy = "hybrid_rerank"
@@ -1262,6 +1266,7 @@ def execute_eval_run(
                             gate_config=eval_gate_cfg,
                             reranker_model=eval_gate_cfg.reranker_model,
                             context_config=eval_ctx_cfg,
+                            infra_config=eval_infra_cfg,
                         )
 
                 latency_ms = stage_latencies

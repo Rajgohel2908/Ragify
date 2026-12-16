@@ -152,6 +152,8 @@ class Source(Base):
     name        = Column(Text)                   # filename or seed URL label
     origin      = Column(Text)                   # base URL for web; NULL for file
     file_id     = Column(Integer, ForeignKey("files.id"), nullable=True)
+    active_embed_model = Column(Text, nullable=True)
+    previous_embed_model = Column(Text, nullable=True)
     created_at  = Column(DateTime, default=datetime.utcnow)
 
 
@@ -340,6 +342,7 @@ class IndexRun(Base):
     status          = Column(Text, nullable=False)  # 'running' | 'completed' | 'failed'
     error           = Column(Text, nullable=True)
     chunker_version = Column(Text, nullable=False, default="chunker-v1")
+    is_active       = Column(Boolean, nullable=False, default=True)
     created_at      = Column(DateTime, default=datetime.utcnow)
     finished_at     = Column(DateTime, nullable=True)
 
@@ -368,6 +371,21 @@ class Chunk(Base):
     origin_confidence = Column(Float, nullable=True)
     chunker_version   = Column(Text, nullable=False, default="chunker-v1")
     metadata_         = Column("metadata", JSONB, default=dict)
+
+
+class ChunkEmbedding(Base):
+    """Model-isolated vector storage row (Phase H7: never mix models/dims in one index)."""
+    __tablename__ = "chunk_embeddings"
+
+    id           = Column(Integer, primary_key=True, index=True)
+    tenant_id    = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
+    chunk_id     = Column(Integer, ForeignKey("chunks.id", ondelete="CASCADE"), nullable=False, index=True)
+    index_run_id = Column(Integer, ForeignKey("index_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_id    = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    embed_model  = Column(Text, nullable=False)
+    embed_dim    = Column(Integer, nullable=False)
+    embedding    = Column(VectorType(None), nullable=True)
+    created_at   = Column(DateTime, default=datetime.utcnow)
 
 
 class QueryRecord(Base):
@@ -1081,6 +1099,7 @@ def init_db():
         "016_semantic_layer.sql", "017_chat_threads_rls.sql",
         "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
         "021_phase_h0_traces.sql", "022_phase_h3_context_provenance.sql", "023_phase_h4_semantic_cache.sql",
+        "024_phase_h7_infra_embeddings.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():
@@ -1093,7 +1112,7 @@ def init_db():
                         except Exception:
                             if engine.dialect.name != "postgresql" and any(
                                 kw in statement.lower()
-                                for kw in ("vector", "row level security", "create policy", "drop policy", "do $$", "grant ", "add column if not exists")
+                                for kw in ("vector", "tsvector", "using gin", "using hnsw", "row level security", "create policy", "drop policy", "do $$", "grant ", "add column if not exists")
                             ):
                                 pass
                             else:
@@ -1162,7 +1181,7 @@ def set_tenant_context(session: Session, tenant_id: Optional[int] = None) -> Non
 # session; sessions without a tenant (startup tasks, scripts) are unaffected, except
 # that INSERTs without tenant_id under the fail-closed sentinel (-1) are refused.
 TENANT_SCOPED_TABLES = frozenset({
-    "api_keys", "assistant_spaces", "assistants", "chat_sessions", "chat_threads", "chunks",
+    "api_keys", "assistant_spaces", "assistants", "chat_sessions", "chat_threads", "chunk_embeddings", "chunks",
     "cleaning_proposals", "column_roles", "connector_audit", "connectors", "doctor_findings",
     "doctor_reports", "document_overrides", "documents", "eval_items", "eval_results",
     "eval_runs", "eval_suites", "files", "index_runs", "metrics", "pipeline_configs",

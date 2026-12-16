@@ -32,6 +32,7 @@ from retrieval.dense import retrieve_dense, resolve_index_run_ids
 from retrieval.lexical import LexicalRetriever, get_lexical_retriever
 from retrieval.rerank import Reranker, get_reranker
 from retrieval.gate import GateConfig, evaluate_calibrated_gate
+from retrieval.infra import InfraConfig, resolve_infra_config
 from retrieval.fusion import reciprocal_rank_fusion
 from retrieval.filters import RetrievalFilters, resolve_allowed_chunk_ids
 
@@ -198,6 +199,7 @@ def execute_pipeline(
     gate_config: Optional[GateConfig] = None,
     reranker_model: Optional[str] = None,
     context_config: Optional[Any] = None,
+    infra_config: Optional[InfraConfig] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, float], List[int]]:
     """
     Execute end-to-end multi-strategy retrieval pipeline.
@@ -205,6 +207,7 @@ def execute_pipeline(
     Returns:
         (retrieved_chunks, evidence_gate, latency_ms, resolved_run_ids)
     """
+    eff_infra = infra_config or resolve_infra_config()
     valid_strategies = ("dense", "lexical", "hybrid", "hybrid_rerank")
     if strategy not in valid_strategies:
         raise ValueError(f"Invalid strategy '{strategy}'. Must be one of {valid_strategies}.")
@@ -256,7 +259,12 @@ def execute_pipeline(
     if index_run_ids is not None:
         run_ids = [rid for rid in index_run_ids if db.query(IndexRun).filter(IndexRun.id == rid).first()]
     else:
-        run_ids = resolve_index_run_ids(db, source_ids=source_ids, index_run_id=index_run_id)
+        run_ids = resolve_index_run_ids(
+            db,
+            source_ids=source_ids,
+            index_run_id=index_run_id,
+            embed_model=eff_infra.embed_model,
+        )
     if not run_ids:
         evidence = {
             "passed": False,
@@ -298,6 +306,7 @@ def execute_pipeline(
             embedder=embedder,
             allowed_chunk_ids=allowed_chunk_ids,
             index_run_ids=run_ids,
+            infra_config=eff_infra,
         )
         latency_ms["dense"] = round((time.perf_counter() - t0) * 1000, 2)
 
@@ -318,7 +327,7 @@ def execute_pipeline(
 
     elif strategy == "lexical":
         t0 = time.perf_counter()
-        retriever = lexical_retriever or get_lexical_retriever()
+        retriever = lexical_retriever or get_lexical_retriever(backend=eff_infra.lexical_backend)
         lex_results = retriever.retrieve(
             db=db,
             question=question,
@@ -356,12 +365,13 @@ def execute_pipeline(
             embedder=embedder,
             allowed_chunk_ids=allowed_chunk_ids,
             index_run_ids=run_ids,
+            infra_config=eff_infra,
         )
         latency_ms["dense"] = max(round((time.perf_counter() - t0) * 1000, 2), 0.01)
 
         # Lexical top N
         t0 = time.perf_counter()
-        retriever = lexical_retriever or get_lexical_retriever()
+        retriever = lexical_retriever or get_lexical_retriever(backend=eff_infra.lexical_backend)
         lex_results = retriever.retrieve(
             db=db,
             question=question,

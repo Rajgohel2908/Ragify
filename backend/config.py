@@ -76,6 +76,13 @@ EMBED_PROVIDER: str = os.getenv(
 EMBED_MODEL: str = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 # Column dimension fixed in chunks schema migration (384 for all-MiniLM-L6-v2)
 EMBED_DIM_COLUMN: int = 384
+EMBED_QUERY_PREFIX: str = os.getenv("EMBED_QUERY_PREFIX", "")
+EMBED_PASSAGE_PREFIX: str = os.getenv("EMBED_PASSAGE_PREFIX", "")
+
+# Phase H7: Filtered vector search & PostgreSQL lexical index
+HNSW_ITERATIVE_SCAN: str = os.getenv("HNSW_ITERATIVE_SCAN", "relaxed_order").strip().lower()
+HNSW_EF_SEARCH: int = int(os.getenv("HNSW_EF_SEARCH", "200"))
+LEXICAL_BACKEND: str = os.getenv("LEXICAL_BACKEND", "pg_fts").strip().lower()  # pg_fts | bm25
 ENABLE_LOCAL_RERANKER: bool = _env_bool("ENABLE_LOCAL_RERANKER", default=not (IS_PRODUCTION or IS_RENDER))
 WARMUP_MODELS: bool = _env_bool("WARMUP_MODELS", default=not (IS_PRODUCTION or IS_RENDER))
 

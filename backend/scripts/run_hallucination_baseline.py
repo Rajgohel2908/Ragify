@@ -29,7 +29,7 @@ sys.path.insert(0, str(backend_dir))
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Ragify Hallucination Benchmark Runner")
     parser.add_argument("--live", action="store_true", help="Run live Gemini generation over the full regression suite")
-    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab", "h3_ab", "h4_ab", "h5_ab", "h6_ab"], help="Which phase benchmark to execute")
+    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab", "h3_ab", "h4_ab", "h5_ab", "h6_ab", "h7_bench"], help="Which phase benchmark to execute")
     parser.add_argument("--budget", type=int, default=150, help="Max LLM calls for live run")
     parser.add_argument(
         "--out-dir",
@@ -948,6 +948,150 @@ def main() -> int:
                 })
             extra_meta["mapping_confidence_sweep"] = conf_sweep
             print(f"[H6 A/B] Completed 96-item Run {run_a.id} (v1) & Run {run_b.id} (v2)")
+        elif args.phase == "h7_bench":
+            import time as _time
+            from indexing.reembed import reembed_source_for_model
+            from retrieval.infra import infer_embedder_spec
+            from db import EvalItem, EvalResult
+
+            candidate_models = [
+                "sentence-transformers/all-MiniLM-L6-v2",
+                "intfloat/multilingual-e5-small",
+                "BAAI/bge-small-en-v1.5",
+            ]
+            hinglish_ids = {
+                it.id
+                for it in db.query(EvalItem).filter(EvalItem.suite_id == seed_info["suite_id"]).all()
+                if any(str(t) == "cat:hinglish_hindi" for t in (it.tags or []))
+            }
+
+            run_ids = []
+            reports = {}
+            bench_summary = {}
+            trace_samples = []
+
+            for m_name in candidate_models:
+                spec = infer_embedder_spec(m_name)
+                t_emb0 = _time.perf_counter()
+                total_chunks_emb = 0
+                for sid in seed_info["source_ids"]:
+                    res_re = reembed_source_for_model(
+                        db=db,
+                        source_id=sid,
+                        embed_model=m_name,
+                        tenant_id=1,
+                        activate=False,
+                    )
+                    total_chunks_emb += int(res_re["chunks_embedded"])
+                reembed_secs = round(_time.perf_counter() - t_emb0, 2)
+                vec_bytes = total_chunks_emb * int(spec["dim"]) * 4
+                index_size_mb = round(vec_bytes / (1024.0 * 1024.0), 4)
+
+                # Arm A: Dense-only (pure embedder comparison)
+                var_dense = {
+                    "strategy": "dense",
+                    "top_k": 5,
+                    "use_rerank": False,
+                    "rerank_all_routes": False,
+                    "condense": {"enabled": True, "max_history_turns": 4},
+                    "infra": {
+                        "embed_model": m_name,
+                        "embed_dim": spec["dim"],
+                        "embed_max_tokens": spec["max_tokens"],
+                        "query_prefix": spec["query_prefix"],
+                        "passage_prefix": spec["passage_prefix"],
+                    },
+                }
+                r_dense = EvalRun(
+                    tenant_id=1,
+                    suite_id=seed_info["suite_id"],
+                    name=f"h7_dense_{m_name.split('/')[-1]}",
+                    variant=var_dense,
+                    config_hash=_cfg_hash(var_dense) + "_h7d",
+                    generate=False,
+                    judge=False,
+                    include_unreviewed=True,
+                    llm={"provider": None, "model": None, "mock": False},
+                    judge_llm={},
+                    status="queued",
+                    seed=42,
+                )
+                db.add(r_dense)
+                db.commit()
+                db.refresh(r_dense)
+                execute_eval_run(db=db, run_id=r_dense.id)
+                rep_dense_all = generate_run_report(db, r_dense.id, split="all")
+                rep_dense_hold = generate_run_report(db, r_dense.id, split="holdout")
+
+                # Arm B: End-to-end hybrid_rerank + v2 router + condensed queries
+                var_e2e = {
+                    "strategy": "auto",
+                    "top_k": 5,
+                    "use_rerank": True,
+                    "rerank_all_routes": True,
+                    "condense": {"enabled": True, "max_history_turns": 4},
+                    "context": {"mode": "section_aware"},
+                    "router": {"rules_version": "router-rules-v2"},
+                    "infra": {
+                        "embed_model": m_name,
+                        "embed_dim": spec["dim"],
+                        "embed_max_tokens": spec["max_tokens"],
+                        "query_prefix": spec["query_prefix"],
+                        "passage_prefix": spec["passage_prefix"],
+                    },
+                }
+                r_e2e = EvalRun(
+                    tenant_id=1,
+                    suite_id=seed_info["suite_id"],
+                    name=f"h7_e2e_{m_name.split('/')[-1]}",
+                    variant=var_e2e,
+                    config_hash=_cfg_hash(var_e2e) + "_h7e",
+                    generate=False,
+                    judge=False,
+                    include_unreviewed=True,
+                    llm={"provider": None, "model": None, "mock": False},
+                    judge_llm={},
+                    status="queued",
+                    seed=42,
+                )
+                db.add(r_e2e)
+                db.commit()
+                db.refresh(r_e2e)
+                execute_eval_run(db=db, run_id=r_e2e.id)
+                rep_e2e_all = generate_run_report(db, r_e2e.id, split="all")
+                rep_e2e_hold = generate_run_report(db, r_e2e.id, split="holdout")
+
+                def _hinglish_slice(rid: int) -> dict:
+                    rows = db.query(EvalResult).filter(EvalResult.run_id == rid, EvalResult.item_id.in_(hinglish_ids)).all()
+                    h5 = [float((r.metrics or {}).get("hit@5", 0.0)) for r in rows if (r.metrics or {}).get("hit@5") is not None]
+                    r5 = [float((r.metrics or {}).get("recall@5", 0.0)) for r in rows if (r.metrics or {}).get("recall@5") is not None]
+                    mrrs = [float((r.metrics or {}).get("mrr", 0.0)) for r in rows if (r.metrics or {}).get("mrr") is not None]
+                    return {
+                        "n": len(rows),
+                        "hit@5": round(sum(h5) / max(1, len(h5)), 4),
+                        "recall@5": round(sum(r5) / max(1, len(r5)), 4),
+                        "mrr": round(sum(mrrs) / max(1, len(mrrs)), 4),
+                    }
+
+                run_ids.extend([r_dense.id, r_e2e.id])
+                reports[f"dense_{m_name}"] = rep_dense_all
+                reports[f"e2e_{m_name}"] = rep_e2e_all
+                bench_summary[m_name] = {
+                    "dim": spec["dim"],
+                    "max_tokens": spec["max_tokens"],
+                    "prefixes": {"query": spec["query_prefix"], "passage": spec["passage_prefix"]},
+                    "chunks_embedded": total_chunks_emb,
+                    "reembed_seconds": reembed_secs,
+                    "vector_index_size_mb_raw": index_size_mb,
+                    "dense_only_all": rep_dense_all.get("metrics", {}),
+                    "dense_only_holdout": rep_dense_hold.get("metrics", {}),
+                    "dense_only_hinglish": _hinglish_slice(r_dense.id),
+                    "e2e_all": rep_e2e_all.get("metrics", {}),
+                    "e2e_holdout": rep_e2e_hold.get("metrics", {}),
+                    "e2e_hinglish": _hinglish_slice(r_e2e.id),
+                }
+            extra_meta["embedding_benchmark"] = bench_summary
+            print("[H7 Embedding Benchmark]", json.dumps(bench_summary, indent=2, default=str))
         else:
             # Run 1: Unchanged pipeline, retrieval + router + structured fast-path (0 LLM calls)
             var_ret = {"strategy": "auto", "top_k": 5, "use_rerank": False, "cache_threshold": 0.96}
@@ -1148,7 +1292,7 @@ def main() -> int:
 
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab", "h3_ab": "h3_context_ab", "h4_ab": "h4_cache_ab", "h5_ab": "h5_generation_ab", "h6_ab": "h6_router_ab"}
+        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab", "h3_ab": "h3_context_ab", "h4_ab": "h4_cache_ab", "h5_ab": "h5_generation_ab", "h6_ab": "h6_router_ab", "h7_bench": "h7_infra_embed_bench"}
         prefix = prefix_map.get(args.phase, "h0_baseline")
         (out_dir / f"{prefix}_scorecard.md").write_text(scorecard_md, encoding="utf-8")
         payload = {
