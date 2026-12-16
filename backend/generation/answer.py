@@ -31,7 +31,7 @@ from generation.llm import LLMClient, LLMError, get_llm_client
 from routing.context import build_schema_context
 from routing.features import FilterValueMatch, extract_features
 from routing.router import decide_route
-from structured.executor import execute_aggregation
+from structured.executor import execute_aggregation, execute_multi_source_aggregation
 from structured.render import render_answer
 from generation.condense import (
     CondenseConfig,
@@ -426,6 +426,7 @@ def execute_query(
     cache_config: Optional[Any] = None,
     verifier_config: Optional[Any] = None,
     judge_client: Optional[Any] = None,
+    router_config: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Execute full RAG pipeline or structured computed path for a user question:
@@ -491,9 +492,11 @@ def execute_query(
         resolve_verifier_config,
         verify_generated_answer,
     )
+    from routing.router import resolve_router_config
     ctx_cfg = resolve_context_config(pipeline_cfg=pipeline_cfg, explicit=context_config)
     cache_cfg = resolve_cache_config(pipeline_cfg=pipeline_cfg, explicit=cache_config)
     verifier_cfg = resolve_verifier_config(pipeline_cfg=pipeline_cfg, explicit=verifier_config)
+    router_cfg = resolve_router_config(pipeline_cfg=pipeline_cfg, explicit=router_config)
     if candidates_n is None and pipeline_cfg is None:
         cand_n = gate_cfg.candidates_n
     k = min(k, ctx_cfg.max_k) if top_k is None else k
@@ -561,9 +564,158 @@ def execute_query(
             except Exception:
                 cross_encoder_ok = False
 
-            decision = decide_route(features, availability={"cross_encoder_available": cross_encoder_ok})
+            decision = decide_route(
+                features,
+                availability={"cross_encoder_available": cross_encoder_ok},
+                router_cfg=router_cfg,
+            )
             t_route_end = time.perf_counter()
             route_ms = round((t_route_end - t_route_start) * 1000, 2)
+
+            if decision.route == "out_of_scope":
+                t_total = time.perf_counter() - t_start
+                latency_ms = {"route": route_ms, "total": round(t_total * 1000, 2)}
+                route_info = {
+                    "decision": decision.model_dump(),
+                    "reason": features.out_of_scope_reason or "out_of_scope",
+                }
+                q_record = QueryRecord(
+                    tenant_id=q_tenant_id,
+                    question=question,
+                    source_ids=source_ids,
+                    index_run_ids=[],
+                    top_k=k,
+                    min_score=threshold,
+                    strategy="auto",
+                    filters=safe_json(filters.model_dump() if filters else {}),
+                    route="out_of_scope",
+                    route_info=safe_json(route_info),
+                    answer_type="out_of_scope",
+                    status="out_of_scope",
+                    answer=None,
+                    latency_ms=safe_json(latency_ms),
+                    pipeline_config_id=pipeline_config_id,
+                )
+                db.add(q_record)
+                db.commit()
+                trace_id = record_query_trace(
+                    db=db,
+                    tenant_id=q_tenant_id,
+                    query_id=q_record.id,
+                    raw_query=question,
+                    history=history,
+                    condensed_query=trace_condensed_query,
+                    features=trace_features,
+                    route="out_of_scope",
+                    route_reason="; ".join(getattr(decision, "reasons", []) or []) or None,
+                    cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "out_of_scope"},
+                    retrieved_chunks=[],
+                    gate_inputs={"route": "out_of_scope", "signal": features.out_of_scope_reason},
+                    gate_decision="insufficient_evidence",
+                    enrichment_chunk_ids=[],
+                    final_prompt_chunk_ids=[],
+                    model_name=None,
+                    model_params={"strategy": "auto", "pipeline_config_id": pipeline_config_id},
+                    raw_llm_output=None,
+                    verifier_results=None,
+                    final_status="out_of_scope",
+                    latency_ms=latency_ms,
+                    pipeline_config_id=pipeline_config_id,
+                    pipeline_config_version=pipeline_config_version,
+                )
+                return {
+                    "query_id": q_record.id,
+                    "trace_id": trace_id,
+                    "status": "out_of_scope",
+                    "reason": features.out_of_scope_reason or "out_of_scope",
+                    "uncertainty_note": "Out of scope: this question falls outside your uploaded knowledge base.",
+                    "answer": None,
+                    "answer_type": "out_of_scope",
+                    "citations": [],
+                    "invalid_citations": [],
+                    "retrieved": [],
+                    "evidence": {"passed": False, "signal": "out_of_scope"},
+                    "route": decision.model_dump(),
+                    "config": {"strategy": "auto", "pipeline_config_id": pipeline_config_id},
+                    "pipeline_config_id": pipeline_config_id,
+                    "latency_ms": latency_ms,
+                    "llm": {"provider": None, "model": None, "mock": False},
+                }
+
+            if decision.route == "clarification_needed":
+                t_total = time.perf_counter() - t_start
+                latency_ms = {"route": route_ms, "total": round(t_total * 1000, 2)}
+                src_names = [context.tables[sid].source_name for sid in context.structured_source_ids if sid in context.tables]
+                clarify_msg = (
+                    f"Clarification needed ({features.clarification_reason or 'ambiguous_query'}): "
+                    f"Please specify which dataset/column you mean among: {', '.join(src_names) or 'available sources'}."
+                )
+                route_info = {
+                    "decision": decision.model_dump(),
+                    "reason": features.clarification_reason or "clarification_needed",
+                    "candidate_sources": src_names,
+                }
+                q_record = QueryRecord(
+                    tenant_id=q_tenant_id,
+                    question=question,
+                    source_ids=source_ids,
+                    index_run_ids=[],
+                    top_k=k,
+                    min_score=threshold,
+                    strategy="auto",
+                    filters=safe_json(filters.model_dump() if filters else {}),
+                    route="clarification_needed",
+                    route_info=safe_json(route_info),
+                    answer_type="clarification_needed",
+                    status="clarification_needed",
+                    answer=clarify_msg,
+                    latency_ms=safe_json(latency_ms),
+                    pipeline_config_id=pipeline_config_id,
+                )
+                db.add(q_record)
+                db.commit()
+                trace_id = record_query_trace(
+                    db=db,
+                    tenant_id=q_tenant_id,
+                    query_id=q_record.id,
+                    raw_query=question,
+                    history=history,
+                    condensed_query=trace_condensed_query,
+                    features=trace_features,
+                    route="clarification_needed",
+                    route_reason="; ".join(getattr(decision, "reasons", []) or []) or None,
+                    cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "clarification_needed"},
+                    retrieved_chunks=[],
+                    gate_inputs={"route": "clarification_needed", "signal": features.clarification_reason},
+                    gate_decision="insufficient_evidence",
+                    enrichment_chunk_ids=[],
+                    final_prompt_chunk_ids=[],
+                    model_name=None,
+                    model_params={"strategy": "auto", "pipeline_config_id": pipeline_config_id},
+                    raw_llm_output=None,
+                    verifier_results=None,
+                    final_status="clarification_needed",
+                    latency_ms=latency_ms,
+                    pipeline_config_id=pipeline_config_id,
+                    pipeline_config_version=pipeline_config_version,
+                )
+                return {
+                    "query_id": q_record.id,
+                    "trace_id": trace_id,
+                    "status": "clarification_needed",
+                    "reason": features.clarification_reason or "ambiguous_query",
+                    "answer": clarify_msg,
+                    "answer_type": "clarification_needed",
+                    "citations": [],
+                    "invalid_citations": [],
+                    "retrieved": [],
+                    "evidence": {"passed": False, "signal": "clarification_needed"},
+                    "route": decision.model_dump(),
+                    "config": {"strategy": "auto", "pipeline_config_id": pipeline_config_id},
+                    "pipeline_config_id": pipeline_config_id,
+                    "latency_ms": latency_ms,
+                    "llm": {"provider": None, "model": None, "mock": False},
+                }
 
             if decision.route == "structured":
                 if pipeline_cfg and not pipeline_cfg.spec.get("structured_route_enabled", True):
@@ -580,28 +732,49 @@ def execute_query(
                 else:
                     t_exec_start = time.perf_counter()
                     try:
-                        table_schema = context.tables[features.target_source_id]
                         op = features.aggregation_intent.op
                         col = features.target_column
                         grp = features.group_by_hint
-                        filts = [(f.column, f.value) for f in features.filter_values if f.source_id == features.target_source_id]
-                        template_req = "top_n" if features.row_identity_request else None
+                        filts: List[Tuple[str, str]] = []
+                        if features.is_multi_source and len(features.target_source_ids) >= 2:
+                            schemas_ms = [context.tables[sid] for sid in features.target_source_ids if sid in context.tables]
+                            col_map_ms: Dict[int, Optional[str]] = {sid: col for sid in features.target_source_ids}
+                            filts_by_src: Dict[int, List[Tuple[str, str]]] = {
+                                sid: [(f.column, f.value) for f in features.filter_values if f.source_id == sid]
+                                for sid in features.target_source_ids
+                            }
+                            ver_map = {sid: (version if version is not None else context.tables[sid].version) for sid in features.target_source_ids if sid in context.tables}
+                            exec_res = execute_multi_source_aggregation(
+                                db=db,
+                                table_schemas=schemas_ms,
+                                op=op,
+                                column_map=col_map_ms,
+                                group_by=grp,
+                                filters_by_source=filts_by_src,
+                                versions_by_source=ver_map,
+                            )
+                            filts = [(f["column"], f["value"]) for f in (exec_res.get("filters") or []) if "column" in f and "value" in f]
+                        else:
+                            table_schema = context.tables[features.target_source_id]
+                            filts = [(f.column, f.value) for f in features.filter_values if f.source_id == features.target_source_id]
+                            template_req = "top_n" if features.row_identity_request else None
 
-                        exec_res = execute_aggregation(
-                            db=db,
-                            table_schema=table_schema,
-                            op=op,
-                            column=col,
-                            group_by=grp,
-                            filters=filts,
-                            version=version,
-                            template=template_req,
-                            top_n=features.top_n,
-                        )
+                            exec_res = execute_aggregation(
+                                db=db,
+                                table_schema=table_schema,
+                                op=op,
+                                column=col,
+                                group_by=grp,
+                                filters=filts,
+                                version=version,
+                                template=template_req,
+                                top_n=features.top_n,
+                            )
                         t_exec_end = time.perf_counter()
                         exec_ms = round((t_exec_end - t_exec_start) * 1000, 2)
 
-                        if exec_res.get("reason") == "no_numeric_values":
+                        if exec_res.get("reason") in ("no_numeric_values", "no_matching_rows"):
+                            reason_code = exec_res["reason"]
                             t_total = time.perf_counter() - t_start
                             latency_ms = {
                                 "route": route_ms,
@@ -626,7 +799,8 @@ def execute_query(
                                     "rows_excluded_non_numeric": exec_res["rows_excluded_non_numeric"],
                                     "rows_null": exec_res["rows_null"],
                                     "data_quality_notes": exec_res["data_quality_notes"],
-                                    "reason": "no_numeric_values",
+                                    "match_status": exec_res.get("match_status", reason_code),
+                                    "reason": reason_code,
                                 }
                             }
                             q_record = QueryRecord(
@@ -661,7 +835,7 @@ def execute_query(
                                 route_reason="; ".join(getattr(decision, "reasons", []) or []) or None,
                                 cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "structured_route"},
                                 retrieved_chunks=[],
-                                gate_inputs={"route": "structured", "template": exec_res["template"], "signal": "no_numeric_values"},
+                                gate_inputs={"route": "structured", "template": exec_res["template"], "signal": reason_code},
                                 gate_decision="insufficient_evidence",
                                 enrichment_chunk_ids=[],
                                 final_prompt_chunk_ids=[],
@@ -679,12 +853,13 @@ def execute_query(
                                 "query_id": q_record.id,
                                 "trace_id": trace_id,
                                 "status": "insufficient_evidence",
+                                "reason": reason_code,
                                 "answer": None,
                                 "answer_type": "computed",
                                 "citations": [],
                                 "invalid_citations": [],
                                 "retrieved": [],
-                                "evidence": {"passed": False, "signal": "no_numeric_values"},
+                                "evidence": {"passed": False, "signal": reason_code},
                                 "route": decision.model_dump(),
                                 "config": {"strategy": "auto", "template": exec_res["template"], "pipeline_config_id": pipeline_config_id},
                                 "pipeline_config_id": pipeline_config_id,
@@ -711,15 +886,31 @@ def execute_query(
                         for fc, _ in filts: used_cols.append(fc)
                         used_cols = list(dict.fromkeys(used_cols))
 
-                        computed_citations = [{
-                            "type": "computed",
-                            "source_id": exec_res["source_id"],
-                            "source_name": exec_res["source_name"],
-                            "version": exec_res["version"],
-                            "columns": used_cols,
-                            "filters": exec_res["filters"],
-                            "rows_used": exec_res["rows_used"],
-                        }]
+                        computed_citations = (
+                            [
+                                {
+                                    "type": "computed",
+                                    "source_id": ps["source_id"],
+                                    "source_name": ps["source_name"],
+                                    "version": ps["version"],
+                                    "columns": ps.get("column") and [ps["column"]] or used_cols,
+                                    "filters": ps.get("filters") or [],
+                                    "rows_used": ps.get("rows_used", 0),
+                                    "result_value": ps.get("result_value"),
+                                }
+                                for ps in exec_res["per_source"]
+                            ]
+                            if exec_res.get("is_multi_source") and exec_res.get("per_source")
+                            else [{
+                                "type": "computed",
+                                "source_id": exec_res["source_id"],
+                                "source_name": exec_res["source_name"],
+                                "version": exec_res["version"],
+                                "columns": exec_res.get("columns_used") or used_cols,
+                                "filters": exec_res["filters"],
+                                "rows_used": exec_res["rows_used"],
+                            }]
+                        )
 
                         route_info = {
                             "decision": decision.model_dump(),
@@ -729,6 +920,9 @@ def execute_query(
                                 "column": col,
                                 "group_by": grp,
                                 "filters": exec_res["filters"],
+                                "is_multi_source": bool(exec_res.get("is_multi_source")),
+                                "null_handling_rule": exec_res.get("null_handling_rule"),
+                                "unit_format_rule": exec_res.get("unit_format_rule"),
                             },
                             "result_summary": {
                                 "template": exec_res["template"],
@@ -737,7 +931,10 @@ def execute_query(
                                 "rows_used": exec_res["rows_used"],
                                 "rows_excluded_non_numeric": exec_res["rows_excluded_non_numeric"],
                                 "rows_null": exec_res["rows_null"],
+                                "columns_used": exec_res.get("columns_used") or used_cols,
+                                "match_status": exec_res.get("match_status", "matched"),
                                 "data_quality_notes": exec_res["data_quality_notes"],
+                                "per_source": exec_res.get("per_source"),
                                 "groups_count": len(exec_res.get("groups", [])),
                                 "groups_cut": exec_res.get("groups_cut", 0),
                                 "excluding_outliers_value": exec_res.get("excluding_outliers_value"),
@@ -818,7 +1015,13 @@ def execute_query(
                         fallback_msg = f"structured_execution_failed: {err_desc}"
                         features.mappable = False
                         features.mappable_reason = f"execution_error: {err_desc}"
-                        decision = decide_route(features, availability={"cross_encoder_available": cross_encoder_ok})
+                        decision = decide_route(
+                            features,
+                            availability={"cross_encoder_available": cross_encoder_ok},
+                            router_cfg=router_cfg,
+                        )
+                        if router_cfg.escalation_enabled:
+                            decision.escalated_from = "structured"
                         decision.fallbacks.append(fallback_msg)
 
             # Fail-safe: unmapped superlative row_identity_request (e.g. "who has the highest ...") must not reach RAG
@@ -1050,7 +1253,32 @@ def execute_query(
         if _cand_sid and (not source_ids or _cand_sid in source_ids) and any(m.get("source_id") == _cand_sid for m in _mapped):
             _target_sid = _cand_sid
 
-    if _target_sid is not None:
+    multipart_info: Optional[Dict[str, Any]] = None
+    if route_name == "complex" and router_cfg.multipart_decompose_enabled:
+        from retrieval.decompose import execute_multipart_retrieval
+        retrieved_chunks, evidence, stage_latencies, resolved_run_ids, multipart_info = execute_multipart_retrieval(
+            db=db,
+            question=search_question,
+            source_ids=source_ids,
+            strategy=strategy,
+            filters=filters,
+            top_k=k,
+            candidates_n=cand_n,
+            min_score=min_score,
+            min_bm25=min_bm25,
+            min_rerank=min_rerank,
+            embedder=embedder,
+            lexical_retriever=lexical_retriever,
+            reranker=reranker,
+            index_run_ids=cfg_index_runs,
+            scope=scope,
+            gate_config=gate_cfg,
+            reranker_model=gate_cfg.reranker_model,
+            context_config=ctx_cfg,
+            max_subqueries=router_cfg.multipart_max_subqueries,
+        )
+        route_info_dict["multipart"] = multipart_info
+    elif _target_sid is not None:
         retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
             db=db,
             question=search_question,
@@ -1095,6 +1323,43 @@ def execute_query(
                 context_config=ctx_cfg,
             )
     else:
+        retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
+            db=db,
+            question=search_question,
+            source_ids=source_ids,
+            index_run_id=index_run_id,
+            strategy=strategy,
+            filters=filters,
+            top_k=k,
+            candidates_n=cand_n,
+            min_score=min_score,
+            min_bm25=min_bm25,
+            min_rerank=min_rerank,
+            embedder=embedder,
+            lexical_retriever=lexical_retriever,
+            reranker=reranker,
+            index_run_ids=cfg_index_runs,
+            scope=scope,
+            gate_config=gate_cfg,
+            reranker_model=gate_cfg.reranker_model,
+            context_config=ctx_cfg,
+        )
+
+    # Phase H6 Escalation Ladder: if exact route returns empty / failed gate -> escalate to hybrid_rerank
+    if route_name == "exact" and router_cfg.escalation_enabled and (not retrieved_chunks or not evidence.get("passed")):
+        esc_cross_ok = True
+        try:
+            from retrieval.rerank import get_reranker as _get_rr
+            _r_esc = reranker or _get_rr()
+            esc_cross_ok = (_r_esc is not None) and getattr(_r_esc, "is_neural_reranker", True)
+        except Exception:
+            esc_cross_ok = False
+        esc_strategy = "hybrid_rerank" if esc_cross_ok else "hybrid"
+        route_info_dict["escalated_from"] = "exact"
+        if route_decision is not None:
+            route_decision.escalated_from = "exact"
+            route_decision.fallbacks.append(f"exact_empty_or_gate_failed: escalated to {esc_strategy}")
+        strategy = esc_strategy
         retrieved_chunks, evidence, stage_latencies, resolved_run_ids = execute_pipeline(
             db=db,
             question=search_question,
@@ -1249,6 +1514,10 @@ def execute_query(
             "latency_ms": latency_ms,
             "llm": {"provider": None, "model": None, "mock": False},
         }
+        if multipart_info is not None:
+            resp["multipart"] = multipart_info
+        if route_info_dict.get("escalated_from"):
+            resp["escalated_from"] = route_info_dict["escalated_from"]
         if route_decision:
             resp["route"] = route_decision.model_dump()
         return resp
@@ -1335,6 +1604,7 @@ def execute_query(
             gate_decision=gate_decision_label,
             cfg=verifier_cfg,
             judge_client=judge_client,
+            known_unanswered=(multipart_info or {}).get("missing_parts"),
         )
 
         if hardened_enforce and (not ver_res["passed"]) and verifier_cfg.max_regenerations > 0:
@@ -1353,6 +1623,7 @@ def execute_query(
                 gate_decision=gate_decision_label,
                 cfg=verifier_cfg,
                 judge_client=judge_client,
+                known_unanswered=(multipart_info or {}).get("missing_parts"),
             )
             regenerated = True
             raw_answer = raw_answer_retry
@@ -1428,6 +1699,12 @@ def execute_query(
 
             if is_mock and answer is not None and not answer.startswith("[MOCK]"):
                 answer = f"[MOCK] {answer}"
+
+            if multipart_info and multipart_info.get("missing_parts") and answer:
+                missing_list = [p for p in multipart_info["missing_parts"] if p.lower() not in answer.lower()]
+                if missing_list:
+                    bullets = "\n".join(f"- {mp}" for mp in missing_list)
+                    answer = f"{answer}\n\nNot found in the knowledge base:\n{bullets}"
         else:
             raw_answer = strip_leading_greeting(raw_answer)
             citation_info = parse_and_validate_citations(raw_answer, prompt_chunks)
@@ -1644,6 +1921,10 @@ def execute_query(
     }
     if route_decision:
         resp["route"] = route_decision.model_dump()
+    if multipart_info is not None:
+        resp["multipart"] = multipart_info
+    if route_info_dict.get("escalated_from"):
+        resp["escalated_from"] = route_info_dict["escalated_from"]
     return resp
 
 
@@ -1843,14 +2124,17 @@ def execute_query_stream(
             cross_ok = (_sr is not None) and getattr(_sr, "is_neural_reranker", True)
         except Exception:
             cross_ok = False
-        decision = decide_route(feats, availability={"cross_encoder_available": cross_ok})
-        if decision.route == "structured":
+        from routing.router import resolve_router_config as _resolve_rcfg
+        stream_rcfg = _resolve_rcfg(pipeline_cfg=None)
+        decision = decide_route(feats, availability={"cross_encoder_available": cross_ok}, router_cfg=stream_rcfg)
+        if decision.route in ("structured", "out_of_scope", "clarification_needed"):
             res = execute_query(
                 db=db, question=question, source_ids=source_ids, top_k=k, min_score=min_score,
                 strategy=strategy, scope=scope, assistant_guidelines=assistant_guidelines,
                 history=history, model_name=model_name, llm_client=llm, embedder=embedder,
                 condense_llm_client=condense_llm_client, condense_config=condense_config,
                 gate_config=gate_config, reranker=reranker, context_config=context_config,
+                router_config=stream_rcfg,
             )
             if res.get("answer"):
                 yield {"type": "delta", "delta": res["answer"]}

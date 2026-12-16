@@ -65,7 +65,32 @@ def render_answer(result: Dict[str, Any]) -> str:
     group_by = result.get("group_by")
     lines = []
 
-    if template == "top_n":
+    if result.get("is_multi_source") and result.get("per_source"):
+        val = result.get("result_value")
+        if val is None:
+            val_str = "None"
+        elif isinstance(val, float):
+            val_str = f"{int(val):,}" if val.is_integer() else f"{val:,.2f}"
+        elif isinstance(val, int):
+            val_str = f"{val:,}"
+        else:
+            val_str = str(val)
+
+        lines.append(f"Combined {op_label}{col_str}{where_str}: {val_str} (computed across {len(result['per_source'])} sources, {rows_used} total active rows)")
+        lines.append("Per-source breakdown:")
+        for sub in result["per_source"]:
+            sv = sub.get("result_value")
+            if sv is None:
+                sv_str = "None"
+            elif isinstance(sv, float):
+                sv_str = f"{int(sv):,}" if sv.is_integer() else f"{sv:,.2f}"
+            elif isinstance(sv, int):
+                sv_str = f"{sv:,}"
+            else:
+                sv_str = str(sv)
+            lines.append(f"- {sub['source_name']} v{sub['version']}: {sv_str} ({sub.get('rows_used', 0)} active rows)")
+
+    elif template == "top_n":
         top_rows = result.get("top_rows", [])
         top_n = result.get("top_n", 1)
         col_display = col or "value"

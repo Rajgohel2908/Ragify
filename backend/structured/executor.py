@@ -737,9 +737,15 @@ def execute_aggregation(
 
     outlier_info = _evaluate_outliers(used_numeric_items, op, column)
 
-    # 5. Check for zero usable numeric rows
+    # 5. Check for empty matching rows vs zero usable numeric rows
     reason = None
-    if op in ("sum", "avg", "min", "max") and rows_used == 0:
+    match_status = "matched"
+    if rows_considered == 0 and active_filters:
+        match_status = "no_matching_rows"
+        if op in ("sum", "avg", "min", "max"):
+            reason = "no_matching_rows"
+    elif op in ("sum", "avg", "min", "max") and rows_used == 0:
+        match_status = "no_numeric_values"
         reason = "no_numeric_values"
 
     used_columns = set()
@@ -764,6 +770,11 @@ def execute_aggregation(
     return {
         "success": (reason is None),
         "reason": reason,
+        "match_status": match_status,
+        "null_handling_rule": "null_and_empty_excluded_before_aggregation" if column else "count_includes_active_rows",
+        "unit_format_rule": "numeric_comma_stripped_2dp",
+        "columns_used": sorted(used_columns),
+        "result_row_count": rows_used,
         "template": template_name,
         "source_id": source_id,
         "source_name": source_name,
@@ -787,6 +798,136 @@ def execute_aggregation(
         "display_columns": [],
         "data_quality_notes": data_quality_notes,
         "sql_description": sql_description,
+    }
+
+
+def execute_multi_source_aggregation(
+    db: Session,
+    table_schemas: List[StructuredTableSchema],
+    op: str,
+    column_map: Optional[Dict[int, Optional[str]]] = None,
+    group_by: Optional[str] = None,
+    filters_by_source: Optional[Dict[int, List[Tuple[str, str]]]] = None,
+    versions_by_source: Optional[Dict[int, int]] = None,
+) -> Dict[str, Any]:
+    """
+    Phase H6: Deterministic multi-source SQL aggregation (never lets LLM do arithmetic over chunks).
+    Executes per-source SQL via execute_aggregation() and combines scalars with full provenance breakdown.
+    """
+    if not table_schemas or len(table_schemas) < 2:
+        raise ValueError("execute_multi_source_aggregation requires at least 2 structured table schemas.")
+    op_clean = op.lower().strip()
+    if op_clean not in ("count", "sum", "avg", "min", "max"):
+        raise ValueError(f"Unsupported multi-source operation '{op}'.")
+
+    per_source_results: List[Dict[str, Any]] = []
+    total_considered = 0
+    total_used = 0
+    total_excluded = 0
+    total_null = 0
+    combined_filters: List[Dict[str, Any]] = []
+    used_cols_all: Set[str] = set()
+    sql_parts: List[str] = []
+
+    for ts in table_schemas:
+        sid = ts.source_id
+        col = (column_map or {}).get(sid)
+        filts = list((filters_by_source or {}).get(sid, []))
+        v_no = (versions_by_source or {}).get(sid, ts.version)
+        # Apply only filters whose column exists on this table
+        valid_filts = [(c, v) for c, v in filts if c in set(ts.columns)]
+        grp = group_by if (group_by and group_by in set(ts.columns)) else None
+
+        res = execute_aggregation(
+            db=db,
+            table_schema=ts,
+            op=op_clean,
+            column=col,
+            group_by=grp,
+            filters=valid_filts,
+            version=v_no,
+        )
+        per_source_results.append(res)
+        total_considered += int(res.get("rows_considered") or 0)
+        total_used += int(res.get("rows_used") or 0)
+        total_excluded += int(res.get("rows_excluded_non_numeric") or 0)
+        total_null += int(res.get("rows_null") or 0)
+        combined_filters.extend(res.get("filters") or [])
+        used_cols_all.update(res.get("columns_used") or [])
+        sql_parts.append(f"[{ts.source_name}] {res.get('sql_description')}")
+
+    valid_vals = [
+        (r.get("result_value"), int(r.get("rows_used") or 0))
+        for r in per_source_results
+        if r.get("result_value") is not None
+    ]
+
+    combined_val: Optional[float] = None
+    reason: Optional[str] = None
+    if op_clean == "count":
+        combined_val = int(sum(int(r.get("result_value") or 0) for r in per_source_results))
+    elif not valid_vals:
+        reason = "no_numeric_values"
+    elif op_clean == "sum":
+        combined_val = float(sum(float(v) for v, _ in valid_vals))
+    elif op_clean == "avg":
+        w_sum = sum(n for _, n in valid_vals)
+        combined_val = (sum(float(v) * n for v, n in valid_vals) / w_sum) if w_sum > 0 else None
+    elif op_clean == "min":
+        combined_val = float(min(float(v) for v, _ in valid_vals))
+    elif op_clean == "max":
+        combined_val = float(max(float(v) for v, _ in valid_vals))
+
+    # Deduplicate combined filters cleanly while merging variants across sources
+    seen_comb_filts: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for cf in combined_filters:
+        ck = (str(cf.get("column") or "").lower(), str(cf.get("value") or "").lower())
+        if ck not in seen_comb_filts:
+            seen_comb_filts[ck] = dict(cf)
+        else:
+            prev_v = list(seen_comb_filts[ck].get("variants") or [])
+            for v in (cf.get("variants") or []):
+                if v not in prev_v:
+                    prev_v.append(v)
+            seen_comb_filts[ck]["variants"] = prev_v
+    deduped_combined_filters = list(seen_comb_filts.values())
+
+    return {
+        "success": (reason is None),
+        "reason": reason,
+        "is_multi_source": True,
+        "template": f"multi_source_{op_clean}",
+        "source_id": table_schemas[0].source_id,
+        "source_name": " + ".join(f"{r['source_name']} v{r['version']}" for r in per_source_results),
+        "version": table_schemas[0].version,
+        "column": next((c for c in (column_map or {}).values() if c), None),
+        "op": op_clean,
+        "group_by": None,
+        "filters": deduped_combined_filters,
+        "columns_used": sorted(used_cols_all),
+        "rows_considered": total_considered,
+        "rows_used": total_used,
+        "rows_excluded_non_numeric": total_excluded,
+        "rows_null": total_null,
+        "result_value": combined_val,
+        "per_source": [
+            {
+                "source_id": r["source_id"],
+                "source_name": r["source_name"],
+                "version": r["version"],
+                "op": r["op"],
+                "column": r.get("column"),
+                "filters": r.get("filters") or [],
+                "rows_considered": r.get("rows_considered", 0),
+                "rows_used": r.get("rows_used", 0),
+                "result_value": r.get("result_value"),
+                "sql_description": r.get("sql_description"),
+            }
+            for r in per_source_results
+        ],
+        "null_handling_rule": "null_and_empty_excluded_before_aggregation" if op_clean != "count" else "count_includes_active_rows",
+        "sql_description": " + ".join(sql_parts),
+        "data_quality_notes": [],
     }
 
 

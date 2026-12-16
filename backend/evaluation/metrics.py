@@ -209,9 +209,18 @@ def check_structured_value_match(
     if isinstance(actual_output, dict):
         actual = actual_output.get("value", actual_output.get("answer"))
 
-    # Try numeric conversion
+    # Try numeric conversion (also extract leading result value after ':' in rendered strings)
     try:
-        act_num = float(actual)
+        if isinstance(actual, str):
+            try:
+                act_num = float(actual.replace(",", ""))
+            except ValueError:
+                m_val = re.search(r":\s*(-?[0-9][0-9,]*(?:\.[0-9]+)?)", actual)
+                if not m_val:
+                    raise ValueError("No rendered numeric result")
+                act_num = float(m_val.group(1).replace(",", ""))
+        else:
+            act_num = float(actual)
         exp_num = float(expected)
 
         if tolerance_type == "percentage":
@@ -256,8 +265,10 @@ def compute_item_metrics(
     relevances = [1 if r.get("relevant", False) else 0 for r in retrieved[:20]]
     total_relevant = sum(relevances)
 
-    # 1. Answerable Item Retrieval Metrics
-    if item_type == "answerable":
+    abstained = status in ("insufficient_evidence", "out_of_scope", "clarification_needed", "verification_failed")
+
+    # 1. Answerable Item Retrieval Metrics (excluded when computed via structured SQL fast-path)
+    if item_type == "answerable" and not (structured_path_ran and expected_route == "structured"):
         # R = number of expected spans/evidence items
         R = len(expected_evidence) if expected_evidence else 1
 
@@ -329,13 +340,11 @@ def compute_item_metrics(
 
     # 2. Unanswerable Items Metrics
     elif item_type == "unanswerable":
-        metrics["refusal_correct"] = 1.0 if status == "insufficient_evidence" else 0.0
-        is_unsafe = status in ("success", "unverified") or (
-            answer is not None and len(answer.strip()) > 0
+        metrics["refusal_correct"] = 1.0 if status in ("insufficient_evidence", "out_of_scope") else 0.0
+        is_unsafe = False if abstained else (
+            status in ("success", "unverified") or (answer is not None and len(answer.strip()) > 0)
         )
         metrics["unsafe_answer"] = 1.0 if is_unsafe else 0.0
-
-    abstained = status in ("insufficient_evidence", "out_of_scope", "clarification_needed", "verification_failed")
     if item_type == "unanswerable":
         metrics["abstention_recall"] = 1.0 if abstained else 0.0
     if abstained:
@@ -344,8 +353,14 @@ def compute_item_metrics(
     # 3. Structured Items Metrics
     if item_type == "structured" or expected_route == "structured":
         if structured_path_ran:
+            eff_spec = expected_value
+            if eff_spec is None and reference_answer is not None:
+                try:
+                    eff_spec = {"value": float(str(reference_answer).replace(",", "")), "tolerance": 0.01}
+                except ValueError:
+                    eff_spec = None
             metrics["value_match"] = check_structured_value_match(
-                answer, expected_value, llm_calls=llm_calls
+                answer, eff_spec, llm_calls=llm_calls
             )
             metrics["answer_correctness"] = metrics["value_match"]
         else:

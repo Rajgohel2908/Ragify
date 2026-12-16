@@ -668,6 +668,7 @@ def verify_generated_answer(
     cfg: Optional[VerifierConfig] = None,
     judge_client: Any = None,
     require_quote_when_structured: bool = True,
+    known_unanswered: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Run all 4 verification layers over `raw_output` against primary prompt chunks (`context_only` excluded).
@@ -682,6 +683,10 @@ def verify_generated_answer(
 
     segments = parsed.get("answer_segments") or []
     unanswered_parts = list(parsed.get("unanswered_parts") or [])
+    for kp in (known_unanswered or []):
+        kp_s = str(kp).strip()
+        if kp_s and kp_s.lower() not in {u.lower() for u in unanswered_parts}:
+            unanswered_parts.append(kp_s)
     is_json_mode = bool(parsed.get("parsed_json"))
 
     verified_segments: List[Dict[str, Any]] = []

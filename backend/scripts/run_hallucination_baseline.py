@@ -29,7 +29,7 @@ sys.path.insert(0, str(backend_dir))
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Ragify Hallucination Benchmark Runner")
     parser.add_argument("--live", action="store_true", help="Run live Gemini generation over the full regression suite")
-    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab", "h3_ab", "h4_ab", "h5_ab"], help="Which phase benchmark to execute")
+    parser.add_argument("--phase", type=str, default="h0", choices=["h0", "h1_ab", "h2_ab", "h3_ab", "h4_ab", "h5_ab", "h6_ab"], help="Which phase benchmark to execute")
     parser.add_argument("--budget", type=int, default=150, help="Max LLM calls for live run")
     parser.add_argument(
         "--out-dir",
@@ -853,6 +853,101 @@ def main() -> int:
                 run_ids = [run_a.id, run_b.id]
                 reports = {"ab_before_legacy_gen": rep_a, "ab_after_hardened_gen": rep_b}
                 print(f"[H5 A/B Live Dev (n=56, 7 categories)] Run {run_a.id} & Run {run_b.id} complete.")
+        elif args.phase == "h6_ab":
+            # 1. Full 96-item paired A/B: Before H6 (router-rules-v1, no decomposition, no multi-source SQL)
+            #    vs After H6 (router-rules-v2, multi-source SQL, multi-part decomposition, escalation)
+            var_h6_before = {
+                "strategy": "auto", "top_k": 5, "use_rerank": True, "rerank_all_routes": True,
+                "condense": {"enabled": True, "max_history_turns": 4},
+                "context": {"mode": "section_aware"},
+                "cache": {"mode": "hardened", "threshold": 0.88},
+                "router": {"rules_version": "router-rules-v1", "escalation_enabled": False, "multipart_decompose_enabled": False},
+            }
+            var_h6_after = {
+                "strategy": "auto", "top_k": 5, "use_rerank": True, "rerank_all_routes": True,
+                "condense": {"enabled": True, "max_history_turns": 4},
+                "context": {"mode": "section_aware"},
+                "cache": {"mode": "hardened", "threshold": 0.88},
+                "router": {"rules_version": "router-rules-v2", "mapping_confidence_threshold": 0.75, "escalation_enabled": True, "multipart_decompose_enabled": True, "multipart_max_subqueries": 4},
+            }
+            run_a = EvalRun(
+                tenant_id=1, suite_id=seed_info["suite_id"], name="h6_ab_96_before_v1_router",
+                variant=var_h6_before, config_hash=_cfg_hash(var_h6_before) + "_h6a",
+                generate=False, judge=False, include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False}, judge_llm={},
+                status="queued", seed=42,
+            )
+            run_b = EvalRun(
+                tenant_id=1, suite_id=seed_info["suite_id"], name="h6_ab_96_after_v2_router",
+                variant=var_h6_after, config_hash=_cfg_hash(var_h6_after) + "_h6b",
+                generate=False, judge=False, include_unreviewed=True,
+                llm={"provider": None, "model": None, "mock": False}, judge_llm={},
+                status="queued", seed=42,
+            )
+            db.add(run_a)
+            db.add(run_b)
+            db.commit()
+            db.refresh(run_a)
+            db.refresh(run_b)
+
+            execute_eval_run(db=db, run_id=run_a.id)
+            execute_eval_run(db=db, run_id=run_b.id)
+            rep_a = generate_run_report(db, run_a.id, split="all")
+            rep_b = generate_run_report(db, run_b.id, split="all")
+            run_ids = [run_a.id, run_b.id]
+            reports = {"ab_96_before_v1_router": rep_a, "ab_96_after_v2_router": rep_b}
+
+            # 2. Multi-part category slice comparison (Before vs After decomposition)
+            from db import EvalItem, EvalResult
+            mp_item_ids = {
+                it.id for it in db.query(EvalItem).filter(EvalItem.suite_id == seed_info["suite_id"]).all()
+                if any(str(t) == "cat:multi_part_comparison" for t in (it.tags or []))
+            }
+            def _slice_stats(rid: int):
+                rows = db.query(EvalResult).filter(EvalResult.run_id == rid, EvalResult.item_id.in_(mp_item_ids)).all()
+                r5 = [float((r.metrics or {}).get("recall@5", 0.0)) for r in rows if (r.metrics or {}).get("recall@5") is not None]
+                h5 = [float((r.metrics or {}).get("hit@5", 0.0)) for r in rows if (r.metrics or {}).get("hit@5") is not None]
+                routes = {r.item_id: r.route for r in rows}
+                return {
+                    "n": len(rows),
+                    "mean_recall@5": round(sum(r5) / max(1, len(r5)), 4),
+                    "mean_hit@5": round(sum(h5) / max(1, len(h5)), 4),
+                    "routes": routes,
+                }
+            extra_meta["multipart_slice"] = {
+                "before_v1": _slice_stats(run_a.id),
+                "after_v2_decomposed": _slice_stats(run_b.id),
+            }
+
+            # 3. Mapping confidence threshold sweep (structured false-positive prevention vs clean structured recall)
+            from routing.context import build_schema_context
+            from routing.features import extract_features
+            from routing.router import RouterConfig, decide_route
+            r_ctx_sweep = build_schema_context(db=db, source_ids=seed_info["source_ids"])
+            clean_probes = [
+                "What is the average salary across all employees?",
+                "What is the total sum of salary?",
+                "What is the highest salary?",
+                "What is the average monthly_fee?",
+                "How many people work in Engineering in total across both employees_directory and contractors_roster?",
+            ]
+            fuzzy_or_ambig_probes = [
+                "What is the average salry across all employees?",
+                "What is the average tenure across all sources?",
+                "What is the salary total?",
+            ]
+            conf_sweep = []
+            for th in [0.50, 0.65, 0.75, 0.85, 0.95]:
+                rcfg = RouterConfig(rules_version="router-rules-v2", mapping_confidence_threshold=th)
+                clean_routed = sum(1 for q in clean_probes if decide_route(extract_features(q, r_ctx_sweep), router_cfg=rcfg).route == "structured")
+                ambig_blocked = sum(1 for q in fuzzy_or_ambig_probes if decide_route(extract_features(q, r_ctx_sweep), router_cfg=rcfg).route != "structured")
+                conf_sweep.append({
+                    "threshold": th,
+                    "clean_structured_recall": round(clean_routed / len(clean_probes), 4),
+                    "fuzzy_or_ambig_blocked_rate": round(ambig_blocked / len(fuzzy_or_ambig_probes), 4),
+                })
+            extra_meta["mapping_confidence_sweep"] = conf_sweep
+            print(f"[H6 A/B] Completed 96-item Run {run_a.id} (v1) & Run {run_b.id} (v2)")
         else:
             # Run 1: Unchanged pipeline, retrieval + router + structured fast-path (0 LLM calls)
             var_ret = {"strategy": "auto", "top_k": 5, "use_rerank": False, "cache_threshold": 0.96}
@@ -1053,7 +1148,7 @@ def main() -> int:
 
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab", "h3_ab": "h3_context_ab", "h4_ab": "h4_cache_ab", "h5_ab": "h5_generation_ab"}
+        prefix_map = {"h1_ab": "h1_condense_ab", "h2_ab": "h2_gate_ab", "h3_ab": "h3_context_ab", "h4_ab": "h4_cache_ab", "h5_ab": "h5_generation_ab", "h6_ab": "h6_router_ab"}
         prefix = prefix_map.get(args.phase, "h0_baseline")
         (out_dir / f"{prefix}_scorecard.md").write_text(scorecard_md, encoding="utf-8")
         payload = {

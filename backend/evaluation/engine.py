@@ -984,11 +984,14 @@ def execute_eval_run(
     from retrieval.context import assemble_context_chunks, resolve_context_config
     from retrieval.gate import resolve_gate_config
     from routing.features import FilterValueMatch
+    from routing.router import resolve_router_config
+    from structured.executor import execute_multi_source_aggregation
     eval_condense_cfg = resolve_condense_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_gate_cfg = resolve_gate_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_ctx_cfg = resolve_context_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_cache_cfg = resolve_cache_config(pipeline_cfg=p_cfg_obj, variant=var)
     eval_verifier_cfg = resolve_verifier_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_router_cfg = resolve_router_config(pipeline_cfg=p_cfg_obj, variant=var)
 
     try:
         for idx, item in enumerate(items, start=1):
@@ -1053,6 +1056,7 @@ def execute_eval_run(
 
             # Dry-run the router for EVERY item independently of the retrieval strategy (zero cost)
             predicted_route = None
+            r_feats = None
             try:
                 if r_ctx is None:
                     r_ctx = build_schema_context(db=db, source_ids=source_ids)
@@ -1062,7 +1066,7 @@ def execute_eval_run(
                     carried_entity_filters=carried_filters,
                     carried_identifiers=carried_ids,
                 )
-                r_dec = decide_route(r_feats)
+                r_dec = decide_route(r_feats, router_cfg=eval_router_cfg)
                 predicted_route = r_dec.route
             except Exception:
                 predicted_route = None
@@ -1076,10 +1080,7 @@ def execute_eval_run(
             all_cited_ids = []
             latency_ms = {}
 
-            # 1. Structured Route Execution
-            # value_match is computed only when the structured path actually ran
-            # (strategy "auto" or a pipeline config with the router enabled);
-            # with an explicit retrieval strategy structured items are excluded with reason "router_bypassed".
+            # 1. Non-RAG / Structured Route Execution
             p_cfg_router = False
             if pipeline_config_id:
                 p_cfg = db.query(PipelineConfig).filter(PipelineConfig.id == pipeline_config_id).first()
@@ -1088,38 +1089,42 @@ def execute_eval_run(
 
             router_enabled_for_run = (strategy == "auto" or p_cfg_router)
             structured_path_ran = False
+            skip_retrieval = False
 
-            if router_enabled_for_run and (item.item_type == "structured" or strategy == "auto"):
-                if predicted_route == "structured":
+            if router_enabled_for_run and predicted_route == "out_of_scope":
+                actual_status = "out_of_scope"
+                actual_answer = None
+                actual_strategy = "auto"
+                skip_retrieval = True
+            elif router_enabled_for_run and predicted_route == "clarification_needed":
+                actual_status = "clarification_needed"
+                actual_answer = None
+                actual_strategy = "auto"
+                skip_retrieval = True
+            elif router_enabled_for_run and (item.item_type == "structured" or strategy == "auto"):
+                if predicted_route == "structured" and r_feats is not None:
                     structured_path_ran = True
                     t_struct_start = time.perf_counter()
                     try:
-                        table_schema = r_ctx.tables.get(r_feats.target_source_id)
-                        if table_schema and r_feats.aggregation_intent:
-                            op = r_feats.aggregation_intent.op
-                            col = r_feats.target_column
-                            grp = r_feats.group_by_hint
-                            filts = [(f.column, f.value) for f in r_feats.filter_values if f.source_id == r_feats.target_source_id]
-                            template_req = "top_n" if r_feats.row_identity_request else None
-
-                            sv = (
-                                db.query(SourceVersion)
-                                .filter(SourceVersion.source_id == r_feats.target_source_id)
-                                .order_by(SourceVersion.version_no.desc())
-                                .first()
-                            )
-                            version_no = sv.version_no if sv else 1
-
-                            exec_res = execute_aggregation(
+                        if r_feats.is_multi_source and len(r_feats.target_source_ids) >= 2 and r_feats.aggregation_intent:
+                            ms_schemas = [r_ctx.tables[sid] for sid in r_feats.target_source_ids if sid in r_ctx.tables]
+                            col_map_ms = {sid: r_feats.target_column for sid in r_feats.target_source_ids}
+                            filts_ms = {
+                                sid: [(f.column, f.value) for f in r_feats.filter_values if f.source_id == sid]
+                                for sid in r_feats.target_source_ids
+                            }
+                            ver_ms = {}
+                            for sid in r_feats.target_source_ids:
+                                sv_ms = db.query(SourceVersion).filter(SourceVersion.source_id == sid).order_by(SourceVersion.version_no.desc()).first()
+                                ver_ms[sid] = sv_ms.version_no if sv_ms else 1
+                            exec_res = execute_multi_source_aggregation(
                                 db=db,
-                                table_schema=table_schema,
-                                op=op,
-                                column=col,
-                                group_by=grp,
-                                filters=filts,
-                                version=version_no,
-                                template=template_req,
-                                top_n=r_feats.top_n,
+                                table_schemas=ms_schemas,
+                                op=r_feats.aggregation_intent.op,
+                                column_map=col_map_ms,
+                                group_by=r_feats.group_by_hint,
+                                filters_by_source=filts_ms,
+                                versions_by_source=ver_ms,
                             )
                             rendered_ans = render_answer(exec_res)
                             t_struct_end = time.perf_counter()
@@ -1131,18 +1136,58 @@ def execute_eval_run(
                             actual_status = "answered"
                             actual_strategy = "auto"
                         else:
-                            actual_status = "insufficient_evidence"
-                            actual_answer = None
-                    except Exception as e:
+                            table_schema = r_ctx.tables.get(r_feats.target_source_id)
+                            if table_schema and r_feats.aggregation_intent:
+                                op = r_feats.aggregation_intent.op
+                                col = r_feats.target_column
+                                grp = r_feats.group_by_hint
+                                filts = [(f.column, f.value) for f in r_feats.filter_values if f.source_id == r_feats.target_source_id]
+                                template_req = "top_n" if r_feats.row_identity_request else None
+
+                                sv = (
+                                    db.query(SourceVersion)
+                                    .filter(SourceVersion.source_id == r_feats.target_source_id)
+                                    .order_by(SourceVersion.version_no.desc())
+                                    .first()
+                                )
+                                version_no = sv.version_no if sv else 1
+
+                                exec_res = execute_aggregation(
+                                    db=db,
+                                    table_schema=table_schema,
+                                    op=op,
+                                    column=col,
+                                    group_by=grp,
+                                    filters=filts,
+                                    version=version_no,
+                                    template=template_req,
+                                    top_n=r_feats.top_n,
+                                )
+                                if exec_res.get("reason") in ("no_numeric_values", "no_matching_rows"):
+                                    actual_status = "insufficient_evidence"
+                                    actual_answer = None
+                                else:
+                                    rendered_ans = render_answer(exec_res)
+                                    actual_answer = rendered_ans
+                                    actual_status = "answered"
+                                t_struct_end = time.perf_counter()
+                                latency_ms = {
+                                    "route": round((t_struct_end - t_struct_start) * 1000, 2),
+                                    "total": round((t_struct_end - t_struct_start) * 1000, 2),
+                                }
+                                actual_strategy = "auto"
+                            else:
+                                actual_status = "insufficient_evidence"
+                                actual_answer = None
+                    except Exception:
                         actual_status = "insufficient_evidence"
                         actual_answer = None
             elif not router_enabled_for_run and item.item_type == "structured":
-                # Explicit retrieval strategy bypasses router
                 actual_status = "unsupported_route"
                 actual_answer = None
 
             # 2. Retrieval Pipeline Execution (Depth 20 eval pool from candidates_n fused/reranked)
-            if actual_answer is None and item.item_type != "structured":
+            if (not skip_retrieval) and actual_answer is None and item.item_type != "structured":
                 if strategy == "auto":
                     if eval_gate_cfg.rerank_all_routes or var.get("use_rerank"):
                         actual_strategy = "hybrid_rerank"
@@ -1162,23 +1207,62 @@ def execute_eval_run(
                             raw_filters = p_cfg.spec["filters_default"]
                 eval_filters = RetrievalFilters(**raw_filters) if isinstance(raw_filters, dict) else None
 
-                chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
-                    db=db,
-                    question=effective_question,
-                    source_ids=source_ids,
-                    index_run_id=None,
-                    index_run_ids=resolved_index_runs_list,
-                    strategy=actual_strategy,
-                    filters=eval_filters,
-                    top_k=20,  # Always fetch depth 20
-                    candidates_n=var.get("candidates_n", eval_gate_cfg.candidates_n),
-                    min_score=explicit_min_score,
-                    min_bm25=var.get("min_bm25"),
-                    min_rerank=var.get("min_rerank"),
-                    gate_config=eval_gate_cfg,
-                    reranker_model=eval_gate_cfg.reranker_model,
-                    context_config=eval_ctx_cfg,
-                )
+                multipart_info = None
+                if predicted_route == "complex" and eval_router_cfg.multipart_decompose_enabled:
+                    from retrieval.decompose import execute_multipart_retrieval
+                    chunks_pool, evidence, stage_latencies, _, multipart_info = execute_multipart_retrieval(
+                        db=db,
+                        question=effective_question,
+                        source_ids=source_ids,
+                        strategy=actual_strategy,
+                        filters=eval_filters,
+                        top_k=max(top_k, 8),
+                        candidates_n=var.get("candidates_n", eval_gate_cfg.candidates_n),
+                        min_score=explicit_min_score,
+                        min_bm25=var.get("min_bm25"),
+                        min_rerank=var.get("min_rerank"),
+                        gate_config=eval_gate_cfg,
+                        reranker_model=eval_gate_cfg.reranker_model,
+                        context_config=eval_ctx_cfg,
+                        max_subqueries=eval_router_cfg.multipart_max_subqueries,
+                    )
+                else:
+                    chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
+                        db=db,
+                        question=effective_question,
+                        source_ids=source_ids,
+                        index_run_id=None,
+                        index_run_ids=resolved_index_runs_list,
+                        strategy=actual_strategy,
+                        filters=eval_filters,
+                        top_k=20,  # Always fetch depth 20
+                        candidates_n=var.get("candidates_n", eval_gate_cfg.candidates_n),
+                        min_score=explicit_min_score,
+                        min_bm25=var.get("min_bm25"),
+                        min_rerank=var.get("min_rerank"),
+                        gate_config=eval_gate_cfg,
+                        reranker_model=eval_gate_cfg.reranker_model,
+                        context_config=eval_ctx_cfg,
+                    )
+                    if predicted_route == "exact" and eval_router_cfg.escalation_enabled and (not chunks_pool or not evidence.get("passed")) and actual_strategy != "hybrid_rerank":
+                        actual_strategy = "hybrid_rerank"
+                        chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
+                            db=db,
+                            question=effective_question,
+                            source_ids=source_ids,
+                            index_run_id=None,
+                            index_run_ids=resolved_index_runs_list,
+                            strategy=actual_strategy,
+                            filters=eval_filters,
+                            top_k=20,
+                            candidates_n=var.get("candidates_n", eval_gate_cfg.candidates_n),
+                            min_score=explicit_min_score,
+                            min_bm25=var.get("min_bm25"),
+                            min_rerank=var.get("min_rerank"),
+                            gate_config=eval_gate_cfg,
+                            reranker_model=eval_gate_cfg.reranker_model,
+                            context_config=eval_ctx_cfg,
+                        )
 
                 latency_ms = stage_latencies
 

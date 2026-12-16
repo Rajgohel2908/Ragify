@@ -152,6 +152,13 @@ CONDENSE_ENABLED: bool = _env_bool("CONDENSE_ENABLED", default=True)
 CONDENSE_MODEL: Optional[str] = os.getenv("CONDENSE_MODEL", "").strip() or None
 CONDENSE_MAX_HISTORY_TURNS: int = _env_int("CONDENSE_MAX_HISTORY_TURNS", 4)
 
+# Phase H6: Router v2, Structured Safety, Multi-Part Decomposition & Escalation
+ROUTER_RULES_VERSION: str = os.getenv("ROUTER_RULES_VERSION", "router-rules-v2").strip()
+ROUTER_MAPPING_CONFIDENCE_THRESHOLD: float = float(os.getenv("ROUTER_MAPPING_CONFIDENCE_THRESHOLD", "0.75"))
+MULTIPART_DECOMPOSE_ENABLED: bool = _env_bool("MULTIPART_DECOMPOSE_ENABLED", default=True)
+MULTIPART_MAX_SUBQUERIES: int = max(1, int(os.getenv("MULTIPART_MAX_SUBQUERIES", "4")))
+ROUTE_ESCALATION_ENABLED: bool = _env_bool("ROUTE_ESCALATION_ENABLED", default=True)
+
 # Stage 3: LLM Tier Guard & Public Chat Priors
 LLM_TIER: str = os.getenv("LLM_TIER", "unpaid").lower()  # paid | unpaid
 FREE_TIER_MODEL: str = os.getenv("FREE_TIER_MODEL", "gemini-3.5-flash-lite")
