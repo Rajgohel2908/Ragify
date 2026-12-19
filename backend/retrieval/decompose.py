@@ -52,15 +52,23 @@ def decompose_question(
     question: str,
     max_subqueries: int = 4,
     llm_client: Optional[Any] = None,
+    allow_llm_fallback: bool = False,
 ) -> Dict[str, Any]:
     """
     Deterministically decompose a multi-part or comparison question into atomic sub-queries.
-    Validates union token coverage; falls back to `[question]` if splitting drops coverage
-    or yields only one part.
+    Validates union token coverage; falls back to `[question]` (or optional DECOMPOSE_MODEL if
+    explicitly enabled) when splitting drops coverage or yields only one part.
     """
     q = (question or "").strip()
     if not q:
-        return {"sub_queries": [], "decomposed": False, "method": "empty", "union_valid": True}
+        return {
+            "sub_queries": [],
+            "decomposed": False,
+            "method": "empty",
+            "union_valid": True,
+            "llm_calls_used": 0,
+            "skipped_reason": "empty",
+        }
 
     cap = max(2, int(max_subqueries or getattr(config, "MULTIPART_MAX_SUBQUERIES", 4)))
     sub_queries: List[str] = []
@@ -170,13 +178,34 @@ def decompose_question(
             seen_low.add(clean_sq.lower())
             deduped.append(clean_sq)
 
+    llm_calls_used = 0
     union_valid = _validate_union_coverage(q, deduped) if len(deduped) >= 2 else False
+
+    if (len(deduped) < 2 or not union_valid) and allow_llm_fallback and llm_client is not None:
+        try:
+            prompt = (
+                f"Split the following multi-part question into at most {cap} short standalone sub-questions "
+                "(one per line, no numbering, preserve every ID/number/entity verbatim):\n"
+                f"{q}"
+            )
+            llm_calls_used += 1
+            raw = (llm_client.generate(prompt) or "").strip()
+            llm_parts = [ln.strip("-*0123456789. ").strip() for ln in raw.splitlines() if len(ln.strip()) >= 5][:cap]
+            if len(llm_parts) >= 2 and _validate_union_coverage(q, llm_parts):
+                deduped = llm_parts
+                method = "llm_decompose_fallback"
+                union_valid = True
+        except Exception as exc:
+            logger.warning("Optional decompose LLM fallback failed (%s); keeping deterministic fallback.", exc)
+
     if len(deduped) < 2 or not union_valid:
         return {
             "sub_queries": [q],
             "decomposed": False,
             "method": "single_query_fallback" if deduped else "not_decomposable",
             "union_valid": True,
+            "llm_calls_used": llm_calls_used,
+            "skipped_reason": "rule_based_decomposer_fallback",
         }
 
     return {
@@ -184,6 +213,8 @@ def decompose_question(
         "decomposed": True,
         "method": method,
         "union_valid": True,
+        "llm_calls_used": llm_calls_used,
+        "skipped_reason": "rule_based_decomposer" if llm_calls_used == 0 else None,
     }
 
 
@@ -249,6 +280,7 @@ def execute_multipart_retrieval(
             "coverage": [{"sub_query": question, "covered": bool(evidence.get("passed", False)), "decision": evidence.get("decision"), "chunk_ids": [c["chunk_id"] for c in chunks[:top_k]]}],
             "missing_parts": [] if evidence.get("passed", False) else [question],
             "all_parts_covered": bool(evidence.get("passed", False)),
+            "decompose_llm_calls": int(decomp.get("llm_calls_used", 0)),
         }
 
     per_sub_chunks: List[List[Dict[str, Any]]] = []
@@ -341,6 +373,7 @@ def execute_multipart_retrieval(
         "coverage": sub_coverage,
         "missing_parts": missing_parts,
         "all_parts_covered": all_covered,
+        "decompose_llm_calls": int(decomp.get("llm_calls_used", 0)),
         "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
     }
     return merged, overall_evidence, agg_latencies, all_run_ids, multipart_info

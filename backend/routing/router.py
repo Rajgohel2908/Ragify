@@ -85,10 +85,11 @@ def resolve_router_config(
             multipart_max_subqueries=int(raw.get("multipart_max_subqueries", getattr(config, "MULTIPART_MAX_SUBQUERIES", 4))),
         )
 
+    eff_rules_ver = eff_ver if eff_ver in ("router-rules-v2", "router-rules-v3") else "router-rules-v2"
     return RouterConfig(
-        rules_version="router-rules-v2",
+        rules_version=eff_rules_ver,
         mapping_confidence_threshold=float(raw.get("mapping_confidence_threshold", getattr(config, "ROUTER_MAPPING_CONFIDENCE_THRESHOLD", 0.75))),
-        mapping_confidence_calibration=str(raw.get("mapping_confidence_calibration", "h6_router_ab_sweep_v1")),
+        mapping_confidence_calibration=str(raw.get("mapping_confidence_calibration", "v6_router_ab_v1" if eff_rules_ver == "router-rules-v3" else "h6_router_ab_sweep_v1")),
         escalation_enabled=bool(raw.get("escalation_enabled", getattr(config, "ROUTE_ESCALATION_ENABLED", True))),
         multipart_decompose_enabled=bool(raw.get("multipart_decompose_enabled", getattr(config, "MULTIPART_DECOMPOSE_ENABLED", True))),
         multipart_max_subqueries=max(1, int(raw.get("multipart_max_subqueries", getattr(config, "MULTIPART_MAX_SUBQUERIES", 4)))),
@@ -113,7 +114,7 @@ def decide_route(
     router_cfg: Optional[RouterConfig] = None,
 ) -> RouteDecision:
     """
-    Pure deterministic route decider supporting router-rules-v2 (default) and router-rules-v1 (A/B).
+    Pure deterministic route decider supporting router-rules-v3, router-rules-v2, and router-rules-v1 (A/B).
     """
     cfg = router_cfg or resolve_router_config()
     rules_ver = cfg.rules_version
@@ -143,12 +144,13 @@ def decide_route(
         "target_column": features.target_column,
         "out_of_scope_signal": features.out_of_scope_signal,
         "clarification_needed_signal": features.clarification_needed_signal,
+        "point_lookup_signal": getattr(features, "point_lookup_signal", False),
     }
 
     if rules_ver == "router-rules-v1":
         return _decide_route_v1(features, availability, signals, reasons, fallbacks)
 
-    # ── router-rules-v2 ───────────────────────────────────────────────────────
+    # ── router-rules-v2 / router-rules-v3 ─────────────────────────────────────
     # 1) out_of_scope
     if features.out_of_scope_signal:
         reasons.append(f"rule_out_of_scope_fired: {features.out_of_scope_reason or 'off_domain'}")
@@ -158,7 +160,7 @@ def decide_route(
             reasons=reasons,
             signals=signals,
             fallbacks=fallbacks,
-            rules_version="router-rules-v2",
+            rules_version=rules_ver,
         )
     reasons.append("rule_out_of_scope_rejected: domain_or_kb_overlap")
 
@@ -171,20 +173,31 @@ def decide_route(
             reasons=reasons,
             signals=signals,
             fallbacks=fallbacks,
-            rules_version="router-rules-v2",
+            rules_version=rules_ver,
         )
 
-    # 3) structured (single-source OR multi-source SQL aggregation with confidence & filter safety)
+    # 3) structured (single-source OR multi-source SQL aggregation / list / corpus overview)
     conf_ok = features.mapping_confidence >= cfg.mapping_confidence_threshold
     filt_ok = features.filter_status != "unmapped_filter"
-    has_target = (features.target_source_id is not None) or (len(features.target_source_ids) >= 2)
+    is_overview = (features.aggregation_intent is not None and features.aggregation_intent.op == "overview")
+    is_list = (features.aggregation_intent is not None and features.aggregation_intent.op == "list")
+    has_target = (
+        (features.target_source_id is not None)
+        or (len(features.target_source_ids) >= 2)
+        or is_overview
+    )
+    row_id_ok = (
+        (not features.row_identity_request)
+        or is_list
+        or (features.row_identity_request and features.target_column is not None and not features.is_multi_source)
+    )
     is_structured = (
         features.aggregation_intent is not None
         and features.mappable
         and filt_ok
         and conf_ok
         and has_target
-        and (not features.row_identity_request or (features.row_identity_request and features.target_column is not None and not features.is_multi_source))
+        and row_id_ok
     )
     if is_structured:
         op = features.aggregation_intent.op
@@ -211,7 +224,7 @@ def decide_route(
             reasons=reasons,
             signals=signals,
             fallbacks=fallbacks,
-            rules_version="router-rules-v2",
+            rules_version=rules_ver,
         )
     else:
         if features.aggregation_intent is None:
@@ -250,17 +263,22 @@ def decide_route(
             reasons=reasons,
             signals=signals,
             fallbacks=fallbacks,
-            rules_version="router-rules-v2",
+            rules_version=rules_ver,
         )
     reasons.append("rule_complex_rejected: neither comparison nor multi_part query")
 
-    # 5) exact (fires ONLY on verified KB identifier_hits or identifier_pattern_hits; generic stoplist excluded)
-    has_exact = (len(features.identifier_hits) > 0) or (len(features.identifier_pattern_hits) > 0)
+    # 5) exact (fires on verified KB identifier_hits, identifier_pattern_hits, or v3 point_lookup_signal)
+    has_point_lookup = (rules_ver == "router-rules-v3") and bool(getattr(features, "point_lookup_signal", False))
+    has_exact = (len(features.identifier_hits) > 0) or (len(features.identifier_pattern_hits) > 0) or has_point_lookup
     if has_exact:
         detail = (
             f"identifier_hits={features.identifier_hits}"
             if features.identifier_hits
-            else f"identifier_pattern_hits={features.identifier_pattern_hits}"
+            else (
+                f"identifier_pattern_hits={features.identifier_pattern_hits}"
+                if features.identifier_pattern_hits
+                else "point_lookup_signal=True"
+            )
         )
         reasons.append(f"rule_exact_fired: {detail} -> strategy hybrid")
         return RouteDecision(
@@ -269,7 +287,7 @@ def decide_route(
             reasons=reasons,
             signals=signals,
             fallbacks=fallbacks,
-            rules_version="router-rules-v2",
+            rules_version=rules_ver,
         )
     reasons.append("rule_exact_rejected: no_verified_identifier_hits_or_pattern_match")
 
@@ -281,7 +299,7 @@ def decide_route(
         reasons=reasons,
         signals=signals,
         fallbacks=fallbacks,
-        rules_version="router-rules-v2",
+        rules_version=rules_ver,
     )
 
 

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text, func
 
 from db import Chunk, ChunkEmbedding, IndexRun, Source, owned_index_run_ids, tenant_sql_predicate
+from indexing.injection_detector import is_chunk_quarantined
 from indexing.embedder import Embedder, FakeEmbedder, get_embedder
 from retrieval.infra import InfraConfig, infer_embedder_spec, resolve_infra_config
 
@@ -252,6 +253,8 @@ def retrieve_dense(
                 "ce.index_run_id = ANY(:ce_run_ids)",
                 "ce.embed_model = :embed_model",
                 "ce.embed_dim = :embed_dim",
+                "c.quarantined = FALSE",
+                "COALESCE(c.origin_flag, 'clean') <> 'injection_suspect'",
             ]
             if tenant_sql:
                 ce_clauses.append("c.tenant_id = :tenant_id")
@@ -282,7 +285,11 @@ def retrieve_dense(
             raw_rows.extend(db.execute(ce_sql, ce_params).fetchall())
 
         if matching_legacy_runs:
-            where_clauses = ["index_run_id = ANY(:run_ids)" + tenant_sql]
+            where_clauses = [
+                "index_run_id = ANY(:run_ids)" + tenant_sql,
+                "quarantined = FALSE",
+                "COALESCE(origin_flag, 'clean') <> 'injection_suspect'",
+            ]
             params: Dict[str, Any] = {
                 "vec_literal": vec_literal,
                 "run_ids": matching_legacy_runs,
@@ -351,7 +358,7 @@ def retrieve_dense(
                 .all()
             )
             for ce, ch in ce_pairs:
-                if ce.embedding is None:
+                if ce.embedding is None or is_chunk_quarantined(ch):
                     continue
                 if allowed_chunk_ids is not None and ch.id not in allowed_chunk_ids:
                     continue
@@ -367,7 +374,7 @@ def retrieve_dense(
                 .all()
             )
             for ch in all_chunks:
-                if ch.embedding is None:
+                if ch.embedding is None or is_chunk_quarantined(ch):
                     continue
                 if allowed_chunk_ids is not None and ch.id not in allowed_chunk_ids:
                     continue

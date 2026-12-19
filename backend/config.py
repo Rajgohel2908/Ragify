@@ -74,6 +74,9 @@ EMBED_PROVIDER: str = os.getenv(
     "fastembed" if (IS_PRODUCTION or IS_RENDER) else "local",
 ).strip().lower()  # fastembed | local
 EMBED_MODEL: str = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+# Phase V6: auto-select multilingual-e5-small for sources with detected Hindi/Hinglish text
+EMBED_AUTO_MULTILINGUAL: bool = _env_bool("EMBED_AUTO_MULTILINGUAL", default=True)
+EMBED_MULTILINGUAL_MODEL: str = os.getenv("EMBED_MULTILINGUAL_MODEL", "intfloat/multilingual-e5-small").strip()
 # Column dimension fixed in chunks schema migration (384 for all-MiniLM-L6-v2)
 EMBED_DIM_COLUMN: int = 384
 EMBED_QUERY_PREFIX: str = os.getenv("EMBED_QUERY_PREFIX", "")
@@ -140,12 +143,15 @@ GATE_DENSE_WEAK_THRESHOLD: float = float(os.getenv("GATE_DENSE_WEAK_THRESHOLD", 
 GATE_MARGIN_WEAK_THRESHOLD: float = float(os.getenv("GATE_MARGIN_WEAK_THRESHOLD", "0.02"))
 
 # LLM generation configuration
+# LLM generation configuration
 LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "gemini")
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 # GEMINI_MODEL must come from env, no hardcoded model name in generation code
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "30"))
 LLM_TEMPERATURE: float = max(0.0, min(0.2, float(os.getenv("LLM_TEMPERATURE", "0.1"))))
+LLM_CIRCUIT_FAILURE_THRESHOLD: int = max(1, _env_int("LLM_CIRCUIT_FAILURE_THRESHOLD", 3))
+LLM_CIRCUIT_COOLDOWN_SECONDS: float = max(1.0, float(os.getenv("LLM_CIRCUIT_COOLDOWN_SECONDS", "60.0")))
 
 # Phase H5: Generation Prompt Hardening & Layered Verification
 VERIFIER_MODE: str = os.getenv("VERIFIER_MODE", "hardened").strip().lower()
@@ -153,17 +159,25 @@ VERIFIER_STRUCTURED_JSON: bool = _env_bool("VERIFIER_STRUCTURED_JSON", default=T
 VERIFIER_MAX_REGENERATIONS: int = max(0, int(os.getenv("VERIFIER_MAX_REGENERATIONS", "1")))
 VERIFIER_STRICT_WEAK_EVIDENCE: bool = _env_bool("VERIFIER_STRICT_WEAK_EVIDENCE", default=True)
 VERIFIER_ENTAILMENT_MODE: str = os.getenv("VERIFIER_ENTAILMENT_MODE", "deterministic_polarity").strip().lower()
+VERIFIER_NLI_MODEL: str = os.getenv("VERIFIER_NLI_MODEL", "cross-encoder/nli-deberta-v3-small").strip()
+VERIFIER_ENABLE_LOCAL_NLI: bool = _env_bool("VERIFIER_ENABLE_LOCAL_NLI", default=not (IS_PRODUCTION or IS_RENDER))
+VERIFIER_NLI_ENTAILMENT_THRESHOLD: float = float(os.getenv("VERIFIER_NLI_ENTAILMENT_THRESHOLD", "0.45"))
+VERIFIER_NLI_CONTRADICTION_THRESHOLD: float = float(os.getenv("VERIFIER_NLI_CONTRADICTION_THRESHOLD", "0.50"))
+INGEST_QUARANTINE_INJECTIONS: bool = _env_bool("INGEST_QUARANTINE_INJECTIONS", default=True)
 
 # Phase H1: Conversation-aware query condensation
 CONDENSE_ENABLED: bool = _env_bool("CONDENSE_ENABLED", default=True)
 CONDENSE_MODEL: Optional[str] = os.getenv("CONDENSE_MODEL", "").strip() or None
 CONDENSE_MAX_HISTORY_TURNS: int = _env_int("CONDENSE_MAX_HISTORY_TURNS", 4)
+CONDENSE_RULE_SKIP_ENABLED: bool = _env_bool("CONDENSE_RULE_SKIP_ENABLED", default=True)
 
-# Phase H6: Router v2, Structured Safety, Multi-Part Decomposition & Escalation
+# Phase H6: Router v2/v3, Structured Safety, Multi-Part Decomposition & Escalation
 ROUTER_RULES_VERSION: str = os.getenv("ROUTER_RULES_VERSION", "router-rules-v2").strip()
 ROUTER_MAPPING_CONFIDENCE_THRESHOLD: float = float(os.getenv("ROUTER_MAPPING_CONFIDENCE_THRESHOLD", "0.75"))
 MULTIPART_DECOMPOSE_ENABLED: bool = _env_bool("MULTIPART_DECOMPOSE_ENABLED", default=True)
 MULTIPART_MAX_SUBQUERIES: int = max(1, int(os.getenv("MULTIPART_MAX_SUBQUERIES", "4")))
+DECOMPOSE_MODEL: Optional[str] = os.getenv("DECOMPOSE_MODEL", "").strip() or None
+DECOMPOSE_RULE_SKIP_ENABLED: bool = _env_bool("DECOMPOSE_RULE_SKIP_ENABLED", default=True)
 ROUTE_ESCALATION_ENABLED: bool = _env_bool("ROUTE_ESCALATION_ENABLED", default=True)
 
 # Stage 3: LLM Tier Guard & Public Chat Priors

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 import config
 from indexing.chunker import count_embedder_tokens
+from indexing.injection_detector import is_chunk_quarantined
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +196,7 @@ def assemble_context_chunks(
     *,
     ctx_cfg: Optional[ContextConfig] = None,
     max_neighbor_chars: Optional[int] = None,
+    max_chunks: Optional[int] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """
     Assemble final prompt chunks with:
@@ -206,7 +208,8 @@ def assemble_context_chunks(
     """
     cfg = ctx_cfg or resolve_context_config()
     char_cap = max_neighbor_chars if max_neighbor_chars is not None else cfg.max_neighbor_chars
-    selected = list(chunks[:cfg.max_k])
+    chunk_cap = max_chunks if max_chunks is not None else cfg.max_k
+    selected = list(chunks[:chunk_cap])
     original_rank_order = [c.get("chunk_id") for c in selected]
 
     # Clear stale neighbor fields when DB re-expands them; preserve caller-provided fields when db is None
@@ -372,7 +375,11 @@ def _apply_legacy_neighbors(
         .filter(Chunk.index_run_id.in_(run_ids), Chunk.document_id.in_(doc_ids), Chunk.chunk_index.in_(list(idxs)))
         .all()
     )
-    nmap = {(n.index_run_id, n.document_id, n.chunk_index): (n.id, n.content) for n in neighbor_rows}
+    nmap = {
+        (n.index_run_id, n.document_id, n.chunk_index): (n.id, n.content)
+        for n in neighbor_rows
+        if not is_chunk_quarantined(n)
+    }
     for c in chunks:
         row = row_by_id.get(c.get("chunk_id"))
         if not row or row.document_id is None or row.record_id is not None:
@@ -453,7 +460,7 @@ def _apply_section_aware_neighbors(
         .order_by(Chunk.chunk_index.asc())
         .all()
     )
-    cand_rows = [r for r in cand_rows if not is_row_chunk(r)]
+    cand_rows = [r for r in cand_rows if not is_row_chunk(r) and not is_chunk_quarantined(r)]
 
     def _eff_ver(r: Any) -> int:
         v = getattr(r, "source_version", None)
@@ -551,3 +558,167 @@ def _apply_section_aware_neighbors(
             c["enrichment_chunk_ids"] = added_ids
         if blocks:
             c["context_only_blocks"] = blocks
+
+
+def promote_same_section_prose_continuations(
+    db: Optional[Session],
+    prompt_chunks: List[Dict[str, Any]],
+    *,
+    ctx_cfg: Optional[ContextConfig] = None,
+    max_anchors: int = 4,
+    max_before: int = 1,
+    max_after: int = 4,
+    max_total_chunks: int = 24,
+) -> Tuple[List[Dict[str, Any]], List[int]]:
+    """
+    After the evidence gate passes, promote contiguous same-section non-row prose
+    continuations (e.g., list items/committee members/projects spanning adjacent chunks)
+    into primary citable `prompt_chunks` within `context_token_budget`.
+
+    Strictly excludes:
+    - row-serialized / DB record chunks (`is_row_chunk` / `record_id is not None`)
+    - cross-section, cross-document, cross-version, or quarantined chunks.
+    """
+    if db is None or not prompt_chunks:
+        return prompt_chunks, []
+
+    cfg = ctx_cfg or resolve_context_config()
+    budget = int(cfg.context_token_budget)
+    current_tokens = sum(count_embedder_tokens(c.get("content") or "") for c in prompt_chunks)
+    if current_tokens >= budget or len(prompt_chunks) >= max_total_chunks:
+        return prompt_chunks, []
+
+    from db import Chunk
+
+    existing_ids: Set[int] = {
+        int(c["chunk_id"]) for c in prompt_chunks if c.get("chunk_id") is not None
+    }
+    if not existing_ids:
+        return prompt_chunks, []
+
+    anchor_rows = {
+        r.id: r
+        for r in db.query(Chunk).filter(Chunk.id.in_(list(existing_ids))).all()
+    }
+
+    # Select top-ranked non-row prose anchors (prioritize explicit lexical matches first)
+    ordered_chunks = sorted(
+        prompt_chunks,
+        key=lambda c: (
+            -(float((c.get("signals") or {}).get("lexical_score") or 0.0)),
+            c.get("rank", 9999),
+            -(float(c.get("score") or 0.0)),
+        ),
+    )
+    selected_anchors: List[Tuple[Dict[str, Any], Any]] = []
+    seen_sections: Set[Tuple[Any, Any, Any, Any]] = set()
+    for c in ordered_chunks:
+        if is_row_chunk(c):
+            continue
+        cid = c.get("chunk_id")
+        row = anchor_rows.get(cid)
+        if row is None or is_row_chunk(row) or row.document_id is None:
+            continue
+        sv = int(getattr(row, "source_version", None) or 1)
+        sec = getattr(row, "section_id", None) or (
+            (row.metadata_ or {}).get("section_id") if isinstance(row.metadata_, dict) else None
+        )
+        key = (row.index_run_id, row.source_id, row.document_id, sv, sec)
+        if key in seen_sections:
+            continue
+        seen_sections.add(key)
+        selected_anchors.append((c, row))
+        if len(selected_anchors) >= max_anchors:
+            break
+
+    if not selected_anchors:
+        return prompt_chunks, []
+
+    promoted: List[Dict[str, Any]] = []
+    promoted_ids: List[int] = []
+    next_rank = max((int(c.get("rank") or 0) for c in prompt_chunks), default=0) + 1
+
+    for anchor_dict, anchor_row in selected_anchors:
+        if current_tokens >= budget or (len(prompt_chunks) + len(promoted)) >= max_total_chunks:
+            break
+        sv = int(getattr(anchor_row, "source_version", None) or 1)
+        sec = getattr(anchor_row, "section_id", None) or (
+            (anchor_row.metadata_ or {}).get("section_id")
+            if isinstance(anchor_row.metadata_, dict)
+            else None
+        )
+        lo_idx = max(0, int(anchor_row.chunk_index) - max_before)
+        hi_idx = int(anchor_row.chunk_index) + max_after
+
+        q = db.query(Chunk).filter(
+            Chunk.index_run_id == anchor_row.index_run_id,
+            Chunk.source_id == anchor_row.source_id,
+            Chunk.document_id == anchor_row.document_id,
+            Chunk.record_id.is_(None),
+            Chunk.chunk_index >= lo_idx,
+            Chunk.chunk_index <= hi_idx,
+        )
+        cand_rows = sorted(q.all(), key=lambda r: (abs(r.chunk_index - anchor_row.chunk_index), r.chunk_index))
+        anchor_meta = anchor_dict.get("metadata") if isinstance(anchor_dict.get("metadata"), dict) else {}
+
+        for sib in cand_rows:
+            if sib.id in existing_ids:
+                continue
+            sib_sv = int(getattr(sib, "source_version", None) or 1)
+            if sib_sv != sv:
+                continue
+            sib_sec = getattr(sib, "section_id", None) or (
+                (sib.metadata_ or {}).get("section_id") if isinstance(sib.metadata_, dict) else None
+            )
+            if sib_sec != sec:
+                continue
+            if is_row_chunk(sib) or is_chunk_quarantined(sib):
+                continue
+            content = (sib.content or "").strip()
+            if not content:
+                continue
+            sib_toks = count_embedder_tokens(content)
+            if (current_tokens + sib_toks) > budget or (len(prompt_chunks) + len(promoted)) >= max_total_chunks:
+                continue
+
+            sib_meta = dict(sib.metadata_) if isinstance(sib.metadata_, dict) else {}
+            if "source_name" not in sib_meta and anchor_meta.get("source_name"):
+                sib_meta["source_name"] = anchor_meta["source_name"]
+            promoted.append({
+                "chunk_id": sib.id,
+                "source_id": sib.source_id,
+                "document_id": sib.document_id,
+                "record_id": None,
+                "index_run_id": sib.index_run_id,
+                "chunk_index": sib.chunk_index,
+                "source_version": sib_sv,
+                "section_id": sib_sec,
+                "heading_path": getattr(sib, "heading_path", None),
+                "origin": getattr(sib, "origin", None) or sib_meta.get("origin") or "native_text",
+                "origin_confidence": getattr(sib, "origin_confidence", None),
+                "chunker_version": getattr(sib, "chunker_version", None),
+                "content": sib.content,
+                "metadata": sib_meta,
+                "score": round(max(0.01, float(anchor_dict.get("score") or 0.1) * 0.9), 6),
+                "rank": next_rank,
+                "used_in_prompt": True,
+                "signals": {"promoted_section_continuation": True},
+            })
+            existing_ids.add(sib.id)
+            promoted_ids.append(sib.id)
+            current_tokens += sib_toks
+            next_rank += 1
+
+    if not promoted:
+        return prompt_chunks, []
+
+    promoted_set = set(promoted_ids)
+    for c in prompt_chunks:
+        enr = list(c.get("enrichment_chunk_ids") or [])
+        if any(eid in promoted_set for eid in enr):
+            c.pop("prev_context", None)
+            c.pop("next_context", None)
+            c.pop("context_only_blocks", None)
+            c["enrichment_chunk_ids"] = [eid for eid in enr if eid not in promoted_set]
+
+    return prompt_chunks + promoted, promoted_ids

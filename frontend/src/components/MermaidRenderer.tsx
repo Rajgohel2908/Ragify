@@ -46,10 +46,23 @@ function loadMermaidBundle(): Promise<any> {
   return window.__mermaidLoadPromise;
 }
 
-export default function MermaidRenderer({ chart }: { chart: string }) {
+export interface MermaidRendererProps {
+  chart: string;
+  zoom?: number;
+  onSvgReady?: (svgEl: SVGSVGElement | null) => void;
+  className?: string;
+}
+
+export default function MermaidRenderer({
+  chart,
+  zoom = 1,
+  onSvgReady,
+  className = "",
+}: MermaidRendererProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
   const [error, setError] = useState<string | null>(null);
+  const [baseSize, setBaseSize] = useState<{ w: number; h: number } | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -93,13 +106,25 @@ export default function MermaidRenderer({ chart }: { chart: string }) {
         if (isMounted && containerRef.current) {
           const parser = new DOMParser();
           const doc = parser.parseFromString(renderedSvg, "image/svg+xml");
-          const svgElem = doc.documentElement;
+          const svgElem = doc.documentElement as unknown as SVGSVGElement;
+          svgElem.style.maxWidth = "none";
           containerRef.current.replaceChildren(svgElem);
           setError(null);
+
+          // Measure intrinsic SVG bounds so zoomed layout scrolls cleanly
+          const vb = svgElem.viewBox?.baseVal;
+          const rect = svgElem.getBoundingClientRect();
+          const w = vb && vb.width > 0 ? vb.width : rect.width || 600;
+          const h = vb && vb.height > 0 ? vb.height : rect.height || 320;
+          setBaseSize({ w, h });
+          if (onSvgReady) {
+            onSvgReady(containerRef.current.querySelector("svg"));
+          }
         }
       } catch (err: any) {
         if (isMounted) {
           setError(err?.message || "Failed to render graph");
+          if (onSvgReady) onSvgReady(null);
         }
       }
     };
@@ -118,10 +143,28 @@ export default function MermaidRenderer({ chart }: { chart: string }) {
     );
   }
 
+  const scaledStyle: React.CSSProperties =
+    baseSize && zoom !== 1
+      ? {
+          width: `${Math.round(baseSize.w * zoom)}px`,
+          height: `${Math.round(baseSize.h * zoom)}px`,
+        }
+      : {};
+
   return (
     <div
-      ref={containerRef}
-      className="overflow-x-auto p-4 flex justify-center bg-obsidian rounded-lg border border-graphite min-h-[80px]"
-    />
+      className={`overflow-auto p-4 bg-obsidian rounded-lg border border-graphite min-h-[100px] ${className}`}
+    >
+      <div style={scaledStyle} className="mx-auto flex justify-center">
+        <div
+          ref={containerRef}
+          style={{
+            transform: `scale(${zoom})`,
+            transformOrigin: "top left",
+          }}
+          className="inline-block"
+        />
+      </div>
+    </div>
   );
 }

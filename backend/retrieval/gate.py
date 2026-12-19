@@ -34,7 +34,16 @@ GATE_STOPWORDS = frozenset({
     "has", "have", "had", "can", "could", "will", "would", "shall", "should", "may", "might",
     "the", "and", "for", "with", "that", "this", "these", "those", "from", "into", "about",
     "there", "their", "they", "them", "its", "per", "under", "all", "any", "not", "but",
+    "of", "in", "on", "at", "to", "by", "as", "or", "an",
+    "current", "selected", "active", "pdf", "doc", "docs", "ppt", "pptx",
+    "unit", "chapter", "attached", "provided", "given", "above", "below",
+    "written", "says", "say", "everything", "page", "pages",
     "compare", "between", "both", "many", "much", "also", "please", "tell", "give",
+    "main", "takeaway", "takeaways", "summary", "summarize", "summarise", "overview",
+    "topic", "topics", "file", "files", "document", "documents", "uploaded", "table", "tables",
+    "try", "tries", "trying", "explain", "explaining", "describe", "short", "brief",
+    "detail", "details", "info", "information", "across", "content", "contents",
+    "list", "show", "name", "me", "my", "we", "our", "us", "you", "your",
     "ka", "ki", "ke", "ko", "me", "mein", "hai", "hain", "kya", "kitni", "kitne", "kaun",
     "kaunse", "par", "uski", "uska", "uske", "aur", "liye", "ek", "saal", "din",
 })
@@ -328,6 +337,7 @@ def evaluate_calibrated_gate(
         strategy,
         primary_candidates,
         question=question,
+        top_k=min(15, max(5, len(primary_candidates))),
         context_config=context_config,
     )
 

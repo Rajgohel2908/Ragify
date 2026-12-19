@@ -314,9 +314,20 @@ def _flush_chunk_batch(
         run_id, source_id, batch_num, len(embeddings),
     )
 
+    from indexing.injection_detector import detect_chunk_injection
+
     added_chunks = []
+    quarantine_enabled = bool(getattr(config, "INGEST_QUARANTINE_INJECTIONS", True))
     for c_data, emb in zip(batch, embeddings):
-        c_meta = c_data.get("metadata") or {}
+        c_meta = dict(c_data.get("metadata") or {})
+        inj = detect_chunk_injection(c_data["content"]) if c_data.get("record_id") is None else {"suspicious": False, "origin_flag": "clean", "score": 0.0, "matched_patterns": []}
+        origin_flag = c_data.get("origin_flag") or c_meta.get("origin_flag") or inj["origin_flag"]
+        is_quar = bool(c_data.get("quarantined") or c_meta.get("quarantined") or (quarantine_enabled and origin_flag == "injection_suspect"))
+        if origin_flag == "injection_suspect":
+            c_meta["origin_flag"] = origin_flag
+            c_meta["quarantined"] = is_quar
+            c_meta["injection_score"] = inj["score"]
+            c_meta["injection_patterns"] = inj["matched_patterns"]
         ch = Chunk(
             tenant_id=tenant_id,
             index_run_id=run_id,
@@ -333,6 +344,8 @@ def _flush_chunk_batch(
             heading_path=c_data.get("heading_path") or c_meta.get("heading_path"),
             origin=c_data.get("origin") or c_meta.get("origin") or "native_text",
             origin_confidence=c_data.get("origin_confidence") if c_data.get("origin_confidence") is not None else c_meta.get("origin_confidence"),
+            origin_flag=origin_flag,
+            quarantined=is_quar,
             chunker_version=c_data.get("chunker_version") or c_meta.get("chunker_version") or "chunker-v1",
             metadata_=safe_json(c_meta),
         )
@@ -641,8 +654,42 @@ def perform_indexing(
         # 1b. Resolve any deferred scanned-PDF OCR pages BEFORE loading FastEmbed (~200 MB RSS)
         _resolve_pending_pdf_ocr(db, run_id, source_id, target_version, started)
 
+        # 1c. Auto-detect Hindi/Hinglish content to pick multilingual-e5-small when enabled
+        from indexing.reembed import choose_default_embed_model_for_source
+        sample_doc_rows = (
+            db.query(Document.content)
+            .filter(
+                Document.source_id == source_id,
+                Document.version_no == target_version,
+                Document.status == "active",
+            )
+            .limit(20)
+            .all()
+        )
+        sample_texts = [r[0] for r in sample_doc_rows if r and r[0]]
+        if not sample_texts and active_rec_count > 0:
+            sample_rec_rows = (
+                db.query(Record.data)
+                .filter(
+                    Record.source_id == source_id,
+                    Record.version_no == target_version,
+                    Record.status == "active",
+                )
+                .limit(20)
+                .all()
+            )
+            sample_texts = [str(r[0]) for r in sample_rec_rows if r and r[0]]
+        eff_embed_model = choose_default_embed_model_for_source(sample_texts)
+        if eff_embed_model != config.EMBED_MODEL:
+            run_row = db.query(IndexRun).filter(IndexRun.id == run_id).first()
+            if run_row is not None:
+                run_row.embed_model = eff_embed_model
+            if source is not None and not getattr(source, "active_embed_model", None):
+                source.active_embed_model = eff_embed_model
+            db.commit()
+
         _log_memory("before_load_embedder", run_id=run_id, source_id=source_id)
-        embedder = get_embedder()
+        embedder = get_embedder(model_name=eff_embed_model)
         if hasattr(embedder, "_ensure_loaded"):
             embedder._ensure_loaded()
         config.validate_embed_dim(embedder.dimension)
@@ -702,7 +749,7 @@ def perform_indexing(
                 seen_hashes=seen_hashes,
                 start_chunk_index=total_chunks + len(pending_batch),
                 chunker_version=eff_chunker_ver,
-                embed_model=config.EMBED_MODEL,
+                embed_model=eff_embed_model,
             )
             logger.info(
                 "Chunks generated for document batch (run_id=%s, source_id=%s, doc_count=%d, chunks=%d)",
@@ -761,7 +808,7 @@ def perform_indexing(
                 seen_hashes=seen_hashes,
                 start_chunk_index=total_chunks + len(pending_batch),
                 chunker_version=eff_chunker_ver,
-                embed_model=config.EMBED_MODEL,
+                embed_model=eff_embed_model,
             )
             _log_memory("chunk_generation", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks + len(pending_batch), batch=batch_num)
             for c_data in rec_chunks:

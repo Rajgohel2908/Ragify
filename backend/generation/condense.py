@@ -34,6 +34,7 @@ class CondenseConfig(BaseModel):
     enabled: bool = True
     model: Optional[str] = None
     max_history_turns: int = 4
+    rule_skip_enabled: bool = True
 
 
 class CondenseResult(BaseModel):
@@ -46,6 +47,8 @@ class CondenseResult(BaseModel):
     validator_reason: Optional[str] = None
     carried_identifiers: List[str] = Field(default_factory=list)
     carried_filters: List[Dict[str, Any]] = Field(default_factory=list)
+    carried_tables: List[str] = Field(default_factory=list)
+    carried_phrases: List[str] = Field(default_factory=list)
 
 
 # Strict anaphoric/deictic markers (explicitly avoids common English verbs like 'is'/'in')
@@ -84,6 +87,11 @@ _GREETING_RE = re.compile(
 _ASCII_ID_RE = re.compile(r"\b(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]+\b")
 _QUOTED_STR_RE = re.compile(r'"([^"]{2,})"|\'([^\']{2,})\'')
 _CIT_BRACKET_RE = re.compile(r"\[\s*\d+(?:\s*,\s*\d+)*\s*\]")
+_ATTR_NUM_PHRASE_RE = re.compile(r"\b(grade|class|semester|year|level)\s+(\d{1,4})\b", re.IGNORECASE)
+_COMPARATIVE_REF_RE = re.compile(
+    r"\b(?:than\s+(?:that|those)\s+(?:number|count|total|amount|sum|value)|that\s+number|former|latter)\b",
+    re.IGNORECASE,
+)
 
 
 def resolve_condense_config(
@@ -113,11 +121,14 @@ def resolve_condense_config(
             raw["model"] = variant["condense_model"]
         if "condense_max_history_turns" in variant:
             raw["max_history_turns"] = int(variant["condense_max_history_turns"])
+        if "condense_rule_skip_enabled" in variant:
+            raw["rule_skip_enabled"] = bool(variant["condense_rule_skip_enabled"])
 
     return CondenseConfig(
         enabled=bool(raw.get("enabled", config.CONDENSE_ENABLED)),
         model=raw.get("model", config.CONDENSE_MODEL) or None,
         max_history_turns=max(1, int(raw.get("max_history_turns", config.CONDENSE_MAX_HISTORY_TURNS))),
+        rule_skip_enabled=bool(raw.get("rule_skip_enabled", getattr(config, "CONDENSE_RULE_SKIP_ENABLED", True))),
     )
 
 
@@ -219,21 +230,38 @@ def extract_history_entity_carryover(
         q_lower = (question or "").lower()
         for turn in reversed(trimmed):
             text = turn["content"]
+            if turn.get("role") == "assistant":
+                # Ignore deterministic lineage boilerplate like "(computed from 10 active rows of ...)"
+                text = re.sub(r"\(?\bcomputed\s+from\s+\d+\s+active\s+rows\b[^)]*\)?", " ", text, flags=re.IGNORECASE)
+                text = re.sub(r"\b\d+\s+active\s+rows\b", " ", text, flags=re.IGNORECASE)
             turn_filters: List[FilterValueMatch] = []
             seen_cols = set()
             for sid, table in context.tables.items():
                 for col, distinct_vals in table.category_values.items():
+                    col_parts = [p.lower() for p in re.split(r"[^a-zA-Z0-9]+", col) if len(p) >= 2]
                     # Skip if current question already mentions a value for this column
-                    if any(
-                        re.search(r"\b" + re.escape(v.strip()) + r"\b", q_lower, re.IGNORECASE)
-                        for v in distinct_vals if v.strip()
-                    ):
+                    def _matches_val(target_text: str, v_str: str) -> bool:
+                        v_c = v_str.strip()
+                        if not v_c:
+                            return False
+                        if len(v_c) == 1:
+                            if not col_parts:
+                                return False
+                            col_pat = r"(?:" + "|".join(re.escape(cp) for cp in col_parts) + r")"
+                            return bool(re.search(r"\b" + col_pat + r"\s*(?:=|is|:)?\s*" + re.escape(v_c) + r"\b", target_text, re.IGNORECASE))
+                        if "_" in v_c:
+                            pat_u = r"\b" + re.sub(r"_+", r"[\\s_]+", re.escape(v_c)) + r"\b"
+                            if re.search(pat_u, target_text, re.IGNORECASE):
+                                return True
+                        return bool(re.search(r"\b" + re.escape(v_c) + r"\b", target_text, re.IGNORECASE))
+
+                    if any(_matches_val(q_lower, v) for v in distinct_vals if v.strip()):
                         continue
                     for val in distinct_vals:
                         v_clean = val.strip()
-                        if not v_clean or len(v_clean) < 2:
+                        if not v_clean:
                             continue
-                        if re.search(r"\b" + re.escape(v_clean) + r"\b", text, re.IGNORECASE):
+                        if _matches_val(text, v_clean):
                             key = (sid, col)
                             if key not in seen_cols:
                                 seen_cols.add(key)
@@ -243,6 +271,34 @@ def extract_history_entity_carryover(
                 break
 
     return carried_ids, carried_filters
+
+
+def extract_history_attr_phrases(
+    question: str,
+    history: Optional[List[Dict[str, Any]]],
+    max_history_turns: int = 4,
+) -> List[str]:
+    """Extract composite numbered attribute phrases like 'Grade 10' from history when absent from question."""
+    need, _ = needs_condensation(question, history)
+    if not need or _ASCII_ID_RE.search(question or ""):
+        return []
+    trimmed = _trim_history(history, max_history_turns)
+    if not trimmed:
+        return []
+    q_low = (question or "").lower()
+    existing_attrs = {m.group(1).lower() for m in _ATTR_NUM_PHRASE_RE.finditer(q_low)}
+    phrases: List[str] = []
+    seen_attrs: set = set()
+    for turn in reversed(trimmed):
+        for m in _ATTR_NUM_PHRASE_RE.finditer(turn["content"]):
+            attr = m.group(1).lower()
+            if attr in existing_attrs or attr in seen_attrs:
+                continue
+            seen_attrs.add(attr)
+            phrases.append(m.group(0).strip())
+        if phrases:
+            break
+    return phrases
 
 
 def validate_condensed_query(
@@ -313,24 +369,80 @@ def _build_condense_prompt(question: str, history_turns: List[Dict[str, str]]) -
         "3. Do NOT add or invent any new IDs, numbers, dates, or names not in Conversation History or the Follow-up Question.\n"
         "4. Keep all identifiers, numbers, and quoted strings from the Follow-up Question verbatim.\n"
         "5. Keep the exact same language and script as the Follow-up Question (English stays English, Hindi Devanagari stays Hindi, Hinglish stays Hinglish).\n"
-        "6. If the Follow-up Question is already standalone and unrelated to history, repeat it unchanged.\n\n"
+        "6. If the Follow-up Question is already standalone and unrelated to history, repeat it unchanged.\n"
+        "7. Correct obvious typos in common words (e.g. 'peojects' -> 'projects') while preserving all names, IDs, numbers, and dates verbatim.\n\n"
         f"Conversation History:\n{hist_block}\n\n"
         f"Follow-up Question: {question.strip()}\n"
         "Standalone Question:"
     )
 
 
+def extract_history_table_carryover(
+    question: str,
+    history: Optional[List[Dict[str, Any]]],
+    context: Optional[KBSchemaContext] = None,
+    max_history_turns: int = 4,
+) -> List[str]:
+    """
+    Carry over a structured table entity name from recent turns when the follow-up uses
+    pronouns/ellipsis ("which are they?", "list them") and mentions no table or ID of its own.
+    """
+    if context is None or not context.tables:
+        return []
+    need, _ = needs_condensation(question, history)
+    if not need or _ASCII_ID_RE.search(question or ""):
+        return []
+    trimmed = _trim_history(history, max_history_turns)
+    if not trimmed:
+        return []
+
+    q_low = (question or "").lower()
+    q_words = set(re.findall(r"[a-z0-9_]+", q_low))
+
+    def _table_terms(tbl_name: str) -> Tuple[str, List[str], str]:
+        short = tbl_name.split(":")[-1].strip().rsplit(".", 1)[-1].lower()
+        base = short[:-1] if short.endswith("s") and len(short) > 3 else short
+        spaced = short.replace("_", " ")
+        terms = [short]
+        if base != short:
+            terms.append(base)
+        return short, terms, spaced
+
+    for _, tbl in context.tables.items():
+        short, terms, spaced = _table_terms(tbl.source_name)
+        if any(t in q_words for t in terms) or (spaced and spaced in q_low):
+            return []
+
+    for turn in reversed(trimmed):
+        text_low = turn["content"].lower()
+        text_words = set(re.findall(r"[a-z0-9_]+", text_low))
+        for _, tbl in context.tables.items():
+            short, terms, spaced = _table_terms(tbl.source_name)
+            if tbl.source_name.lower() in text_low or (spaced and spaced in text_low) or any(t in text_words for t in terms):
+                return [short]
+    return []
+
+
 def _deterministic_id_carryover_rewrite(
     question: str,
     carried_ids: List[str],
     carried_filters: List[FilterValueMatch],
+    carried_tables: Optional[List[str]] = None,
+    carried_phrases: Optional[List[str]] = None,
 ) -> Optional[str]:
-    """Fallback rewrite using only verified history IDs/filters when LLM condensation is skipped/unavailable."""
+    """Fallback rewrite using only verified history IDs/filters/tables/phrases when LLM condensation is skipped/unavailable."""
     q = (question or "").strip()
     hints: List[str] = list(carried_ids)
+    for ph in carried_phrases or []:
+        if ph and ph.lower() not in q.lower():
+            hints.append(ph)
     for f in carried_filters:
         if f.value and f.value.lower() not in q.lower():
             hints.append(f"{f.column} {f.value}")
+    if carried_tables:
+        for t in carried_tables:
+            if t and t.lower() not in q.lower() and t.replace("_", " ").lower() not in q.lower():
+                hints.append(t.replace("_", " ") if "_" in t else t)
     if not hints:
         return None
     suffix = " ".join(hints)
@@ -356,6 +468,7 @@ def condense_query(
         enabled=config.CONDENSE_ENABLED,
         model=config.CONDENSE_MODEL,
         max_history_turns=config.CONDENSE_MAX_HISTORY_TURNS,
+        rule_skip_enabled=getattr(config, "CONDENSE_RULE_SKIP_ENABLED", True),
     )
     orig = (question or "").strip()
 
@@ -383,7 +496,72 @@ def condense_query(
         context=schema_context,
         max_history_turns=active_cfg.max_history_turns,
     )
+    carried_phrases = extract_history_attr_phrases(
+        orig,
+        trimmed,
+        max_history_turns=active_cfg.max_history_turns,
+    )
+    carried_tables = (
+        extract_history_table_carryover(
+            orig,
+            trimmed,
+            context=schema_context,
+            max_history_turns=active_cfg.max_history_turns,
+        )
+        if not carried_ids
+        else []
+    )
     carried_filter_dicts = [f.model_dump() for f in carried_filters]
+
+    # Phase V6 Rule-Based Condense Skip (safe-only):
+    # Skip condenser LLM ONLY when deterministic carryover is provably sufficient without prose rewrite:
+    #   1) composite attribute/grade/class phrase carryover (e.g. "Grade 10", "the same grade"), OR
+    #   2) terse fragment (<= 4 words) with KB-verified entity/filter carryover, OR
+    #   3) structured aggregation whose SQL route uses carried_entity_filters directly (0 prose needed).
+    # Normal pronoun follow-ups (e.g. "And what is his annual salary?" >= 5 words) still use LLM
+    # condensation when available so semantic cache / retrieval gets a clean natural rewrite.
+    # Personal pronoun queries (he/his/she/her) without an explicit DB row ID must use LLM
+    # condensation to resolve the person's name rather than appending incidental table/semester values.
+    has_person_pronoun = bool(re.search(r"\b(?:he|him|his|she|her|hers)\b", orig, re.IGNORECASE))
+    if (
+        active_cfg.rule_skip_enabled
+        and schema_context is not None
+        and (carried_ids or carried_filters or carried_phrases)
+        and not _COMPARATIVE_REF_RE.search(orig)
+        and not (has_person_pronoun and not carried_ids)
+    ):
+        is_terse_or_attr = bool(carried_phrases) or (len(orig.split()) <= 4)
+        is_structured_mappable = False
+        if not is_terse_or_attr and carried_filters:
+            from routing.features import extract_features as _extract_feats_for_skip
+            _probe_feats = _extract_feats_for_skip(
+                orig,
+                schema_context,
+                carried_entity_filters=carried_filters,
+                carried_identifiers=carried_ids,
+                rules_version=getattr(config, "ROUTER_RULES_VERSION", "router-rules-v2"),
+            )
+            is_structured_mappable = bool(_probe_feats.mappable and _probe_feats.aggregation_intent is not None)
+        if is_terse_or_attr or is_structured_mappable:
+            det_skip_cand = _deterministic_id_carryover_rewrite(
+                orig, carried_ids, carried_filters, carried_tables, carried_phrases
+            )
+            if det_skip_cand:
+                ok, val_reason = validate_condensed_query(orig, trimmed, det_skip_cand)
+                if ok:
+                    return CondenseResult(
+                        original_query=orig,
+                        standalone_query=det_skip_cand,
+                        did_condense=True,
+                        used_llm=False,
+                        skipped_reason="rule_skip_deterministic_carryover",
+                        validator_passed=True,
+                        validator_reason=val_reason,
+                        carried_identifiers=carried_ids,
+                        carried_filters=carried_filter_dicts,
+                        carried_tables=carried_tables,
+                        carried_phrases=carried_phrases,
+                    )
 
     # Resolve condenser LLM client if enabled and allowed
     condense_llm: Optional[LLMClient] = None
@@ -427,6 +605,8 @@ def condense_query(
                     validator_reason=val_reason,
                     carried_identifiers=carried_ids,
                     carried_filters=carried_filter_dicts,
+                    carried_tables=carried_tables,
+                    carried_phrases=carried_phrases,
                 )
 
             logger.info("Condense validation rejected rewrite (%s); falling back to original query.", val_reason)
@@ -439,12 +619,14 @@ def condense_query(
                 validator_reason=val_reason,
                 carried_identifiers=carried_ids,
                 carried_filters=carried_filter_dicts,
+                carried_tables=carried_tables,
+                carried_phrases=carried_phrases,
             )
         except LLMError as exc:
             logger.warning("Condense LLM failed (%s); falling back.", exc)
 
     # No LLM available or skipped: carry over verified entity IDs/filters deterministically without inventing prose
-    det_cand = _deterministic_id_carryover_rewrite(orig, carried_ids, carried_filters)
+    det_cand = _deterministic_id_carryover_rewrite(orig, carried_ids, carried_filters, carried_tables, carried_phrases)
     if det_cand:
         ok, val_reason = validate_condensed_query(orig, trimmed, det_cand)
         if ok:
@@ -458,6 +640,8 @@ def condense_query(
                 validator_reason=val_reason,
                 carried_identifiers=carried_ids,
                 carried_filters=carried_filter_dicts,
+                carried_tables=carried_tables,
+                carried_phrases=carried_phrases,
             )
 
     return CondenseResult(
@@ -469,4 +653,6 @@ def condense_query(
         validator_passed=True,
         carried_identifiers=carried_ids,
         carried_filters=carried_filter_dicts,
+        carried_tables=carried_tables,
+        carried_phrases=carried_phrases,
     )

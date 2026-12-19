@@ -8,10 +8,13 @@ Production client contains NO demo-specific or keyword-based canned answers.
 
 import json
 import os
+import random
+import re
+import threading
 import time
 import logging
 from abc import ABC, abstractmethod
-from typing import Optional, List, Iterator
+from typing import Optional, List, Iterator, Dict, Any
 import httpx
 import config
 
@@ -23,8 +26,123 @@ class LLMError(Exception):
     pass
 
 
+class CircuitOpenError(LLMError):
+    """Raised when the LLM circuit breaker is open due to recent transient/quota failures."""
+    pass
+
+
+class LLMCircuitBreaker:
+    """Thread-safe circuit breaker guarding against cascading LLM provider failures."""
+
+    def __init__(
+        self,
+        failure_threshold: Optional[int] = None,
+        cooldown_seconds: Optional[float] = None,
+        name: str = "gemini",
+    ):
+        self.name = name
+        self.failure_threshold = max(
+            1,
+            int(failure_threshold if failure_threshold is not None else getattr(config, "LLM_CIRCUIT_FAILURE_THRESHOLD", 3)),
+        )
+        self.cooldown_seconds = max(
+            0.01,
+            float(cooldown_seconds if cooldown_seconds is not None else getattr(config, "LLM_CIRCUIT_COOLDOWN_SECONDS", 60.0)),
+        )
+        self._lock = threading.Lock()
+        self._consecutive_failures = 0
+        self._opened_at: Optional[float] = None
+        self._last_error: Optional[str] = None
+
+    @property
+    def is_open(self) -> bool:
+        with self._lock:
+            if self._opened_at is None:
+                return False
+            if (time.monotonic() - self._opened_at) >= self.cooldown_seconds:
+                return False
+            return True
+
+    def before_call(self) -> None:
+        with self._lock:
+            if self._opened_at is None:
+                return
+            elapsed = time.monotonic() - self._opened_at
+            if elapsed < self.cooldown_seconds:
+                remaining = max(0.0, self.cooldown_seconds - elapsed)
+                raise CircuitOpenError(
+                    f"LLM circuit breaker '{self.name}' is open ({self._consecutive_failures} consecutive failures; "
+                    f"retry after {remaining:.1f}s)."
+                )
+            # Half-open cooldown elapsed: permit a single probe without clearing opened_at yet until success
+
+    def record_success(self) -> None:
+        with self._lock:
+            self._consecutive_failures = 0
+            self._opened_at = None
+            self._last_error = None
+
+    def record_failure(self, err: Optional[Exception] = None) -> None:
+        with self._lock:
+            self._consecutive_failures += 1
+            if err is not None:
+                self._last_error = str(err)[:300]
+            if self._consecutive_failures >= self.failure_threshold:
+                self._opened_at = time.monotonic()
+
+    def reset(self) -> None:
+        with self._lock:
+            self._consecutive_failures = 0
+            self._opened_at = None
+            self._last_error = None
+
+    def get_state(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._opened_at is None:
+                state = "closed"
+                remaining = 0.0
+            else:
+                elapsed = time.monotonic() - self._opened_at
+                if elapsed < self.cooldown_seconds:
+                    state = "open"
+                    remaining = round(self.cooldown_seconds - elapsed, 2)
+                else:
+                    state = "half_open"
+                    remaining = 0.0
+            return {
+                "name": self.name,
+                "state": state,
+                "consecutive_failures": self._consecutive_failures,
+                "failure_threshold": self.failure_threshold,
+                "cooldown_seconds": self.cooldown_seconds,
+                "remaining_cooldown_s": remaining,
+                "last_error": self._last_error,
+            }
+
+
+_BREAKER_REGISTRY_LOCK = threading.Lock()
+_BREAKER_REGISTRY: Dict[str, LLMCircuitBreaker] = {}
+
+
+def get_llm_circuit_breaker(provider: str = "gemini") -> LLMCircuitBreaker:
+    key = (provider or "gemini").strip().lower()
+    with _BREAKER_REGISTRY_LOCK:
+        br = _BREAKER_REGISTRY.get(key)
+        if br is None:
+            br = LLMCircuitBreaker(name=key)
+            _BREAKER_REGISTRY[key] = br
+        return br
+
+
+def reset_llm_circuit_breakers() -> None:
+    with _BREAKER_REGISTRY_LOCK:
+        for br in _BREAKER_REGISTRY.values():
+            br.reset()
+
+
 class LLMClient(ABC):
     """Abstract interface for LLM text generation."""
+    last_usage: Optional[dict] = None
 
     @abstractmethod
     def generate(self, prompt: str) -> str:
@@ -58,6 +176,7 @@ class GeminiLLMClient(LLMClient):
         max_retries: int = 3,
         initial_backoff: float = 1.0,
         temperature: Optional[float] = None,
+        circuit_breaker: Optional[LLMCircuitBreaker] = None,
     ):
         self.api_key = api_key if api_key is not None else config.GEMINI_API_KEY
         self.provider = config.LLM_PROVIDER
@@ -68,6 +187,8 @@ class GeminiLLMClient(LLMClient):
         self.temperature = _clamp_generation_temperature(temperature)
         self._client = None
         self.is_mock = False
+        self.last_usage = None
+        self.circuit_breaker = circuit_breaker or get_llm_circuit_breaker(self.provider)
 
     def _get_client(self):
         if self._client is None:
@@ -88,6 +209,9 @@ class GeminiLLMClient(LLMClient):
                 "Please configure a valid GEMINI_API_KEY or set LLM_PROVIDER=mock."
             )
 
+        if self.circuit_breaker is not None:
+            self.circuit_breaker.before_call()
+
         client = self._get_client()
         last_exception = None
 
@@ -101,26 +225,53 @@ class GeminiLLMClient(LLMClient):
                     contents=prompt,
                     config=gen_cfg,
                 )
+                usage = getattr(response, "usage_metadata", None)
+                if usage is not None:
+                    self.last_usage = {
+                        "prompt_tokens": int(getattr(usage, "prompt_token_count", 0) or 0),
+                        "completion_tokens": int(getattr(usage, "candidates_token_count", 0) or 0),
+                        "total_tokens": int(getattr(usage, "total_token_count", 0) or 0),
+                    }
+                else:
+                    self.last_usage = None
+                if self.circuit_breaker is not None:
+                    self.circuit_breaker.record_success()
                 if response and hasattr(response, "text") and response.text:
                     return response.text
                 return ""
             except Exception as e:
                 last_exception = e
                 err_str = str(e).lower()
+                is_daily_quota = any(
+                    x in err_str
+                    for x in ("perday", "per_day", "requestsperday", "free_tier_requests")
+                )
+                if not is_daily_quota:
+                    m_retry = re.search(r"retry\s*(?:delay|in)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(h|hr|m|min|s)?", err_str)
+                    if m_retry:
+                        val = float(m_retry.group(1))
+                        unit = (m_retry.group(2) or "s").lower()
+                        secs = val * 3600 if unit.startswith("h") else (val * 60 if unit.startswith("m") else val)
+                        if secs >= 60:
+                            is_daily_quota = True
+
+                is_auth_err = any(x in err_str for x in ("api_key_invalid", "api key not valid", "permission_denied"))
                 # Check for rate-limit, quota, transient network timeouts, or 5xx server errors
-                is_transient = any(
+                is_transient = (not is_daily_quota and not is_auth_err) and any(
                     x in err_str for x in ["429", "rate", "quota", "500", "503", "504", "server", "unavailable", "timeout", "timed out", "connect", "connection", "handshake"]
                 )
                 if attempt < self.max_retries and is_transient:
-                    backoff = self.initial_backoff * (2 ** attempt)
+                    jitter = random.uniform(0.7, 1.3)
+                    backoff = self.initial_backoff * (2 ** attempt) * jitter
                     logger.warning(
-                        f"LLM request failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. Retrying in {backoff:.1f}s..."
+                        f"LLM request failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. Retrying in {backoff:.2f}s..."
                     )
                     time.sleep(backoff)
                 else:
-                    if not is_transient:
-                        logger.error(f"Non-retriable LLM error: {e}")
-                        break
+                    if self.circuit_breaker is not None and not is_auth_err:
+                        self.circuit_breaker.record_failure(e)
+                    logger.error(f"Non-retriable LLM error: {e}")
+                    break
 
         raise LLMError(f"LLM generation failed after {self.max_retries + 1} attempts: {last_exception}")
 
@@ -130,6 +281,8 @@ class GeminiLLMClient(LLMClient):
                 "GEMINI_API_KEY is not configured or empty. "
                 "Please configure a valid GEMINI_API_KEY or set LLM_PROVIDER=mock."
             )
+        if self.circuit_breaker is not None:
+            self.circuit_breaker.before_call()
         client = self._get_client()
         try:
             from google.genai import types as genai_types
@@ -143,7 +296,11 @@ class GeminiLLMClient(LLMClient):
                 txt = getattr(chunk, "text", None)
                 if txt:
                     yield txt
+            if self.circuit_breaker is not None:
+                self.circuit_breaker.record_success()
         except Exception as e:
+            if self.circuit_breaker is not None:
+                self.circuit_breaker.record_failure(e)
             raise LLMError(f"LLM streaming failed: {e}")
 
 

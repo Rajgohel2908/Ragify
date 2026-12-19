@@ -14,14 +14,16 @@ Features:
 
 from abc import ABC, abstractmethod
 from collections import OrderedDict
+import difflib
 from typing import List, Dict, Any, Optional, Set, Tuple
 import threading
 import logging
 from rank_bm25 import BM25Okapi
 from sqlalchemy.orm import Session
-from sqlalchemy import func, text
+from sqlalchemy import case, func, text
 
 from db import Chunk, tenant_sql_predicate
+from indexing.injection_detector import is_chunk_quarantined
 
 logger = logging.getLogger(__name__)
 
@@ -142,23 +144,24 @@ class BM25Retriever(LexicalRetriever):
     def __init__(self, cache_capacity: int = 8):
         self._capacity = cache_capacity
         # Value: (fingerprint, bm25, chunk_data, tokenized_corpus)
-        self._cache: OrderedDict[int, Tuple[Tuple[int, int, int, int], BM25Okapi, List[Dict[str, Any]], List[List[str]]]] = OrderedDict()
+        self._cache: OrderedDict[int, Tuple[Tuple[int, int, int, int, int], BM25Okapi, List[Dict[str, Any]], List[List[str]]]] = OrderedDict()
         self._lock = threading.Lock()
 
-    def _run_freshness_fingerprint(self, db: Session, run_id: int) -> Tuple[int, int, int, int]:
+    def _run_freshness_fingerprint(self, db: Session, run_id: int) -> Tuple[int, int, int, int, int]:
         bind_id = id(db.get_bind())
         row = (
             db.query(
                 func.count(Chunk.id),
                 func.coalesce(func.max(Chunk.id), 0),
                 func.coalesce(func.max(Chunk.source_version), 0),
+                func.coalesce(func.sum(case((Chunk.quarantined == True, 1), else_=0)), 0),  # noqa: E712
             )
             .filter(Chunk.index_run_id == run_id)
             .first()
         )
         if not row:
-            return (bind_id, 0, 0, 0)
-        return (bind_id, int(row[0] or 0), int(row[1] or 0), int(row[2] or 0))
+            return (bind_id, 0, 0, 0, 0)
+        return (bind_id, int(row[0] or 0), int(row[1] or 0), int(row[2] or 0), int(row[3] or 0))
 
     def _get_or_build_index(
         self,
@@ -185,6 +188,8 @@ class BM25Retriever(LexicalRetriever):
         tokenized_corpus = []
 
         for ch in chunks:
+            if is_chunk_quarantined(ch):
+                continue
             meta = ch.metadata_ if isinstance(ch.metadata_, dict) else {}
             title_hdr = meta.get("title") or ""
             sec_hdr = getattr(ch, "heading_path", None) or meta.get("heading_path") or ""
@@ -250,7 +255,19 @@ class BM25Retriever(LexicalRetriever):
             if not chunk_items:
                 continue
 
-            scores = bm25.get_scores(query_tokens)
+            vocab_alpha: Optional[List[str]] = None
+            effective_tokens: List[str] = []
+            for tok in query_tokens:
+                effective_tokens.append(tok)
+                if len(tok) >= 5 and tok.isalpha() and tok not in bm25.idf:
+                    if vocab_alpha is None:
+                        vocab_alpha = [w for w in bm25.idf if len(w) >= 4 and w.isalpha()]
+                    cands = [w for w in vocab_alpha if abs(len(w) - len(tok)) <= 2]
+                    matches = difflib.get_close_matches(tok, cands, n=1, cutoff=0.80)
+                    if matches and matches[0] not in effective_tokens:
+                        effective_tokens.append(matches[0])
+
+            scores = bm25.get_scores(effective_tokens)
 
             for idx, ch in enumerate(chunk_items):
                 score = float(scores[idx])
@@ -265,7 +282,7 @@ class BM25Retriever(LexicalRetriever):
                 # Find up to 5 matched query terms present in this chunk
                 chunk_tokens_set = set(tokenized_corpus[idx])
                 matched = []
-                for q_tok in query_tokens:
+                for q_tok in effective_tokens:
                     if q_tok in chunk_tokens_set and q_tok not in matched:
                         matched.append(q_tok)
                         if len(matched) == 5:
@@ -327,7 +344,11 @@ class PostgresFTSRetriever(LexicalRetriever):
             return []
 
         tenant_sql, tenant_params = tenant_sql_predicate(db)
-        where_clauses = ["c.index_run_id = ANY(:run_ids)"]
+        where_clauses = [
+            "c.index_run_id = ANY(:run_ids)",
+            "c.quarantined = FALSE",
+            "COALESCE(c.origin_flag, 'clean') <> 'injection_suspect'",
+        ]
         if "tenant_id" in tenant_params:
             where_clauses.append("c.tenant_id = :tenant_id")
         elif tenant_sql:
@@ -421,6 +442,63 @@ class PostgresFTSRetriever(LexicalRetriever):
         for rank, item in enumerate(top_candidates, start=1):
             item["rank"] = rank
         return top_candidates
+
+
+def correct_query_typos_for_retrieval(
+    db: Session,
+    question: str,
+    run_ids: List[int],
+    lexical_retriever: Optional["LexicalRetriever"] = None,
+) -> str:
+    """
+    Correct minor alphabetic typos in retrieval queries against the active KB vocabulary
+    so both dense and lexical search find the intended terms (e.g. 'peojects' -> 'projects').
+    Never alters identifiers, numbers, short words (<5 chars), or words already in the corpus.
+    """
+    if not question or not run_ids:
+        return question
+    bm25_ret: Optional[BM25Retriever] = None
+    cand_ret = lexical_retriever or get_lexical_retriever()
+    if isinstance(cand_ret, BM25Retriever):
+        bm25_ret = cand_ret
+    elif hasattr(cand_ret, "_bm25") and isinstance(cand_ret._bm25, BM25Retriever):
+        bm25_ret = cand_ret._bm25
+    if bm25_ret is None:
+        return question
+
+    vocab: Set[str] = set()
+    for rid in run_ids:
+        try:
+            bm25, _, _ = bm25_ret._get_or_build_index(db, rid)
+            if bm25 is not None:
+                vocab.update(bm25.idf.keys())
+        except Exception:
+            continue
+    if not vocab:
+        return question
+
+    vocab_alpha = [w for w in vocab if len(w) >= 4 and w.isalpha()]
+    if not vocab_alpha:
+        return question
+
+    import re as _re
+    def _replace_tok(m: Any) -> str:
+        word = m.group(0)
+        low = word.lower()
+        if len(low) < 5 or not low.isalpha() or low in STOPWORDS or low in vocab:
+            return word
+        cands = [w for w in vocab_alpha if abs(len(w) - len(low)) <= 2]
+        matches = difflib.get_close_matches(low, cands, n=1, cutoff=0.82)
+        if not matches:
+            return word
+        corr = matches[0]
+        if word.istitle():
+            return corr.capitalize()
+        if word.isupper():
+            return corr.upper()
+        return corr
+
+    return _re.sub(r"\b[A-Za-z]{5,}\b", _replace_tok, question)
 
 
 # Singleton instances

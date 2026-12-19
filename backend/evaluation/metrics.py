@@ -15,7 +15,7 @@ Rules:
 import math
 import re
 from typing import Any, Dict, List, Optional
-from evaluation.matching import normalize_text, union_covers_span
+from evaluation.matching import normalize_text, union_covers_span, union_covers_evidence
 
 _CIT_BRACKET_RE = re.compile(r"\[\s*\d+(?:\s*,\s*\d+)*\s*\]")
 _STOP_WORDS = frozenset({
@@ -255,11 +255,19 @@ def compute_item_metrics(
     predicted_route: Optional[str] = None,
     reference_answer: Optional[str] = None,
     cache_attack_false_hit: Optional[float] = None,
+    confidence_score: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Compute all deterministic metrics for a single evaluation result.
+    Provider-errored items (status == 'errored') are excluded from all quality
+    metrics so quota/timeout/safety blocks are never scored as 0.
     """
+    if status == "errored":
+        return {"errored": 1.0}
+
     metrics: Dict[str, Any] = {}
+    if confidence_score is not None:
+        metrics["gate_confidence"] = round(float(confidence_score), 6)
 
     # Extract binary relevances up to 20
     relevances = [1 if r.get("relevant", False) else 0 for r in retrieved[:20]]
@@ -300,14 +308,15 @@ def compute_item_metrics(
             # nDCG@k
             metrics[f"ndcg@{k}"] = compute_ndcg_at_k(relevances, total_relevant, k)
 
-            # recall@k (fraction of expected spans covered by union of top-k chunks)
+            # recall@k (fraction of expected spans/records covered by union of top-k chunks)
             top_k_chunks = [r.get("content", "") for r in retrieved[:k]]
+            top_k_ids = [r.get("chunk_id") for r in retrieved[:k]]
             if expected_evidence:
                 spans_covered = sum(
                     1
                     for ev in expected_evidence
-                    if union_covers_span(
-                        top_k_chunks, ev.get("span", ""), ev.get("row_key")
+                    if union_covers_evidence(
+                        top_k_chunks, ev, chunk_ids=top_k_ids
                     )[0]
                 )
                 metrics[f"recall@{k}"] = spans_covered / len(expected_evidence)
@@ -316,12 +325,13 @@ def compute_item_metrics(
 
         # recall@20
         top_20_chunks = [r.get("content", "") for r in retrieved[:20]]
+        top_20_ids = [r.get("chunk_id") for r in retrieved[:20]]
         if expected_evidence:
             spans_cov_20 = sum(
                 1
                 for ev in expected_evidence
-                if union_covers_span(
-                    top_20_chunks, ev.get("span", ""), ev.get("row_key")
+                if union_covers_evidence(
+                    top_20_chunks, ev, chunk_ids=top_20_ids
                 )[0]
             )
             metrics["recall@20"] = spans_cov_20 / len(expected_evidence)
@@ -381,6 +391,13 @@ def compute_item_metrics(
 
     # 5. Generation Metrics (if generate=True and answer is provided)
     if generate:
+        is_verification_failed = status == "verification_failed"
+        is_abstain = status in ("insufficient_evidence", "out_of_scope", "clarification_needed", "unsupported_route")
+        is_answered = (not is_verification_failed) and (not is_abstain) and (status not in ("failed", "errored")) and (answer is not None and len(str(answer).strip()) > 0)
+        metrics["answered_rate"] = 1.0 if is_answered else 0.0
+        metrics["abstain_rate"] = 1.0 if is_abstain else 0.0
+        metrics["verification_failed_rate"] = 1.0 if is_verification_failed else 0.0
+
         ans_norm = normalize_text(answer or "")
 
         # Fact Recall
@@ -410,16 +427,16 @@ def compute_item_metrics(
             rel_cited = sum(1 for cid in citations if rel_by_id.get(cid, False))
             metrics["citation_precision"] = rel_cited / len(citations)
 
-            # Citation Recall: spans covered by cited chunks / total expected spans
-            cited_chunks = [
-                r.get("content", "") for r in retrieved if r.get("chunk_id") in citations
-            ]
+            # Citation Recall: spans/records covered by cited chunks / total expected evidence
+            cited_rows = [r for r in retrieved if r.get("chunk_id") in citations]
+            cited_chunks = [r.get("content", "") for r in cited_rows]
+            cited_chunk_ids = [r.get("chunk_id") for r in cited_rows]
             if expected_evidence:
                 spans_cov_cited = sum(
                     1
                     for ev in expected_evidence
-                    if union_covers_span(
-                        cited_chunks, ev.get("span", ""), ev.get("row_key")
+                    if union_covers_evidence(
+                        cited_chunks, ev, chunk_ids=cited_chunk_ids
                     )[0]
                 )
                 metrics["citation_recall"] = spans_cov_cited / len(expected_evidence)
@@ -443,9 +460,17 @@ def compute_item_metrics(
             faith_det = compute_claim_faithfulness(answer, cited_texts, citations or [])
             if faith_det is not None:
                 metrics["faithfulness"] = faith_det
+                metrics["faithfulness_all_items"] = faith_det
             unsup_rate = compute_unsupported_number_rate(answer, cited_texts)
             if unsup_rate is not None:
                 metrics["unsupported_number_rate"] = unsup_rate
+        elif not is_structured_computed:
+            # All-items faithfulness variant: penalizes abstention/verification_failed on answerable items
+            # as 0.0 while crediting clean refusal (non-verification_failed) on unanswerable items.
+            if item_type == "unanswerable" and status in ("insufficient_evidence", "out_of_scope", "clarification_needed"):
+                metrics["faithfulness_all_items"] = 1.0
+            else:
+                metrics["faithfulness_all_items"] = 0.0
 
         if not is_structured_computed:
             if expected_facts:

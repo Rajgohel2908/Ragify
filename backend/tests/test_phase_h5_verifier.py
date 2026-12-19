@@ -425,7 +425,8 @@ def test_h5_e2e_regeneration_recovery_and_fail_safe_abstention(h5_db):
     assert res_partial["status"] == "unverified"
     assert res_partial["answer"] is not None
     assert "24 days" in res_partial["answer"]
-    assert "Could not verify:" in res_partial["answer"]
+    assert "Could not verify:" not in res_partial["answer"]
+    assert "unverified claim omitted" not in res_partial["answer"]
     assert "Lamborghini" not in res_partial["answer"]
     assert "250000" not in res_partial["answer"]
     assert h5_db.query(SemanticCacheEntry).count() == 0

@@ -26,6 +26,7 @@ TRACE_FINAL_STATUSES = (
     "verification_failed",
     "out_of_scope",
     "clarification_needed",
+    "provider_error",
 )
 
 _SENSITIVE_KEY_RE = re.compile(
@@ -102,6 +103,8 @@ def map_trace_final_status(raw_status: Optional[str]) -> str:
         return "out_of_scope"
     if s == "clarification_needed":
         return "clarification_needed"
+    if s in ("llm_error", "provider_error", "errored"):
+        return "provider_error"
     return "verification_failed"
 
 

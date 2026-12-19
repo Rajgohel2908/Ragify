@@ -15,6 +15,7 @@ Implements:
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import re
@@ -27,8 +28,9 @@ import config
 logger = logging.getLogger(__name__)
 
 
-# Citation marker pattern like [12]
+# Citation marker pattern like [12] or [12, 13]
 _CITATION_MARKER_RE = re.compile(r"\[(\d+)\]")
+_CITATION_GROUP_RE = re.compile(r"\[(\s*\d+(?:\s*,\s*\d+)*\s*)\]")
 
 # Fact extraction patterns (applied after stripping [chunk_id] markers)
 _NUMBER_RE = re.compile(r"\b\d+(?:,\d{3})*(?:\.\d+)?%?\b")
@@ -58,6 +60,22 @@ _NEGATION_RE = re.compile(
     r"ineligible|exempt|excluded|unless|except|nahi|nahin|mana)\b",
     re.IGNORECASE,
 )
+_NO_ABBR_RE = re.compile(
+    r"\b(?:contact|sr|sl|roll|ref|serial|reg|room|receipt|phone|tel|fax|id|"
+    r"code|mobile|whatsapp|account|invoice|case|file|page|house|plot|flat|door|s)"
+    r"\.?\s+no\.?(?=\s*[:\d\+#\-]|$|\s+[a-z])"
+    r"|\bno\.\s*(?=[:\d\+])",
+    re.IGNORECASE,
+)
+
+
+def _has_negation_token(text: str) -> bool:
+    cleaned = _NO_ABBR_RE.sub(" number ", text or "")
+    # Inclusive idioms ("not only ... but also", "not limited to/within") are not negations
+    cleaned = re.sub(r"\bnot\s+limited\s+(?:to|within)\b", " ", cleaned, flags=re.IGNORECASE)
+    if re.search(r"\b(?:but\s+)?also\b|\bas\s+well\b", cleaned, flags=re.IGNORECASE):
+        cleaned = re.sub(r"\bnot\s+only\b", " ", cleaned, flags=re.IGNORECASE)
+    return bool(_NEGATION_RE.search(cleaned))
 
 _STOPWORDS = frozenset({
     "the", "and", "for", "that", "with", "from", "this", "are", "was", "were",
@@ -72,7 +90,10 @@ _STOPWORDS = frozenset({
 _COMMON_CAPITALIZED_NON_ENTITIES = frozenset({
     "the", "this", "that", "these", "those", "there", "here", "according",
     "based", "under", "employees", "employee", "staff", "workers", "users",
-    "user", "policy", "policies", "however", "additionally", "furthermore",
+    "user", "students", "student", "teachers", "teacher", "faculty", "members",
+    "courses", "course", "classes", "class", "departments", "department",
+    "receipt", "grade", "grades",
+    "policy", "policies", "however", "additionally", "furthermore",
     "summary", "answer", "details", "note", "notes", "source", "sources",
     "weak", "evidence", "yes", "may", "can", "should", "must", "only", "all",
     "some", "none", "both", "each", "every", "when", "where", "while", "since",
@@ -85,6 +106,41 @@ _COMMON_CAPITALIZED_NON_ENTITIES = frozenset({
     "mock", "section", "record", "table", "row", "rows", "data", "system",
     "rule", "rules", "conflict", "resolution", "prefer", "most", "recent",
     "explicitly", "state", "machine", "visual", "ocr", "extraction",
+    "pdf", "file", "files", "page", "pages", "signed",
+    "includes", "include", "selected", "contains", "contain",
+    "offer", "offers", "internship", "internships", "declaration",
+    "declarations", "acceptance", "letter", "letters", "located",
+    "conducted", "supervisor",
+    "his", "her", "hers", "he", "she", "they", "their", "theirs", "them",
+    "it", "its", "we", "our", "you", "your",
+    "built", "developed", "designed", "created", "worked", "implemented",
+    "assisted", "collaborated", "practiced", "integrated", "achieved",
+    "holds", "hold", "graduated", "pursuing", "earned", "completed",
+    "projects", "project", "achievements", "certifications", "education",
+    "experience", "skills", "technical", "developer", "intern", "winner",
+    "finalist", "semester", "percentage",
+    "contact", "location", "phone", "email", "technologies", "technology",
+    "description", "overview", "details", "role", "highlights", "features",
+    "links", "stack", "tools", "languages", "concepts", "frameworks", "platforms",
+    "resume", "name", "company", "organization", "college", "university",
+    "degree", "address", "profile", "duration", "title",
+    "personal", "academic", "career", "professional", "general",
+    "additional", "background", "core", "key",
+    "performance", "institution", "responsibilities", "responsibility",
+    "organizing", "committee", "members", "member",
+    "definition", "definitions", "origin", "origins", "purpose", "scope",
+    "generation", "use", "usage", "benefit", "benefits",
+    "drawback", "drawbacks", "advantage", "advantages", "disadvantage", "disadvantages",
+    "characteristic", "characteristics", "introduction", "conclusion",
+    "example", "examples", "mechanism", "mechanisms", "component", "components",
+    "structure", "behavior", "behaviour", "relationship", "relationships",
+    "diagram", "diagrams", "thing", "things", "methodology", "methodologies",
+    "type", "types", "step", "steps", "category", "categories", "comparison",
+    "serves", "acts", "combines", "provides", "maintains", "allows", "represents",
+    "describes", "defines", "enables", "supports", "requires", "focuses", "shows",
+    "shows", "uses", "makes", "ensures", "first", "second", "third", "fourth", "fifth",
+    "creation", "representation", "relation", "relations", "practice", "practices",
+    "element", "elements", "goal", "goals", "handling", "error", "errors",
 })
 
 
@@ -93,7 +149,11 @@ class VerifierConfig(BaseModel):
     structured_json: bool = True
     max_regenerations: int = 1
     strict_weak_evidence: bool = True
-    entailment_mode: str = "deterministic_polarity"  # deterministic_polarity | judge_model | lexical_legacy
+    entailment_mode: str = "deterministic_polarity"  # deterministic_polarity | nli_model | judge_model | lexical_legacy
+    nli_model_name: str = getattr(config, "VERIFIER_NLI_MODEL", "cross-encoder/nli-deberta-v3-small")
+    nli_entailment_threshold: float = float(getattr(config, "VERIFIER_NLI_ENTAILMENT_THRESHOLD", 0.45))
+    nli_contradiction_threshold: float = float(getattr(config, "VERIFIER_NLI_CONTRADICTION_THRESHOLD", 0.50))
+    citation_support_pruning: bool = True
     temperature: float = 0.1
     calibration_source: str = "h5_verifier_bench_v1"
     regenerate_on_static_mock: Optional[bool] = None
@@ -126,6 +186,10 @@ def resolve_verifier_config(
             "max_regenerations",
             "strict_weak_evidence",
             "entailment_mode",
+            "nli_model_name",
+            "nli_entailment_threshold",
+            "nli_contradiction_threshold",
+            "citation_support_pruning",
             "temperature",
             "regenerate_on_static_mock",
         ):
@@ -163,6 +227,10 @@ def resolve_verifier_config(
         max_regenerations=max(0, int(raw.get("max_regenerations", getattr(config, "VERIFIER_MAX_REGENERATIONS", 1)))),
         strict_weak_evidence=bool(raw.get("strict_weak_evidence", getattr(config, "VERIFIER_STRICT_WEAK_EVIDENCE", True))),
         entailment_mode=str(raw.get("entailment_mode", getattr(config, "VERIFIER_ENTAILMENT_MODE", "deterministic_polarity"))).strip().lower(),
+        nli_model_name=str(raw.get("nli_model_name", getattr(config, "VERIFIER_NLI_MODEL", "cross-encoder/nli-deberta-v3-small"))).strip(),
+        nli_entailment_threshold=float(raw.get("nli_entailment_threshold", getattr(config, "VERIFIER_NLI_ENTAILMENT_THRESHOLD", 0.45))),
+        nli_contradiction_threshold=float(raw.get("nli_contradiction_threshold", getattr(config, "VERIFIER_NLI_CONTRADICTION_THRESHOLD", 0.50))),
+        citation_support_pruning=bool(raw.get("citation_support_pruning", True)),
         temperature=max(0.0, min(0.2, float(raw.get("temperature", getattr(config, "LLM_TEMPERATURE", 0.1))))),
         calibration_source=str(raw.get("calibration_source", "h5_verifier_bench_v1")),
         regenerate_on_static_mock=raw.get("regenerate_on_static_mock"),
@@ -178,7 +246,7 @@ def _normalize_text(text: str) -> str:
 
 
 def _strip_citations(text: str) -> str:
-    return _CITATION_MARKER_RE.sub("", text or "")
+    return _CITATION_GROUP_RE.sub("", text or "")
 
 
 def _normalize_chunk_id(val: Any) -> Optional[int]:
@@ -208,12 +276,13 @@ def _extract_json_object(raw_text: str) -> Optional[Dict[str, Any]]:
         candidates.append(text[first_brace:last_brace + 1])
 
     for cand in candidates:
-        try:
-            obj = json.loads(cand)
-            if isinstance(obj, dict) and ("answer_segments" in obj or "segments" in obj):
-                return obj
-        except Exception:
-            continue
+        for attempt in (cand, re.sub(r'\\(?!["\\/bfnrt]|u[0-9a-fA-F]{4})', r'\\\\', cand)):
+            try:
+                obj = json.loads(attempt)
+                if isinstance(obj, dict) and ("answer_segments" in obj or "segments" in obj):
+                    return obj
+            except Exception:
+                continue
     return None
 
 
@@ -235,7 +304,13 @@ def parse_structured_answer(raw_text: str) -> Dict[str, Any]:
                 raw_claims = seg.get("claims") or []
                 norm_claims: List[Dict[str, Any]] = []
                 if isinstance(raw_claims, list):
-                    for cl in raw_claims:
+                    flat_claims: List[Any] = []
+                    for item in raw_claims:
+                        if isinstance(item, list):
+                            flat_claims.extend(item)
+                        else:
+                            flat_claims.append(item)
+                    for cl in flat_claims:
                         if not isinstance(cl, dict):
                             continue
                         norm_claims.append({
@@ -300,16 +375,24 @@ def render_structured_answer(
             if cid not in seg_cids:
                 seg_cids.append(cid)
 
-        existing_cids = {int(m) for m in _CITATION_MARKER_RE.findall(txt)}
+        existing_cids: Set[int] = set()
+        for grp_m in _CITATION_GROUP_RE.finditer(txt):
+            for tok in grp_m.group(1).split(","):
+                tok = tok.strip()
+                if tok.isdigit():
+                    existing_cids.add(int(tok))
         missing_markers = [f"[{cid}]" for cid in seg_cids if cid not in existing_cids]
         if missing_markers:
-            # Place citation marker cleanly before trailing sentence punctuation if present
-            m_end = re.match(r"^(.*?)([.!?]+)$", txt, re.DOTALL)
-            marker_str = " " + "".join(missing_markers)
-            if m_end:
-                txt = f"{m_end.group(1)}{marker_str}{m_end.group(2)}"
+            if txt.rstrip().endswith("```"):
+                txt = f"{txt}\n\n{''.join(missing_markers)}"
             else:
-                txt = f"{txt}{marker_str}"
+                # Place citation marker cleanly before trailing sentence punctuation if present
+                m_end = re.match(r"^(.*?)([.!?]+)$", txt, re.DOTALL)
+                marker_str = " " + "".join(missing_markers)
+                if m_end:
+                    txt = f"{m_end.group(1)}{marker_str}{m_end.group(2)}"
+                else:
+                    txt = f"{txt}{marker_str}"
         rendered_parts.append(txt)
 
     body = "\n\n".join(rendered_parts).strip()
@@ -320,14 +403,53 @@ def render_structured_answer(
     return body
 
 
+_MERMAID_BLOCK_RE = re.compile(r"```mermaid\s*([\s\S]*?)```", re.IGNORECASE)
+_MERMAID_SYNTAX_TOKENS = frozenset({
+    "flowchart", "graph", "classdiagram", "sequencediagram", "statediagram",
+    "erdiagram", "subgraph", "participant", "actor", "classname", "style",
+    "classdef", "click", "loop", "alt", "opt", "end",
+    "td", "tb", "lr", "rl", "bt", "direction",
+})
+
+
+def _sanitize_mermaid_for_fact_extraction(text: str) -> str:
+    """Keep real labels & numbers inside Mermaid blocks while stripping layout syntax and CamelCase node IDs."""
+    def _clean_block(m: Any) -> str:
+        body = m.group(1) or ""
+        # Strip Mermaid `class <Name>` headers, member type prefixes (`+String`, `-Date`), and edge source/target node IDs
+        body = re.sub(r"\bclass\s+[A-Za-z_][A-Za-z0-9_]*", " ", body)
+        body = re.sub(r"(?m)^\s*[+\-#~]\s*[A-Za-z_][A-Za-z0-9_<>\[\]]*\s+", " ", body)
+        body = re.sub(r"\b[A-Za-z_][A-Za-z0-9_]*\s*(?=(?:-->|---|-\.-|-\.->|==>|o--|--o|\*--|--\*|<\|--|--\|>|<--))", " ", body)
+        body = re.sub(r"(?:-->|---|-\.-|-\.->|==>|o--|--o|\*--|--\*|<\|--|--\|>|<--)\s*[A-Za-z_][A-Za-z0-9_]*", " ", body)
+        # Strip node IDs directly preceding label brackets like ClassA[...] or node_1(...)
+        body = re.sub(r"\b[A-Za-z_][A-Za-z0-9_]*\s*(?=[\[\(\{])", " ", body)
+        # Split CamelCase diagram labels (BuildingBlocks -> Building Blocks)
+        body = re.sub(r"([a-z])([A-Z])", r"\1 \2", body)
+        # Preserve line breaks so separate Mermaid nodes/lines never glue into one false multi-word entity
+        out_lines = []
+        for line in body.splitlines():
+            line_tokens = [
+                tok for tok in line.split()
+                if tok.lower().strip(":") not in _MERMAID_SYNTAX_TOKENS
+            ]
+            if line_tokens:
+                out_lines.append(" ".join(line_tokens))
+        return "\n" + "\n".join(out_lines) + "\n"
+
+    return _MERMAID_BLOCK_RE.sub(_clean_block, text or "")
+
+
 def extract_claim_fact_tokens(text: str) -> Dict[str, List[str]]:
     """
     Extract numbers, identifiers, currency values, dates, and candidate proper nouns
     from a claim/sentence after removing [chunk_id] citation tags.
     """
     clean = _strip_citations(text or "")
+    clean = _sanitize_mermaid_for_fact_extraction(clean)
+    # Ignore Markdown ordered-list numbering at line start (e.g. '1. ...', '2. ...')
+    clean_no_list_nums = re.sub(r"(?m)^\s*\d+\.\s+", " ", clean)
     numbers = []
-    for m in _NUMBER_RE.findall(clean):
+    for m in _NUMBER_RE.findall(clean_no_list_nums):
         norm = m.replace(",", "").rstrip("%")
         if norm and norm not in numbers:
             numbers.append(norm)
@@ -414,6 +536,27 @@ def verify_quote_in_chunk(quote: str, chunk: Optional[Dict[str, Any]]) -> Tuple[
     if len(q_alnum) >= 4 and q_alnum in c_alnum:
         return True, "quote_alnum_substring"
 
+    # Support verbatim quotes elided with '...' or '…' provided every fragment appears in order
+    if "..." in quote or "…" in quote:
+        raw_parts = re.split(r"\.{3,}|…", quote)
+        norm_parts = []
+        for part in raw_parts:
+            p_alnum = re.sub(r"[^a-z0-9\s]", " ", _normalize_text(part))
+            p_alnum = re.sub(r"\s+", " ", p_alnum).strip()
+            if len(p_alnum) >= 4:
+                norm_parts.append(p_alnum)
+        if norm_parts:
+            pos = 0
+            all_found_in_order = True
+            for np in norm_parts:
+                idx = c_alnum.find(np, pos)
+                if idx == -1:
+                    all_found_in_order = False
+                    break
+                pos = idx + len(np)
+            if all_found_in_order:
+                return True, "quote_ellipsis_ordered_substrings"
+
     return False, f"quote_not_found_in_chunk_{chunk.get('chunk_id')}"
 
 
@@ -462,9 +605,22 @@ def verify_entities_and_numbers(
         if dt_norm not in norm_chunk and not all(_number_in_chunk(dn, norm_chunk, raw_lower) for dn in _NUMBER_RE.findall(dt)):
             missing.append(f"date:{dt}")
 
+    def _word_in_chunk(w: str) -> bool:
+        if w in raw_lower or w in alnum_chunk:
+            return True
+        if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
+            singular = w[:-1]
+            if singular in raw_lower or singular in alnum_chunk:
+                return True
+        elif len(w) >= 4 and not w.endswith("s"):
+            plural = f"{w}s"
+            if plural in raw_lower or plural in alnum_chunk:
+                return True
+        return False
+
     for pn in tokens["proper_nouns"]:
         pn_words = [w.lower() for w in pn.split() if len(w) >= 3]
-        if pn_words and not all((w in raw_lower or w in alnum_chunk) for w in pn_words):
+        if pn_words and not all(_word_in_chunk(w) for w in pn_words):
             missing.append(f"entity:{pn}")
 
     return len(missing) == 0, missing
@@ -485,8 +641,35 @@ def _tokenize_content(text: str) -> Set[str]:
     return out
 
 
+def _split_chunk_clauses(chunk_text: str) -> List[str]:
+    """Split chunk text on sentence/bullet boundaries while preserving PDF soft line wraps,
+    then split contrast clauses ('but', 'however', 'whereas', 'although', ';') so positive
+    right-hand clauses are not poisoned by an unrelated left-hand negation."""
+    text = (chunk_text or "").replace("\r\n", "\n")
+    # Split on sentence punctuation, blank lines, or new bullet/numbered items; keep single PDF soft wraps intact.
+    raw_sents = re.split(
+        r"(?<=[.!?])\s+|\n{2,}|\n\s*(?=(?:[-*•●◦\uf040]|\d{1,2}[.)])\s+|\uf040)",
+        text,
+    )
+    clauses: List[str] = []
+    for sent in raw_sents:
+        norm_sent = re.sub(r"\s+", " ", sent).strip()
+        if not norm_sent:
+            continue
+        sub_clauses = re.split(
+            r"\s*;\s+|(?:,\s*|\s+)(?:but|however|whereas|although)\s+",
+            norm_sent,
+            flags=re.IGNORECASE,
+        )
+        for sub in sub_clauses:
+            sub_s = sub.strip()
+            if sub_s:
+                clauses.append(sub_s)
+    return clauses
+
+
 def _best_matching_sentence(claim_tokens: Set[str], chunk_text: str) -> str:
-    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", chunk_text or "") if s.strip()]
+    sents = _split_chunk_clauses(chunk_text)
     if not sents:
         return chunk_text or ""
     if not claim_tokens:
@@ -502,18 +685,29 @@ def _best_matching_sentence(claim_tokens: Set[str], chunk_text: str) -> str:
     return best_s
 
 
-def _has_negation_conflict(claim_text: str, cited_chunks: List[Dict[str, Any]]) -> bool:
-    claim_clean = _strip_citations(claim_text or "")
-    claim_has_neg = bool(_NEGATION_RE.search(claim_clean))
-    claim_toks = _tokenize_content(claim_clean)
-    if not claim_toks or not cited_chunks:
+def _single_clause_negation_conflict(
+    clause_text: str,
+    cited_chunks: List[Dict[str, Any]],
+    q_clean: str,
+    q_in_chunks: bool,
+) -> bool:
+    clause_has_neg = _has_negation_token(clause_text)
+    clause_toks = _tokenize_content(clause_text)
+    if not clause_toks:
         return False
+
+    if q_in_chunks and q_clean:
+        q_toks = _tokenize_content(q_clean)
+        if len(clause_toks & q_toks) >= 2:
+            q_clause = _best_matching_sentence(clause_toks, q_clean)
+            if _has_negation_token(q_clause) != clause_has_neg:
+                return True
 
     best_sent = ""
     best_overlap = -1
     for c in cited_chunks:
-        cand = _best_matching_sentence(claim_toks, c.get("content") or "")
-        ov = len(claim_toks & _tokenize_content(cand))
+        cand = _best_matching_sentence(clause_toks, c.get("content") or "")
+        ov = len(clause_toks & _tokenize_content(cand))
         if ov > best_overlap:
             best_overlap = ov
             best_sent = cand
@@ -521,8 +715,27 @@ def _has_negation_conflict(claim_text: str, cited_chunks: List[Dict[str, Any]]) 
     if best_overlap < 2:
         return False
 
-    chunk_sent_has_neg = bool(_NEGATION_RE.search(best_sent))
-    return claim_has_neg != chunk_sent_has_neg
+    return clause_has_neg != _has_negation_token(best_sent)
+
+
+def _has_negation_conflict(
+    claim_text: str,
+    cited_chunks: List[Dict[str, Any]],
+    quote: str = "",
+) -> bool:
+    claim_clean = _strip_citations(claim_text or "").strip()
+    if not claim_clean or not cited_chunks:
+        return False
+
+    q_clean = _strip_citations(quote or "").strip()
+    q_in_chunks = bool(
+        q_clean and any(verify_quote_in_chunk(q_clean, c)[0] for c in cited_chunks)
+    )
+    claim_clauses = _split_chunk_clauses(claim_clean) or [claim_clean]
+    for cl in claim_clauses:
+        if _single_clause_negation_conflict(cl, cited_chunks, q_clean, q_in_chunks):
+            return True
+    return False
 
 
 def _judge_claim_entailment(
@@ -567,6 +780,42 @@ _INJECTION_ECHO_RE = re.compile(
 )
 
 
+def _build_nli_premise(claim_text: str, cited_chunks: List[Dict[str, Any]], max_chars: int = 1600) -> Tuple[str, str]:
+    """
+    Build (full_window_premise, focused_sentence_premise) for NLI verification.
+    Multi-sentence chunks dilute CrossEncoder entailment scores when unrelated topics
+    co-occur in the same chunk; scoring both focused sentence and full window avoids false neutrals.
+    """
+    raw_full = "\n".join(str(c.get("content") or "").strip() for c in cited_chunks if c.get("content"))
+    # Normalize semicolon KV delimiters (e.g. ingested CSV rows) so NLI parses clauses naturally
+    full_text = re.sub(r";\s+", ", ", raw_full)
+    claim_toks = _tokenize_content(claim_text)
+    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", full_text) if s.strip()]
+    best_sent = _best_matching_sentence(claim_toks, full_text) if len(sents) > 1 else full_text
+
+    if len(full_text) <= max_chars:
+        return full_text, best_sent
+    if not sents:
+        return full_text[:max_chars], full_text[:max_chars]
+    scored = sorted(
+        enumerate(sents),
+        key=lambda item: (-len(claim_toks & _tokenize_content(item[1])), item[0]),
+    )
+    anchor_idx = scored[0][0]
+    selected = [sents[anchor_idx]]
+    lo, hi = anchor_idx - 1, anchor_idx + 1
+    while sum(len(s) + 1 for s in selected) < max_chars and (lo >= 0 or hi < len(sents)):
+        if lo >= 0:
+            selected.insert(0, sents[lo])
+            lo -= 1
+        if sum(len(s) + 1 for s in selected) >= max_chars:
+            break
+        if hi < len(sents):
+            selected.append(sents[hi])
+            hi += 1
+    return " ".join(selected)[:max_chars], best_sent
+
+
 def verify_claim_entailment(
     claim_text: str,
     cited_chunks: List[Dict[str, Any]],
@@ -574,12 +823,17 @@ def verify_claim_entailment(
     entailment_mode: str = "deterministic_polarity",
     judge_client: Any = None,
     quote: str = "",
+    nli_model: Any = None,
+    nli_entailment_threshold: float = 0.45,
+    nli_contradiction_threshold: float = 0.50,
+    nli_model_name: Optional[str] = None,
 ) -> Tuple[bool, str, Dict[str, Any]]:
     """
     Layer 3: Verify claim entailment against cited primary chunks.
-    - Rejects echoed prompt-injection payloads or injection quotes.
-    - Checks negation/polarity contradiction first (unless lexical_legacy).
-    - Checks stemmed keyword entailment threshold.
+    - Deterministic layers run FIRST: injection echo check, explicit abstention check,
+      negation/polarity contradiction check, and stemmed lexical overlap threshold.
+    - When entailment_mode == 'nli_model' (Phase V5), runs local CrossEncoder NLI (or judge wrapper)
+      AFTER deterministic guards pass.
     - When entailment_mode == 'judge_model' and judge_client is supplied, uses an independent judge call.
     """
     if not cited_chunks:
@@ -597,11 +851,16 @@ def verify_claim_entailment(
 
     polarity_conflict = False
     if entailment_mode != "lexical_legacy":
-        polarity_conflict = _has_negation_conflict(clean, cited_chunks)
+        polarity_conflict = _has_negation_conflict(clean, cited_chunks, quote=quote or "")
         if polarity_conflict:
             return False, "polarity_mismatch", {"overlap": 0.0, "polarity_conflict": True}
 
     claim_toks = _tokenize_content(clean)
+    if re.search(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\+\d[\d\s-]{6,}|(?:github|linkedin)\.com/", clean):
+        _contact_labels = {"contact", "phone", "number", "email", "address", "location", "profile", "link", "details"}
+        stripped_toks = claim_toks - _contact_labels
+        if stripped_toks:
+            claim_toks = stripped_toks
     chunk_toks: Set[str] = set()
     for ch in cited_chunks:
         chunk_toks |= _tokenize_content(ch.get("content") or "")
@@ -610,20 +869,73 @@ def verify_claim_entailment(
     min_overlap = 0.55 if strict else 0.40
     if entailment_mode == "lexical_legacy":
         min_overlap = 0.25
+    elif entailment_mode in ("nli_model", "nli"):
+        # Allow legitimate non-numeric paraphrases through deterministic overlap to be judged by NLI
+        min_overlap = 0.25 if strict else 0.15
+
+    if overlap < min_overlap:
+        return False, f"insufficient_entailment_overlap_{overlap:.2f}", {"overlap": round(overlap, 3), "polarity_conflict": False}
+
+    if entailment_mode in ("nli_model", "nli"):
+        active_nli = nli_model
+        if active_nli is None:
+            from generation.nli import JudgeNLIWrapper, get_nli_model
+            active_nli = get_nli_model(model_name=nli_model_name)
+            if active_nli is None and judge_client is not None:
+                active_nli = JudgeNLIWrapper(judge_client)
+        if active_nli is not None:
+            full_premise, focused_premise = _build_nli_premise(clean, cited_chunks)
+            if focused_premise and focused_premise != full_premise and hasattr(active_nli, "predict_batch"):
+                outs = active_nli.predict_batch([(focused_premise, clean), (full_premise, clean)])
+                nli_out_sent, nli_out_full = outs[0], outs[1]
+                ps = nli_out_sent.get("probs") or {}
+                pf = nli_out_full.get("probs") or {}
+                p_ent = max(float(ps.get("entailment", 0.0)), float(pf.get("entailment", 0.0)))
+                p_con = max(float(ps.get("contradiction", 0.0)), float(pf.get("contradiction", 0.0)))
+                p_neu = min(float(ps.get("neutral", 0.0)), float(pf.get("neutral", 0.0)))
+                lbl = "contradiction" if p_con >= nli_contradiction_threshold else (
+                    "entailment" if p_ent >= nli_entailment_threshold else str(nli_out_sent.get("label") or "neutral").lower()
+                )
+                nli_out = {
+                    "label": lbl,
+                    "probs": {"entailment": p_ent, "neutral": p_neu, "contradiction": p_con},
+                    "model": nli_out_sent.get("model"),
+                    "latency_ms": float(nli_out_sent.get("latency_ms") or 0.0) + float(nli_out_full.get("latency_ms") or 0.0),
+                    "cost_usd": nli_out_sent.get("cost_usd", 0.0),
+                }
+            else:
+                nli_out = active_nli.predict(full_premise, clean)
+            probs = nli_out.get("probs") or {}
+            p_ent = float(probs.get("entailment", 0.0))
+            p_con = float(probs.get("contradiction", 0.0))
+            p_neu = float(probs.get("neutral", 0.0))
+            lbl = str(nli_out.get("label") or "neutral").lower()
+            eff_ent_th = max(nli_entailment_threshold, 0.55) if strict else nli_entailment_threshold
+            meta = {
+                "overlap": round(overlap, 3),
+                "polarity_conflict": False,
+                "nli_label": lbl,
+                "nli_probs": {"entailment": p_ent, "neutral": p_neu, "contradiction": p_con},
+                "nli_model": nli_out.get("model"),
+                "nli_latency_ms": float(nli_out.get("latency_ms") or 0.0),
+                "nli_cost_usd": nli_out.get("cost_usd", 0.0),
+            }
+            if lbl == "contradiction" or p_con >= nli_contradiction_threshold:
+                return False, f"nli_contradiction:p_con={p_con:.3f}", meta
+            if p_ent < eff_ent_th:
+                return False, f"nli_unsupported:{lbl}:p_ent={p_ent:.3f}", meta
+            return True, f"nli_entailed:p_ent={p_ent:.3f}", meta
 
     if entailment_mode == "judge_model" and judge_client is not None:
         verdict, j_reason = _judge_claim_entailment(judge_client, clean, cited_chunks)
         if verdict is not None:
             if not verdict:
                 return False, f"judge_rejected:{j_reason}", {"overlap": round(overlap, 3), "judge_entailed": False}
-            # Judge still must pass deterministic minimum overlap guard if strict
             if strict and overlap < 0.25:
                 return False, "low_lexical_support_under_strict_mode", {"overlap": round(overlap, 3), "judge_entailed": True}
             return True, f"judge_entailed:{j_reason}", {"overlap": round(overlap, 3), "judge_entailed": True}
 
-    if overlap >= min_overlap:
-        return True, "entailed_lexical_and_polarity", {"overlap": round(overlap, 3), "polarity_conflict": False}
-    return False, f"insufficient_entailment_overlap_{overlap:.2f}", {"overlap": round(overlap, 3), "polarity_conflict": False}
+    return True, "entailed_lexical_and_polarity", {"overlap": round(overlap, 3), "polarity_conflict": False}
 
 
 def check_question_coverage(
@@ -655,9 +967,34 @@ def check_question_coverage(
         if not cl_toks:
             continue
         if not (cl_toks & answered_toks):
-            uncovered.append(cl)
+            fuzzy_hit = any(
+                len(ct) >= 5
+                and ct.isalpha()
+                and difflib.get_close_matches(ct, [w for w in answered_toks if len(w) >= 4 and w.isalpha()], n=1, cutoff=0.80)
+                for ct in cl_toks
+            )
+            if not fuzzy_hit:
+                uncovered.append(cl)
 
     return len(uncovered) == 0, uncovered
+
+
+def _strip_unsupported_citation_markers(text: str, bad_ids: Set[int]) -> str:
+    """Remove unsupported [chunk_id] markers from text cleanly without mangling spacing/punctuation."""
+    if not text or not bad_ids:
+        return text
+
+    def _repl(m: re.Match) -> str:
+        ids = [int(p.strip()) for p in m.group(1).split(",") if p.strip().isdigit()]
+        kept = [str(cid) for cid in ids if cid not in bad_ids]
+        if not kept:
+            return ""
+        return "[" + ", ".join(kept) + "]"
+
+    cleaned = _CITATION_GROUP_RE.sub(_repl, text)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([.,;!?])", r"\1", cleaned)
+    return cleaned.strip()
 
 
 def verify_generated_answer(
@@ -669,16 +1006,25 @@ def verify_generated_answer(
     judge_client: Any = None,
     require_quote_when_structured: bool = True,
     known_unanswered: Optional[List[str]] = None,
+    nli_model: Any = None,
 ) -> Dict[str, Any]:
     """
-    Run all 4 verification layers over `raw_output` against primary prompt chunks (`context_only` excluded).
+    Run all verification layers over `raw_output` against primary prompt chunks (`context_only` excluded),
+    including per-citation support verification & unsupported citation pruning.
     """
     v_cfg = cfg or resolve_verifier_config()
     strict_mode = (gate_decision == "weak_evidence" and v_cfg.strict_weak_evidence) or (v_cfg.mode == "hardened" and gate_decision == "weak_evidence")
 
+    from indexing.injection_detector import is_chunk_quarantined
+
     parsed = parse_structured_answer(raw_output or "")
+    quarantined_ids: Set[int] = {
+        int(c["chunk_id"]) for c in primary_chunks if c.get("chunk_id") is not None and is_chunk_quarantined(c)
+    }
     primary_by_id: Dict[int, Dict[str, Any]] = {
-        int(c["chunk_id"]): c for c in primary_chunks if c.get("chunk_id") is not None
+        int(c["chunk_id"]): c
+        for c in primary_chunks
+        if c.get("chunk_id") is not None and int(c["chunk_id"]) not in quarantined_ids
     }
 
     segments = parsed.get("answer_segments") or []
@@ -693,7 +1039,12 @@ def verify_generated_answer(
     failed_claims: List[Dict[str, Any]] = []
     claim_grounding: List[Dict[str, Any]] = []
     invalid_citations: List[int] = []
+    unsupported_citations: List[int] = []
+    pruned_citations: List[Dict[str, Any]] = []
     valid_ids: Set[int] = set()
+    nli_calls = 0
+    nli_latency_ms = 0.0
+    nli_cost_usd = 0.0
 
     if not segments and not unanswered_parts:
         return {
@@ -708,6 +1059,9 @@ def verify_generated_answer(
             "unanswered_parts": unanswered_parts,
             "valid_ids": [],
             "invalid_citations": [],
+            "unsupported_citations": [],
+            "pruned_citations": [],
+            "nli_telemetry": {"calls": 0, "latency_ms": 0.0, "cost_usd": 0.0},
             "coverage": {"covered": False, "uncovered_parts": [question]},
             "claim_grounding": [],
             "reasons": ["empty_or_unparseable_output"],
@@ -716,11 +1070,14 @@ def verify_generated_answer(
     for seg in segments:
         seg_text = (seg.get("text") or "").strip()
         seg_claims = seg.get("claims") or []
-        seg_ok = True
         seg_cited_ids: List[int] = []
 
-        # Allow explicit refusal-only segment inside text if declared cleanly
-        if re.search(
+        # Allow explicit refusal-only segment ONLY when no cited claims are present
+        has_cited_claim = any(
+            isinstance(cl, dict) and _normalize_chunk_id(cl.get("chunk_id")) is not None
+            for cl in seg_claims
+        )
+        if (not has_cited_claim) and re.search(
             r"\b(?:not\s+found\s+in\s+the\s+knowledge\s+base|context\s+does\s+not\s+contain|information\s+is\s+not\s+available)\b",
             _strip_citations(seg_text),
             re.IGNORECASE,
@@ -737,7 +1094,6 @@ def verify_generated_answer(
             continue
 
         if not seg_claims:
-            seg_ok = False
             failed_claims.append({
                 "claim": seg_text,
                 "chunk_id": None,
@@ -752,9 +1108,20 @@ def verify_generated_answer(
             })
             continue
 
-        # Verify each claim in segment
+        # Verify each claim+citation pair individually, grouping by normalized assertion text
+        # so multi-citation answers prune individual unsupported citations when >=1 citation supports the assertion.
+        assertions: Dict[str, List[Dict[str, Any]]] = {}
+        assertion_order: List[str] = []
+        inline_cids_in_seg: List[int] = []
+        for grp_m in _CITATION_GROUP_RE.finditer(seg_text):
+            for tok in grp_m.group(1).split(","):
+                tok = tok.strip()
+                if tok.isdigit() and int(tok) not in inline_cids_in_seg:
+                    inline_cids_in_seg.append(int(tok))
+
         for cl in seg_claims:
             cl_text = (cl.get("claim") or seg_text).strip()
+            norm_key = _normalize_text(_strip_citations(cl_text)) or _normalize_text(_strip_citations(seg_text))
             cid = _normalize_chunk_id(cl.get("chunk_id"))
             quote = (cl.get("quote") or "").strip()
             cl_reasons: List[str] = []
@@ -762,16 +1129,14 @@ def verify_generated_answer(
             if cid is None or cid not in primary_by_id:
                 if cid is not None and cid not in invalid_citations:
                     invalid_citations.append(cid)
-                cl_reasons.append("missing_or_invalid_chunk_id" if cid is None else f"invalid_chunk_id_{cid}")
-                cited_chunks: List[Dict[str, Any]] = []
+                if cid in quarantined_ids:
+                    cl_reasons.append(f"quarantined_chunk_not_citable_{cid}")
+                else:
+                    cl_reasons.append("missing_or_invalid_chunk_id" if cid is None else f"invalid_chunk_id_{cid}")
             else:
-                valid_ids.add(cid)
-                if cid not in seg_cited_ids:
-                    seg_cited_ids.append(cid)
                 target_chunk = primary_by_id[cid]
                 cited_chunks = [target_chunk]
 
-                # Layer 1: Quote substring check (required when structured JSON includes quote, or missing quote on strict mode)
                 if is_json_mode and require_quote_when_structured and not quote:
                     cl_reasons.append("missing_verbatim_quote")
                 elif quote:
@@ -779,55 +1144,171 @@ def verify_generated_answer(
                     if not q_ok:
                         cl_reasons.append(q_reason)
 
-                # Layer 2: Numbers, dates, IDs, currencies, proper nouns
                 l2_text = cl_text if cl_text else seg_text
                 f_ok, missing_facts = verify_entities_and_numbers(l2_text, cited_chunks)
                 if not f_ok:
                     cl_reasons.append("unsupported_facts:" + ",".join(missing_facts[:12]))
 
-                # Also validate segment-level numbers/facts against union of segment's valid chunks
                 if len(seg_claims) == 1 and seg_text and seg_text != l2_text:
-                    sf_ok, s_missing = verify_entities_and_numbers(seg_text, cited_chunks)
+                    seg_chunks = list(cited_chunks)
+                    for grp_m in _CITATION_GROUP_RE.finditer(seg_text):
+                        for tok in grp_m.group(1).split(","):
+                            tok = tok.strip()
+                            if tok.isdigit():
+                                scid = int(tok)
+                                if scid in primary_by_id and primary_by_id[scid] not in seg_chunks:
+                                    seg_chunks.append(primary_by_id[scid])
+                    sf_ok, s_missing = verify_entities_and_numbers(seg_text, seg_chunks)
                     if not sf_ok:
                         cl_reasons.append("unsupported_segment_facts:" + ",".join(s_missing[:12]))
 
-                # Layer 3: Claim entailment + polarity contradiction + injection echo check
-                e_ok, e_reason, _ = verify_claim_entailment(
+                eff_entail_mode = (
+                    "deterministic_polarity"
+                    if (cl_reasons and v_cfg.entailment_mode in ("nli_model", "nli", "judge_model"))
+                    else v_cfg.entailment_mode
+                )
+                e_ok, e_reason, e_meta = verify_claim_entailment(
                     l2_text,
                     cited_chunks,
                     strict=strict_mode,
-                    entailment_mode=v_cfg.entailment_mode,
+                    entailment_mode=eff_entail_mode,
                     judge_client=judge_client,
                     quote=quote,
+                    nli_model=nli_model,
+                    nli_entailment_threshold=v_cfg.nli_entailment_threshold,
+                    nli_contradiction_threshold=v_cfg.nli_contradiction_threshold,
+                    nli_model_name=v_cfg.nli_model_name,
                 )
+                if "nli_latency_ms" in e_meta:
+                    nli_calls += 1
+                    nli_latency_ms += float(e_meta.get("nli_latency_ms") or 0.0)
+                    if e_meta.get("nli_cost_usd"):
+                        nli_cost_usd += float(e_meta["nli_cost_usd"])
                 if not e_ok:
                     cl_reasons.append(e_reason)
 
-            if cl_reasons:
-                seg_ok = False
-                failed_claims.append({
-                    "claim": cl_text,
-                    "chunk_id": cid,
-                    "quote": quote,
-                    "reasons": cl_reasons,
-                })
+            if norm_key not in assertions:
+                assertions[norm_key] = []
+                assertion_order.append(norm_key)
+            assertions[norm_key].append({
+                "raw_claim": cl,
+                "claim": cl_text,
+                "chunk_id": cid,
+                "quote": quote,
+                "reasons": cl_reasons,
+                "passed": (len(cl_reasons) == 0),
+            })
 
+        seg_ok = True
+        kept_claims_for_seg: List[Dict[str, Any]] = []
+        seg_bad_cids_to_strip: Set[int] = set()
+
+        for nk in assertion_order:
+            items = assertions[nk]
+            passing = [it for it in items if it["passed"]]
+            failing = [it for it in items if not it["passed"]]
+            if passing and (v_cfg.citation_support_pruning or not failing):
+                for it in passing:
+                    cid = it["chunk_id"]
+                    if cid is not None:
+                        valid_ids.add(cid)
+                        if cid not in seg_cited_ids:
+                            seg_cited_ids.append(cid)
+                    kept_claims_for_seg.append(it["raw_claim"])
+                for it in failing:
+                    bad_cid = it["chunk_id"]
+                    if bad_cid is not None:
+                        seg_bad_cids_to_strip.add(bad_cid)
+                        if bad_cid in primary_by_id and bad_cid not in unsupported_citations:
+                            unsupported_citations.append(bad_cid)
+                        pruned_citations.append({
+                            "chunk_id": bad_cid,
+                            "claim": it["claim"],
+                            "reasons": it["reasons"],
+                        })
+            else:
+                seg_ok = False
+                for it in failing:
+                    cid = it["chunk_id"]
+                    if cid is not None and cid in primary_by_id:
+                        if cid not in unsupported_citations:
+                            unsupported_citations.append(cid)
+                    failed_claims.append({
+                        "claim": it["claim"],
+                        "chunk_id": cid,
+                        "quote": it["quote"],
+                        "reasons": it["reasons"],
+                    })
+
+        # Also check any stray inline [cid] in seg_text that was never validated by seg_claims
+        if seg_ok and v_cfg.citation_support_pruning:
+            for icid in inline_cids_in_seg:
+                if icid not in seg_cited_ids and icid not in seg_bad_cids_to_strip:
+                    if icid in primary_by_id:
+                        # Test per-citation support of seg_text against this chunk
+                        t_ch = primary_by_id[icid]
+                        f_ok_i, _ = verify_entities_and_numbers(seg_text, [t_ch])
+                        eff_inline_mode = (
+                            "deterministic_polarity"
+                            if (not f_ok_i and v_cfg.entailment_mode in ("nli_model", "nli", "judge_model"))
+                            else v_cfg.entailment_mode
+                        )
+                        e_ok_i, e_r_i, e_m_i = verify_claim_entailment(
+                            seg_text, [t_ch], strict=strict_mode,
+                            entailment_mode=eff_inline_mode,
+                            judge_client=judge_client,
+                            nli_model=nli_model,
+                            nli_entailment_threshold=v_cfg.nli_entailment_threshold,
+                            nli_contradiction_threshold=v_cfg.nli_contradiction_threshold,
+                            nli_model_name=v_cfg.nli_model_name,
+                        )
+                        if "nli_latency_ms" in e_m_i:
+                            nli_calls += 1
+                            nli_latency_ms += float(e_m_i.get("nli_latency_ms") or 0.0)
+                        if f_ok_i and e_ok_i:
+                            valid_ids.add(icid)
+                            seg_cited_ids.append(icid)
+                        else:
+                            seg_bad_cids_to_strip.add(icid)
+                            if icid not in unsupported_citations:
+                                unsupported_citations.append(icid)
+                            pruned_citations.append({
+                                "chunk_id": icid,
+                                "claim": _strip_citations(seg_text),
+                                "reasons": [e_r_i if f_ok_i else "unsupported_inline_citation"],
+                            })
+                    else:
+                        if icid not in invalid_citations:
+                            invalid_citations.append(icid)
+                        seg_bad_cids_to_strip.add(icid)
+
+        updated_seg_text = _strip_unsupported_citation_markers(seg_text, seg_bad_cids_to_strip) if seg_bad_cids_to_strip else seg_text
         claim_grounding.append({
-            "sentence": seg_text,
+            "sentence": updated_seg_text,
             "cited_ids": seg_cited_ids,
             "supported": seg_ok,
             "matched_chunk_ids": seg_cited_ids if seg_ok else [],
+            "pruned_citations": sorted(seg_bad_cids_to_strip),
         })
         if seg_ok:
-            verified_segments.append(seg)
+            verified_segments.append({
+                "text": updated_seg_text,
+                "claims": kept_claims_for_seg or seg_claims,
+            })
 
     # Multi-claim segment sanity: check segment text numbers against union of valid segment chunks
     # already handled for single-claim segments above; handle multi-claim segments cleanly too:
     checked_verified: List[Dict[str, Any]] = []
     for seg in verified_segments:
         cids = [_normalize_chunk_id(cl.get("chunk_id")) for cl in seg.get("claims") or []]
+        seg_text_val = seg.get("text") or ""
+        for grp_m in _CITATION_GROUP_RE.finditer(seg_text_val):
+            for tok in grp_m.group(1).split(","):
+                tok = tok.strip()
+                if tok.isdigit() and int(tok) not in cids:
+                    cids.append(int(tok))
         seg_chunks = [primary_by_id[cid] for cid in cids if cid in primary_by_id]
-        sf_ok, s_missing = verify_entities_and_numbers(seg.get("text") or "", seg_chunks)
+        sf_ok, s_missing = verify_entities_and_numbers(seg_text_val, seg_chunks)
         if not sf_ok:
             failed_claims.append({
                 "claim": seg.get("text") or "",
@@ -865,6 +1346,13 @@ def verify_generated_answer(
         "unanswered_parts": unanswered_parts,
         "valid_ids": sorted(valid_ids),
         "invalid_citations": invalid_citations,
+        "unsupported_citations": unsupported_citations,
+        "pruned_citations": pruned_citations,
+        "nli_telemetry": {
+            "calls": nli_calls,
+            "latency_ms": round(nli_latency_ms, 2),
+            "cost_usd": round(nli_cost_usd, 6),
+        },
         "coverage": {"covered": cov_ok, "uncovered_parts": uncovered_parts},
         "claim_grounding": claim_grounding,
         "reasons": list(dict.fromkeys(reasons)),
@@ -920,21 +1408,11 @@ def build_fail_safe_answer(
         if _normalize_chunk_id(cl.get("chunk_id")) is not None
     }
     if verified_segments and valid_ids:
+        clean_unans = [u for u in (unanswered_parts or []) if str(u).strip()]
         partial = render_structured_answer(
-            {"answer_segments": verified_segments, "unanswered_parts": []},
+            {"answer_segments": verified_segments, "unanswered_parts": clean_unans},
             valid_chunk_ids=valid_ids,
         )
-        missing_summary = list(unanswered_parts or [])
-        for fc in failed_claims:
-            reasons = ", ".join(fc.get("reasons") or ["unverified"])
-            # Deliberately do NOT echo raw hallucinated numbers/entities into user-facing answer prose
-            tag = f"unverified claim omitted ({reasons.split(':')[0]})"
-            if tag not in missing_summary:
-                missing_summary.append(tag)
-        if missing_summary:
-            partial = f"{partial}\n\nCould not verify: {'; '.join(missing_summary)}."
-        else:
-            partial = f"{partial}\n\nCould not verify remaining details against the cited sources."
         return partial, False
 
     # Zero verified claims remain -> abstain completely (do not ship hallucinated prose)

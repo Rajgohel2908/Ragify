@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import text
@@ -207,3 +208,63 @@ def rollback_source_embed_model(
         "rolled_back_from": current_model,
         "active_embed_model": rollback_to,
     }
+
+
+_DEVANAGARI_SCRIPT_RE = re.compile(r"[\u0900-\u097f]")
+_HINGLISH_LEXICON = frozenset({
+    "kya", "kaun", "kitna", "kitne", "kitni", "kaise", "kab", "kahan", "kaha",
+    "mein", "hain", "hai", "nahi", "chahiye", "aur", "bhi", "sabse", "zyada",
+    "jyada", "adhik", "kam", "uski", "uska", "uske", "unka", "unki", "unke",
+    "iska", "iski", "iske", "yeh", "woh", "vetan", "tankhwa", "chhutti",
+    "naukri", "pariksha", "kaksha", "shulk", "bhugtan", "niyam", "vibhag",
+    "karein", "karna", "hota", "hoti", "hote", "seva", "jankari", "batao",
+    "bataye", "bataiye", "kripya", "kul", "ausat", "sankhya",
+})
+
+
+def detect_hindi_hinglish_content(
+    texts: List[str],
+    *,
+    min_hinglish_hits: int = 3,
+) -> Dict[str, Any]:
+    """Detect Devanagari script or Hinglish (Roman Hindi) tokens in a sample of source texts."""
+    devanagari_chars = 0
+    hinglish_hits = 0
+    for txt in texts or []:
+        if not txt:
+            continue
+        devanagari_chars += len(_DEVANAGARI_SCRIPT_RE.findall(txt))
+        words = re.findall(r"[a-zA-Z]{2,}", txt.lower())
+        hinglish_hits += sum(1 for w in words if w in _HINGLISH_LEXICON)
+
+    has_devanagari = devanagari_chars >= 3
+    detected = has_devanagari or (hinglish_hits >= max(1, int(min_hinglish_hits)))
+    return {
+        "detected": detected,
+        "has_devanagari": has_devanagari,
+        "devanagari_chars": devanagari_chars,
+        "hinglish_hits": hinglish_hits,
+        "language_hint": "hi_or_hinglish" if detected else "en_default",
+    }
+
+
+def choose_default_embed_model_for_source(
+    texts: List[str],
+    *,
+    auto_multilingual: Optional[bool] = None,
+    default_model: Optional[str] = None,
+    multilingual_model: Optional[str] = None,
+    min_hinglish_hits: int = 3,
+) -> str:
+    """
+    Choose `intfloat/multilingual-e5-small` for sources with detected Hindi/Hinglish text
+    when `EMBED_AUTO_MULTILINGUAL` is enabled; otherwise keep `config.EMBED_MODEL`.
+    """
+    eff_auto = bool(config.EMBED_AUTO_MULTILINGUAL if auto_multilingual is None else auto_multilingual)
+    base_model = default_model or config.EMBED_MODEL
+    if not eff_auto:
+        return base_model
+    detection = detect_hindi_hinglish_content(texts, min_hinglish_hits=min_hinglish_hits)
+    if detection["detected"]:
+        return multilingual_model or getattr(config, "EMBED_MULTILINGUAL_MODEL", "intfloat/multilingual-e5-small")
+    return base_model

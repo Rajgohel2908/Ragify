@@ -424,8 +424,15 @@ def chat_endpoint(
     return {
         "query_id": result.get("query_id"),
         "trace_id": result.get("trace_id"),
-        "answer": result.get("answer") or result.get("insufficient_evidence_reason"),
+        "answer": (
+            result.get("answer")
+            or result.get("provider_error_message")
+            or result.get("error_detail")
+            or result.get("insufficient_evidence_reason")
+        ),
         "insufficient_evidence_reason": result.get("insufficient_evidence_reason"),
+        "provider_error": bool(result.get("provider_error") or result.get("status") == "llm_error"),
+        "provider_error_message": result.get("provider_error_message") or result.get("error_detail"),
         "citations": result.get("citations", []),
         "claim_grounding": result.get("claim_grounding", []),
         "status": result.get("status"),
@@ -603,8 +610,15 @@ def hosted_chat_endpoint(
     return {
         "query_id": result.get("query_id"),
         "trace_id": result.get("trace_id"),
-        "answer": result.get("answer") or result.get("insufficient_evidence_reason"),
+        "answer": (
+            result.get("answer")
+            or result.get("provider_error_message")
+            or result.get("error_detail")
+            or result.get("insufficient_evidence_reason")
+        ),
         "insufficient_evidence_reason": result.get("insufficient_evidence_reason"),
+        "provider_error": bool(result.get("provider_error") or result.get("status") == "llm_error"),
+        "provider_error_message": result.get("provider_error_message") or result.get("error_detail"),
         "citations": result.get("citations", []),
         "claim_grounding": result.get("claim_grounding", []),
         "status": result.get("status"),

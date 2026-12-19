@@ -369,6 +369,8 @@ class Chunk(Base):
     heading_path      = Column(Text, nullable=True)
     origin            = Column(Text, nullable=False, default="native_text")
     origin_confidence = Column(Float, nullable=True)
+    origin_flag       = Column(Text, nullable=False, default="clean")
+    quarantined       = Column(Boolean, nullable=False, default=False)
     chunker_version   = Column(Text, nullable=False, default="chunker-v1")
     metadata_         = Column("metadata", JSONB, default=dict)
 
@@ -1102,7 +1104,7 @@ def init_db():
         "016_semantic_layer.sql", "017_chat_threads_rls.sql",
         "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
         "021_phase_h0_traces.sql", "022_phase_h3_context_provenance.sql", "023_phase_h4_semantic_cache.sql",
-        "024_phase_h7_infra_embeddings.sql", "025_phase_h8_online_loop.sql",
+        "024_phase_h7_infra_embeddings.sql", "025_phase_h8_online_loop.sql", "026_phase_v6_chunk_origin_flag.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():

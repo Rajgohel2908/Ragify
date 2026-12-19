@@ -23,7 +23,7 @@ import {
   Share2,
 } from "lucide-react";
 import { authFetch } from "@/lib/auth";
-import ChatMarkdownRenderer from "@/components/ChatMarkdownRenderer";
+import ChatMarkdownRenderer, { stripInlineCitations } from "@/components/ChatMarkdownRenderer";
 import CitationDrawer, { CitationData } from "@/components/CitationDrawer";
 import { usePopup } from "@/components/PopupProvider";
 
@@ -274,7 +274,12 @@ export default function WorkspaceChatPage() {
       });
 
       if (!msgRes.ok) {
-        throw new Error("Failed to get response");
+        const errPayload = await msgRes.json().catch(() => null);
+        const detail =
+          errPayload && typeof errPayload.detail === "string"
+            ? errPayload.detail
+            : `Failed to get response (HTTP ${msgRes.status})`;
+        throw new Error(detail);
       }
 
       const data = await msgRes.json();
@@ -419,7 +424,7 @@ export default function WorkspaceChatPage() {
   };
 
   const copyMessage = (id: number, text: string) => {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard.writeText(stripInlineCitations(text));
     setCopiedMsgId(id);
     setTimeout(() => setCopiedMsgId(null), 1800);
   };
@@ -853,7 +858,7 @@ export default function WorkspaceChatPage() {
                                   className="px-2 py-0.5 rounded bg-slate hover:bg-graphite border border-graphite hover:border-primary/50 text-[10px] text-primary font-mono transition-colors cursor-pointer"
                                   title="Click to inspect source paragraph"
                                 >
-                                  [{c.chunk_id}] {(c.source_name || c.title || "Source").slice(0, 22)}
+                                  [{c.chunk_id}] {(c.source_name || c.title || "Source").slice(0, 38)}
                                 </button>
                               ))}
                             </>

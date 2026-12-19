@@ -76,3 +76,7 @@ backend/sample_data/*
 !backend/sample_data/employees_messy.csv
 backend/uploads/
 /docs/
+/promo-video
+sift-hallucination-fix-prompt.md
+local_data/
+.pytest-tmp/

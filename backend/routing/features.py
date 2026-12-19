@@ -68,9 +68,19 @@ class QueryFeatures(BaseModel):
     out_of_scope_reason: Optional[str] = None
     clarification_needed_signal: bool = False
     clarification_reason: Optional[str] = None
+    point_lookup_signal: bool = False
 
 
 # ── String & Stemming Helpers ────────────────────────────────────────────────
+
+def _extract_table_base_name(source_name: str) -> str:
+    """Extract table/entity base name from 'db: public.departments' or 'employees_messy.csv'."""
+    raw = (source_name or "").split(":")[-1].strip().lower()
+    raw = re.sub(r"\.(?:csv|xlsx?|tsv|json|pdf|docx?|txt)$", "", raw)
+    if "." in raw:
+        raw = raw.rsplit(".", 1)[-1]
+    return raw.strip()
+
 
 def _naive_stem(word: str) -> str:
     """Strips trailing possessives and naive plural suffixes."""
@@ -218,6 +228,48 @@ GENERAL_AGG_WORDS = {
     "number", "many", "combined", "across", "both",
 }
 
+_OVERVIEW_RE = re.compile(
+    r"(?:"
+    r"\b(?:main\s+takeaways?|takeaways?|main\s+topics?|overview)\b"
+    r"|\b(?:summarize|summarise|summary)\b"
+    r"|\bwhat\s+(?:do|does)\s+(?:this|these|the|my)\s+(?:tables?|files?|documents?|docs?|sources?|data|dataset)\s+"
+    r"(?:try\s+to\s+|tries\s+to\s+)?(?:explain|cover|contain|show|mean)"
+    r"|\bwhat\s+(?:files?|documents?|docs?|tables?|sources?)\s+(?:do\s+i\s+have|are\s+(?:there|uploaded|here))"
+    r")",
+    re.IGNORECASE,
+)
+
+META_OVERVIEW_WORDS = {
+    "main", "key", "takeaway", "takeaways", "summary", "summarize", "summarise",
+    "overview", "topic", "topics", "file", "files", "document", "documents", "doc", "docs",
+    "uploaded", "upload", "table", "tables", "source", "sources", "data", "dataset",
+    "workspace", "kb", "knowledge", "base", "try", "tries", "trying", "explain", "explaining",
+    "describe", "cover", "covering", "contain", "containing", "short", "brief",
+    "detail", "details", "info", "information", "across", "my", "me", "i", "we", "our", "us",
+    "you", "your", "here", "available", "present", "mean", "content", "contents", "show", "list",
+}
+
+_LIST_REQUEST_WORDS = {
+    "list", "show", "give", "tell", "describe", "name", "names",
+    "short", "brief", "detail", "details", "info", "information",
+    "me", "us", "please", "available", "present", "exist", "existing",
+}
+
+_V3_SQL_FRAMING_WORDS = {
+    "row", "rows", "record", "records", "recorded", "received",
+    "currently", "earned", "descending", "ascending", "order", "marked", "same",
+}
+
+_LIST_QUERY_RE = re.compile(
+    r"(?:"
+    r"\b(?:which|what)\s+(?:all|are\s+they|are\s+there)\b"
+    r"|\b(?:list|show|name)\s+(?:all|the|all\s+the)\b"
+    r"|\bgive\s+me\b.*?\b(?:detail|details|info|information|list)\b"
+    r"|\b(?:short|brief)\s+(?:detail|details|summary|info)\b"
+    r")",
+    re.IGNORECASE,
+)
+
 
 # ── Core Feature Extractor ───────────────────────────────────────────────────
 
@@ -226,11 +278,13 @@ def extract_features(
     context: KBSchemaContext,
     carried_entity_filters: Optional[List[FilterValueMatch]] = None,
     carried_identifiers: Optional[List[str]] = None,
+    rules_version: str = "router-rules-v2",
 ) -> QueryFeatures:
     """
     Extract pure QueryFeatures from question and schema context.
     Deterministic, rule-based, no LLM.
     """
+    is_v3 = (rules_version == "router-rules-v3")
     q_clean = question.strip()
     q_lower = q_clean.lower()
 
@@ -261,11 +315,30 @@ def extract_features(
 
     # 2. Aggregation Intent
     agg_intent: Optional[AggregationIntent] = None
-    for op, label, pat in AGGREGATION_PHRASES:
-        m = pat.search(q_clean)
-        if m:
-            agg_intent = AggregationIntent(op=op, matched_phrase=m.group(0))
-            break
+    is_comparative_diff = bool(
+        is_v3 and re.search(r"\bhow\s+many\s+more\b|\bmore\b.+\bthan\s+(?:that|those|\d+)\b", q_lower)
+    )
+    if not is_comparative_diff:
+        for op, label, pat in AGGREGATION_PHRASES:
+            m = pat.search(q_clean)
+            if m:
+                agg_intent = AggregationIntent(op=op, matched_phrase=m.group(0))
+                break
+        if agg_intent is None and is_v3:
+            m_desc = re.search(
+                r"\btop\s+\d+\b.*\b(?:descending|desc|highest|largest|most|by)\b|\b(?:descending|highest)\s+order\b.*\btop\s+\d+\b",
+                q_clean,
+                re.IGNORECASE,
+            )
+            m_asc = re.search(
+                r"\b(?:bottom\s+\d+|top\s+\d+\b.*\b(?:ascending|asc|lowest|smallest))\b",
+                q_clean,
+                re.IGNORECASE,
+            )
+            if m_asc:
+                agg_intent = AggregationIntent(op="min", matched_phrase=m_asc.group(0))
+            elif m_desc:
+                agg_intent = AggregationIntent(op="max", matched_phrase=m_desc.group(0))
 
     # 3. Row Identity Request ("who", "which", "kaun", "kiski")
     row_identity_request = bool(ROW_IDENTITY_RE.search(q_clean))
@@ -382,13 +455,29 @@ def extract_features(
 
     for sid, table in context.tables.items():
         for col, distinct_vals in table.category_values.items():
+            col_parts = [p.lower() for p in _split_column_name(col) if len(p) >= 2]
             for val in distinct_vals:
                 v_clean = val.strip()
-                if not v_clean or len(v_clean) < 2:
+                if not v_clean:
                     continue
-                # Case-insensitive word boundary match
-                pat = r"\b" + re.escape(v_clean) + r"\b"
-                if re.search(pat, q_clean, re.IGNORECASE):
+                matched_val = False
+                if len(v_clean) < 2:
+                    # Phase V6 (v3): 1-char distinct values (e.g. grade = 'F', Section B) require column prefix
+                    if is_v3 and col_parts and v_clean.isalnum():
+                        col_pat = r"(?:" + "|".join(re.escape(cp) for cp in col_parts) + r")"
+                        pat_1c = r"\b" + col_pat + r"\s*(?:=|is|:)?\s*['\"]?" + re.escape(v_clean) + r"['\"]?\b"
+                        if re.search(pat_1c, q_clean, re.IGNORECASE):
+                            matched_val = True
+                else:
+                    if is_v3 and "_" in v_clean:
+                        pat_u = r"\b" + re.sub(r"_+", r"[\\s_]+", re.escape(v_clean)) + r"\b"
+                        if re.search(pat_u, q_clean, re.IGNORECASE):
+                            matched_val = True
+                    if not matched_val:
+                        pat = r"\b" + re.escape(v_clean) + r"\b"
+                        if re.search(pat, q_clean, re.IGNORECASE):
+                            matched_val = True
+                if matched_val:
                     key = (sid, col, v_clean)
                     if key not in seen_filters:
                         seen_filters.add(key)
@@ -457,7 +546,7 @@ def extract_features(
     q_raw_tokens = {w for w in re.findall(r"[a-zA-Z0-9_]+", q_lower)}
     name_matched_sids: Set[int] = set()
     for sid in struct_sids:
-        t_name = context.tables[sid].source_name.split(":")[-1].strip().rsplit(".", 1)[0].lower()
+        t_name = _extract_table_base_name(context.tables[sid].source_name)
         t_full_stem = _naive_stem(t_name)
         t_parts = {_naive_stem(p) for p in re.findall(r"[a-zA-Z0-9]+", t_name)} - {"public", "dbo", "csv", "xlsx", "json"}
         if t_name in q_raw_tokens or t_full_stem in q_word_stems or (t_parts and t_parts.issubset(q_word_stems)):
@@ -486,7 +575,9 @@ def extract_features(
             mappable_reason = "multiple_structured_sources_unresolved"
             if agg_intent is not None and not row_identity_request and not identifier_hits:
                 shared_cols = [m.source_id for m in mapped_columns]
-                if len(set(shared_cols)) >= 2 or (len(filter_values) > 0 and len({f.source_id for f in filter_values}) >= 2):
+                if (len(set(shared_cols)) >= 2 or (len(filter_values) > 0 and len({f.source_id for f in filter_values}) >= 2)) and not (
+                    is_v3 and (carried_entity_filters or carried_identifiers)
+                ):
                     clarification_needed_signal = True
                     clarification_reason = "multiple_structured_sources_unresolved"
     else:
@@ -502,7 +593,7 @@ def extract_features(
             col_stems.add(_naive_stem(col.lower()))
             for p in _split_column_name(col):
                 col_stems.add(_naive_stem(p))
-        raw_tname = table_schema.source_name.split(":")[-1].strip().rsplit(".", 1)[0].lower()
+        raw_tname = _extract_table_base_name(table_schema.source_name)
         col_stems.add(raw_tname)
         col_stems.add(_naive_stem(raw_tname))
         for pt in re.findall(r"[a-zA-Z0-9]+", table_schema.source_name.lower()):
@@ -549,6 +640,7 @@ def extract_features(
                 or w in GENERAL_AGG_WORDS
                 or w in agg_phrase_words
                 or w in carryover_pronouns
+                or (is_v3 and w in _V3_SQL_FRAMING_WORDS)
                 or (m_top and w in (str(top_n), "top"))
             ):
                 continue
@@ -638,7 +730,29 @@ def extract_features(
             if mappable:
                 mapping_confidence = max(0.0, min(1.0, 1.0 - (0.30 * fuzzy_hits) - (0.25 if clarification_needed_signal else 0.0)))
         else:
-            if row_identity_request:
+            list_signal = bool(row_identity_request or _LIST_QUERY_RE.search(q_clean))
+            rem_list_unmapped = [w for w in unmapped_terms if w not in _LIST_REQUEST_WORDS]
+            # Handle pronouns from deterministic table carryover ("which are they? (departments)")
+            rem_list_unmapped = [w for w in rem_list_unmapped if w not in {"they", "them", "those", "these"}]
+            all_filters_valid = all(
+                f.column in table_schema.category_values
+                for f in filter_values if f.source_id == target_source_id
+            )
+            if (
+                list_signal
+                and not comparison_intent
+                and not identifier_hits
+                and not unique_candidates
+                and not unresolved_filters
+                and all_filters_valid
+                and not rem_list_unmapped
+            ):
+                agg_intent = AggregationIntent(op="list", matched_phrase="list")
+                unmapped_terms = []
+                mappable = True
+                mappable_reason = "mappable_list"
+                mapping_confidence = max(0.0, min(1.0, 0.90 - (0.30 * fuzzy_hits)))
+            elif row_identity_request:
                 mappable = False
                 mappable_reason = "row_identity_not_supported"
 
@@ -700,10 +814,39 @@ def extract_features(
             else:
                 mappable = False
                 mappable_reason = "ambiguous_or_incompatible_multi_source_columns"
-                clarification_needed_signal = True
-                clarification_reason = mappable_reason
+                if not is_v3:
+                    clarification_needed_signal = True
+                    clarification_reason = mappable_reason
 
-    # 9. Out-of-Scope Signal Detection (chitchat or explicit off-domain w/ 0 KB vocab overlap)
+    # 9. Workspace Overview Intent (broad meta-queries over user files/tables, e.g. "main takeaways")
+    if (
+        agg_intent is None
+        and not identifier_hits
+        and not unique_candidates
+        and not comparison_intent
+        and not mapped_columns
+        and not filter_values
+        and not unresolved_filters
+        and _OVERVIEW_RE.search(q_clean)
+    ):
+        q_overview_words = re.findall(r"[a-zA-Z0-9_]+", q_lower)
+        non_meta = [
+            w for w in q_overview_words
+            if w not in STOPWORDS
+            and w not in QUESTION_WORDS
+            and w not in HINGLISH_FUNCTION_WORDS
+            and w not in META_OVERVIEW_WORDS
+        ]
+        if not non_meta:
+            agg_intent = AggregationIntent(op="overview", matched_phrase="overview")
+            unmapped_terms = []
+            mappable = True
+            mappable_reason = "mappable_overview"
+            mapping_confidence = 1.0
+            if struct_sids and not target_source_ids:
+                target_source_ids = sorted(struct_sids)
+
+    # 10. Out-of-Scope Signal Detection (chitchat or explicit off-domain w/ 0 KB vocab overlap)
     out_of_scope_signal = False
     out_of_scope_reason: Optional[str] = None
     has_kb_struct_hit = bool(identifier_hits or identifier_pattern_hits or mapped_columns or filter_values or mappable)
@@ -720,6 +863,19 @@ def extract_features(
             if vocab_overlap < 2:
                 out_of_scope_signal = True
                 out_of_scope_reason = "off_domain_low_kb_vocab_overlap"
+
+    point_lookup_signal = False
+    if (
+        is_v3
+        and agg_intent is None
+        and not comparison_intent
+        and not multi_part
+        and not out_of_scope_signal
+        and not clarification_needed_signal
+    ):
+        has_attr_val_pair = bool(re.search(r"\b(?:grade|class|section|semester|year|level)\s+\d+[a-z]?\b", q_clean, re.IGNORECASE))
+        if (mapped_columns and (filter_values or has_attr_val_pair)) or (len(filter_values) >= 1 and has_attr_val_pair):
+            point_lookup_signal = True
 
     return QueryFeatures(
         question=q_clean,
@@ -749,4 +905,5 @@ def extract_features(
         out_of_scope_reason=out_of_scope_reason,
         clarification_needed_signal=clarification_needed_signal,
         clarification_reason=clarification_reason,
+        point_lookup_signal=point_lookup_signal,
     )
