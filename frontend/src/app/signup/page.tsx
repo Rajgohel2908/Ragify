@@ -3,8 +3,11 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
+import { Eye, EyeOff, AlertCircle, ArrowLeft, CheckCircle2 } from "lucide-react";
 import RagifyLogo from "@/components/RagifyLogo";
+import ThemeSwitcher from "@/components/ThemeSwitcher";
+import Button from "@/components/ui/Button";
+import Input from "@/components/ui/Input";
 import { setCsrfToken, formatApiError } from "@/lib/auth";
 
 export default function SignupPage() {
@@ -29,7 +32,7 @@ export default function SignupPage() {
   };
 
   const pwdScore = getPasswordScore(password, email);
-  const scoreColors = ["bg-graphite", "bg-red-500", "bg-amber-500", "bg-emerald/70", "bg-emerald"];
+  const scoreColors = ["bg-graphite", "bg-crimson", "bg-amber", "bg-emerald/70", "bg-emerald"];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,161 +96,211 @@ export default function SignupPage() {
 
   
   return (
-    <div className="min-h-screen bg-obsidian text-fg flex items-center justify-center py-10 px-4 sm:px-6 lg:px-8">
-      <div className="w-full max-w-5xl grid lg:grid-cols-12 gap-10 items-center">
-        <div className="lg:col-span-6 w-full max-w-md mx-auto">
-          <div className="mb-6">
-            <Link href="/" className="inline-flex items-center group mb-4">
-              <RagifyLogo size="lg" iconSize={38} />
-            </Link>
-            <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
-              Create your workspace
-            </h2>
-            <p className="mt-1 text-xs text-muted">
-              Deploy scoped knowledge spaces and grounded assistants
-            </p>
-          </div>
+    <div className="min-h-screen bg-obsidian text-fg flex flex-col">
+      {/* Top Utility Bar */}
+      <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between shrink-0">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-fg transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back to home</span>
+        </Link>
+        <div className="w-24">
+          <ThemeSwitcher />
+        </div>
+      </header>
 
-          <div className="bg-card py-7 px-6 border border-graphite rounded-[14px] sm:px-8">
-          {error && (
-            <div className="mb-6 p-3 rounded-lg bg-crimson/10 border border-crimson/30 flex items-start gap-2.5 text-xs text-crimson">
-              <AlertCircle className="w-4 h-4 text-crimson shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <form className="space-y-4" onSubmit={handleSubmit}>
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">
-                Your Full Name
-              </label>
-              <input
-                type="text"
-                required
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Alex Rivera"
-                className="w-full h-10 px-3.5 bg-input border border-graphite rounded-[10px] text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
-              />
+      {/* Main Split Content */}
+      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 pb-10">
+        <div className="w-full max-w-5xl grid lg:grid-cols-12 gap-10 lg:gap-14 items-center">
+          {/* Left: Form */}
+          <div className="lg:col-span-6 w-full max-w-md mx-auto">
+            <div className="mb-6">
+              <Link href="/" className="inline-flex items-center mb-5">
+                <RagifyLogo size="md" iconSize={32} />
+              </Link>
+              <h1 className="text-2xl font-heading font-semibold text-fg tracking-tight">
+                Create your workspace
+              </h1>
+              <p className="mt-1.5 text-sm text-muted">
+                Set up your private knowledge base in under a minute.
+              </p>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">
-                Workspace Name
-              </label>
-              <input
-                type="text"
-                required
-                value={workspaceName}
-                onChange={(e) => setWorkspaceName(e.target.value)}
-                placeholder="Acme Analytics"
-                className="w-full h-10 px-3.5 bg-input border border-graphite rounded-[10px] text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">
-                Email
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full h-10 px-3.5 bg-input border border-graphite rounded-[10px] text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-muted mb-1">
-                Password (min 10 characters)
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="w-full h-10 px-3.5 bg-input border border-graphite rounded-[10px] text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors pr-10"
-                />
-                <button
-                  type="button"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-subtle hover:text-fg transition-colors cursor-pointer"
+            <div className="bg-card p-6 sm:p-8 border border-graphite rounded-[14px]">
+              {error && (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="mb-5 p-3 rounded-[10px] bg-crimson/10 border border-crimson/30 flex items-start gap-2.5 text-xs text-crimson"
                 >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-
-              {/* Password strength indicators */}
-              {password.length > 0 && (
-                <div className="mt-2 space-y-1.5">
-                  <div className="flex gap-1.5 h-1">
-                    {[1, 2, 3, 4].map((step) => (
-                      <div
-                        key={step}
-                        className={`flex-1 rounded-full transition-colors ${
-                          step <= pwdScore ? scoreColors[pwdScore] : "bg-graphite"
-                        }`}
-                      />
-                    ))}
-                  </div>
-                  <p className="text-[10px] text-subtle">
-                    {pwdScore < 2
-                      ? "Weak password: use at least 10 chars with uppercase and numbers"
-                      : pwdScore < 4
-                      ? "Good password"
-                      : "Strong password"}
-                  </p>
+                  <AlertCircle className="w-4 h-4 text-crimson shrink-0 mt-0.5" />
+                  <span>{error}</span>
                 </div>
               )}
+
+              <form className="space-y-4" onSubmit={handleSubmit}>
+                <div className="grid sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="signup-name" className="block text-[13px] font-medium text-fg mb-1.5">
+                      Full Name
+                    </label>
+                    <Input
+                      id="signup-name"
+                      type="text"
+                      required
+                      autoComplete="name"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Alex Rivera"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="signup-ws" className="block text-[13px] font-medium text-fg mb-1.5">
+                      Workspace Name
+                    </label>
+                    <Input
+                      id="signup-ws"
+                      type="text"
+                      required
+                      autoComplete="organization"
+                      value={workspaceName}
+                      onChange={(e) => setWorkspaceName(e.target.value)}
+                      placeholder="Acme Analytics"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="signup-email" className="block text-[13px] font-medium text-fg mb-1.5">
+                    Email
+                  </label>
+                  <Input
+                    id="signup-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="signup-password" className="block text-[13px] font-medium text-fg mb-1.5">
+                    Password <span className="text-subtle font-normal">(min 10 characters)</span>
+                  </label>
+                  <div className="relative">
+                    <Input
+                      id="signup-password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Create a strong password"
+                      className="pr-10"
+                    />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 inline-flex items-center justify-center rounded-[8px] text-subtle hover:text-fg hover:bg-slate transition-colors cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  {/* Password strength meter */}
+                  {password.length > 0 && (
+                    <div className="mt-2 space-y-1.5">
+                      <div className="flex gap-1.5 h-1">
+                        {[1, 2, 3, 4].map((step) => (
+                          <div
+                            key={step}
+                            className={`flex-1 rounded-full transition-colors ${
+                              step <= pwdScore ? scoreColors[pwdScore] : "bg-graphite"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-subtle">
+                        {pwdScore < 2
+                          ? "Use at least 10 characters with uppercase and numbers"
+                          : pwdScore < 4
+                          ? "Good password"
+                          : "Strong password"}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  loading={loading}
+                  disabled={pwdScore < 2}
+                  className="w-full mt-2"
+                >
+                  Create workspace
+                </Button>
+              </form>
+
+              <div className="mt-6 pt-5 border-t border-graphite text-center">
+                <p className="text-xs text-muted">
+                  Already have an account?{" "}
+                  <Link href="/login" className="text-primary font-medium hover:underline">
+                    Sign in
+                  </Link>
+                </p>
+              </div>
             </div>
+          </div>
 
-            <button
-              type="submit"
-              disabled={loading || pwdScore < 2}
-              className="w-full mt-2 h-10 px-4 bg-primary text-primary-foreground font-semibold rounded-lg text-sm hover:bg-primary-hover transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-            >
-              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              Create Workspace
-            </button>
-          </form>
+          {/* Right: Desktop Preview */}
+          <div className="hidden lg:block lg:col-span-6">
+            <div className="rounded-[14px] border border-graphite bg-card p-7 space-y-5">
+              <div className="flex items-center justify-between border-b border-graphite pb-4">
+                <span className="text-xs font-mono text-primary font-medium">
+                  Included in your workspace
+                </span>
+                <span className="text-xs text-subtle">Free to start</span>
+              </div>
 
-          <div className="mt-6 pt-6 border-t border-graphite text-center">
-            <p className="text-xs text-muted">
-              Already registered?{" "}
-              <Link href="/login" className="text-primary font-medium hover:underline">
-                Sign in
-              </Link>
-            </p>
+              <div className="space-y-3">
+                {[
+                  {
+                    title: "Multi-format ingestion",
+                    desc: "Upload PDF, DOCX, CSV, XLSX, TXT, images (OCR), or crawl websites.",
+                  },
+                  {
+                    title: "Exact spreadsheet & SQL answers",
+                    desc: "Counts, averages, and totals run over real rows without LLM arithmetic.",
+                  },
+                  {
+                    title: "Citation drawer & Mermaid diagrams",
+                    desc: "Inspect exact source paragraphs and export diagrams as PNG or SVG.",
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.title}
+                    className="p-4 rounded-[10px] bg-slate border border-graphite flex items-start gap-3"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-[13px] font-medium text-fg">{item.title}</div>
+                      <p className="text-xs text-muted mt-0.5 leading-relaxed">{item.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
-        </div>
-
-        {/* Desktop Preview Panel */}
-        <div className="hidden lg:block lg:col-span-6">
-          <div className="rounded-[14px] border border-graphite bg-card p-6 space-y-4">
-            <p className="text-xs font-mono text-primary">Grounded by Default</p>
-            <h3 className="font-heading text-lg font-semibold text-fg">
-              Every workspace isolates its own documents, spaces, and assistants.
-            </h3>
-            <ul className="space-y-2.5 text-xs text-muted">
-              <li className="px-3.5 py-2.5 rounded-[10px] bg-slate border border-graphite text-fg">
-                Upload PDF, DOCX, CSV, XLSX, TXT, images, or website links
-              </li>
-              <li className="px-3.5 py-2.5 rounded-[10px] bg-slate border border-graphite text-fg">
-                Deterministic SQL fast-path for spreadsheet counts &amp; averages
-              </li>
-              <li className="px-3.5 py-2.5 rounded-[10px] bg-slate border border-graphite text-fg">
-                Shareable assistant links with citation verification
-              </li>
-            </ul>
-          </div>
-        </div>
-      </div>
+      </main>
     </div>
   );
 }
