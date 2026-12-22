@@ -67,7 +67,7 @@ export function PopupProvider({ children }: { children: React.ReactNode }) {
 
       {/* Floating Toast Notifications */}
       {toasts.length > 0 && (
-        <div className="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0">
+        <div className="fixed top-4 right-4 z-[70] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0">
           {toasts.map((t) => {
             const styles =
               t.variant === "success"
@@ -111,7 +111,7 @@ export function PopupProvider({ children }: { children: React.ReactNode }) {
       {/* In-App Confirmation Popup */}
       {confirmState && (
         <div
-          className="fixed inset-0 z-[110] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => handleConfirmClose(false)}
         >
           <div

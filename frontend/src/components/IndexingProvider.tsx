@@ -266,8 +266,8 @@ export function IndexingProvider({ children }: { children: React.ReactNode }) {
 
       {/* Persistent Cross-Page Live Indexing Progress Toast */}
       {trackedRuns.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-[95] max-w-sm w-full px-4 sm:px-0 pointer-events-none">
-          <div className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl bg-carbon border border-primary/40 shadow-card text-xs text-fg">
+        <div className="fixed bottom-20 md:bottom-4 right-4 z-[45] max-w-sm w-full px-4 sm:px-0 pointer-events-none">
+          <div className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-[14px] bg-carbon border border-primary/40 shadow-card text-xs text-fg">
             <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
             <div className="min-w-0 flex-1">
               <div className="font-semibold truncate">
