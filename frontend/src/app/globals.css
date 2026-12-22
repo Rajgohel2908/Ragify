@@ -129,6 +129,13 @@ button:active:not(:disabled),
   }
 }
 
+/* Circular View Transition spread for theme switching */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
 /* Custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

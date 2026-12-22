@@ -19,6 +19,20 @@ const OPTIONS: { value: ThemePreference; label: string; icon: typeof Sun }[] = [
 export default function ThemeSwitcher({ variant = "compact" }: { variant?: "compact" | "full" }) {
   const { preference, setPreference } = useTheme();
 
+  const handleSelect = (
+    value: ThemePreference,
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    let x = e.clientX;
+    let y = e.clientY;
+    if (x === 0 && y === 0) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      x = rect.left + rect.width / 2;
+      y = rect.top + rect.height / 2;
+    }
+    setPreference(value, { x, y });
+  };
+
   if (variant === "full") {
     return (
       <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-3">
@@ -30,7 +44,7 @@ export default function ThemeSwitcher({ variant = "compact" }: { variant?: "comp
               type="button"
               role="radio"
               aria-checked={active}
-              onClick={() => setPreference(value)}
+              onClick={(e) => handleSelect(value, e)}
               className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
                 active
                   ? "bg-primary/10 border-primary/40 text-primary font-semibold"
@@ -58,7 +72,7 @@ export default function ThemeSwitcher({ variant = "compact" }: { variant?: "comp
             aria-checked={active}
             aria-label={label}
             title={label}
-            onClick={() => setPreference(value)}
+            onClick={(e) => handleSelect(value, e)}
             className={`flex-1 flex items-center justify-center py-1 rounded-md transition-colors cursor-pointer ${
               active ? "bg-primary/15 text-primary" : "text-subtle hover:text-fg"
             }`}

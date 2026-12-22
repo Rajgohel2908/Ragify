@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   DEFAULT_THEME_PREFERENCE,
   THEME_STORAGE_KEY,
@@ -14,12 +15,17 @@ import {
   watchSystemTheme,
 } from "@/lib/theme";
 
+interface ThemeOrigin {
+  x: number;
+  y: number;
+}
+
 interface ThemeContextValue {
   /** What the user picked: light, dark or system. */
   preference: ThemePreference;
   /** The theme actually on screen. */
   resolvedTheme: ResolvedTheme;
-  setPreference: (preference: ThemePreference) => void;
+  setPreference: (preference: ThemePreference, origin?: ThemeOrigin) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
@@ -63,11 +69,58 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [preference]);
 
   const setPreference = useCallback(
-    (next: ThemePreference) => {
-      storeThemePreference(next);
-      sync(next);
+    (next: ThemePreference, origin?: ThemeOrigin) => {
+      const nextResolved = resolveTheme(next);
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const startVT =
+        typeof document !== "undefined"
+          ? (document as Document & {
+              startViewTransition?: (cb: () => void) => { ready: Promise<void> };
+            }).startViewTransition?.bind(document)
+          : undefined;
+
+      if (!origin || !startVT || reducedMotion || nextResolved === resolvedTheme) {
+        storeThemePreference(next);
+        sync(next);
+        return;
+      }
+
+      const { x, y } = origin;
+      const endRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y)
+      );
+
+      const transition = startVT(() => {
+        storeThemePreference(next);
+        flushSync(() => {
+          sync(next);
+        });
+      });
+
+      transition.ready
+        .then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${x}px ${y}px)`,
+                `circle(${endRadius}px at ${x}px ${y}px)`,
+              ],
+            },
+            {
+              duration: 480,
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              pseudoElement: "::view-transition-new(root)",
+            }
+          );
+        })
+        .catch(() => {
+          // Ignore transition abort if user clicks again rapidly
+        });
     },
-    [sync]
+    [sync, resolvedTheme]
   );
 
   return (
