@@ -8,19 +8,25 @@ Endpoints:
 - DELETE /tenants/{tenant_id}
 """
 
+import re
 from datetime import datetime, timedelta
 import secrets
-from typing import Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 import config
-from db import get_db, EmailToken, Membership, Tenant, User, TenantWebhook, set_tenant_context
+from db import (
+    get_db, Assistant, EmailToken, Membership, QualityReport, QueryRecord,
+    Space, Tenant, User, TenantWebhook, set_tenant_context,
+)
 from auth.audit import log_auth_event
 from auth.dependencies import AuthContext, get_current_auth, require_role
 from auth.mailer import get_mailer
+from auth.quotas import get_document_quota_status
 from auth.session import clear_auth_cookies, hash_token, revoke_all_user_sessions
+from generation.llm import apply_llm_config_update, serialize_llm_config, test_llm_connection
 
 router = APIRouter(prefix="/tenants", tags=["tenants"])
 
@@ -28,6 +34,32 @@ router = APIRouter(prefix="/tenants", tags=["tenants"])
 class TenantInviteRequest(BaseModel):
     email: EmailStr
     role: str = "member"
+
+
+class TenantUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    slug: Optional[str] = Field(default=None, min_length=2, max_length=80)
+
+
+class MemberRoleUpdateRequest(BaseModel):
+    role: str
+
+
+class WorkspaceLLMSettingsRequest(BaseModel):
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+    clear_api_key: bool = False
+    allow_diagrams: Optional[bool] = None
+
+
+class LLMTestRequest(BaseModel):
+    provider: str = "gemini"
+    model: Optional[str] = None
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+    use_saved_key: bool = False
 
 
 def _assert_tenant_access(auth: AuthContext, tenant_id: int) -> None:
@@ -292,3 +324,282 @@ def delete_tenant_webhook(
     db.delete(hook)
     db.commit()
     return {"deleted": True, "id": webhook_id}
+
+
+@router.patch("/{tenant_id}")
+def update_tenant(
+    tenant_id: int,
+    req: TenantUpdateRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+
+    if req.name is not None and req.name.strip():
+        tenant.name = req.name.strip()[:100]
+    if req.slug is not None and req.slug.strip():
+        clean_slug = re.sub(r"[^a-z0-9-]+", "-", req.slug.strip().lower()).strip("-")
+        if len(clean_slug) < 2:
+            raise HTTPException(status_code=400, detail="Workspace slug must have at least 2 alphanumeric characters.")
+        conflict = db.query(Tenant).filter(Tenant.slug == clean_slug, Tenant.id != tenant_id).first()
+        if conflict:
+            raise HTTPException(status_code=409, detail="Workspace slug is already in use.")
+        tenant.slug = clean_slug
+
+    db.commit()
+    db.refresh(tenant)
+    return {"id": tenant.id, "name": tenant.name, "slug": tenant.slug, "plan": tenant.plan}
+
+
+@router.get("/{tenant_id}/usage")
+def get_tenant_usage(
+    tenant_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    limits = dict(getattr(tenant, "limits", None) or {})
+
+    doc_quota = get_document_quota_status(db, auth, tenant_id)
+    assistants_count = int(db.query(Assistant).filter(Assistant.tenant_id == tenant_id).count())
+    spaces_count = int(db.query(Space).filter(Space.tenant_id == tenant_id).count())
+    members_count = int(db.query(Membership).filter(Membership.tenant_id == tenant_id).count())
+
+    storage_bytes = 0
+    for (rep,) in db.query(QualityReport.report).filter(QualityReport.tenant_id == tenant_id).all():
+        if isinstance(rep, dict) and rep.get("file_size_bytes"):
+            try:
+                storage_bytes += int(rep["file_size_bytes"])
+            except (TypeError, ValueError):
+                pass
+
+    since_30d = datetime.utcnow() - timedelta(days=30)
+    queries_30d = int(
+        db.query(QueryRecord)
+        .filter(QueryRecord.tenant_id == tenant_id, QueryRecord.created_at >= since_30d)
+        .count()
+    )
+
+    return {
+        "documents": doc_quota,
+        "assistants": {"used": assistants_count, "max": int(limits.get("max_assistants", 5))},
+        "spaces": {"used": spaces_count, "max": int(limits.get("max_spaces", 10))},
+        "members": {"used": members_count, "max": int(limits.get("max_users", 10))},
+        "storage_bytes": storage_bytes,
+        "queries_30d": queries_30d,
+    }
+
+
+@router.get("/{tenant_id}/llm-settings")
+def get_workspace_llm_settings(
+    tenant_id: int,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    settings = dict(getattr(tenant, "settings", None) or {})
+    chat_defaults = settings.get("chat_defaults") if isinstance(settings.get("chat_defaults"), dict) else {}
+    return {
+        "llm": serialize_llm_config(settings, fallback_model=config.GEMINI_MODEL),
+        "allow_diagrams": bool(chat_defaults.get("allow_diagrams", True)),
+    }
+
+
+@router.put("/{tenant_id}/llm-settings")
+def update_workspace_llm_settings(
+    tenant_id: int,
+    req: WorkspaceLLMSettingsRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+
+    cur_settings = dict(getattr(tenant, "settings", None) or {})
+    try:
+        updated_settings = apply_llm_config_update(
+            cur_settings,
+            provider=req.provider,
+            model=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+            clear_api_key=req.clear_api_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    chat_defaults = dict(updated_settings.get("chat_defaults") or {})
+    if req.allow_diagrams is not None:
+        chat_defaults["allow_diagrams"] = bool(req.allow_diagrams)
+    updated_settings["chat_defaults"] = chat_defaults
+    tenant.settings = updated_settings
+    db.commit()
+    db.refresh(tenant)
+
+    return {
+        "llm": serialize_llm_config(updated_settings, fallback_model=config.GEMINI_MODEL),
+        "allow_diagrams": bool(chat_defaults.get("allow_diagrams", True)),
+    }
+
+
+@router.post("/{tenant_id}/llm-settings/test")
+def test_workspace_llm_settings(
+    tenant_id: int,
+    req: LLMTestRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    stored_enc = None
+    if req.use_saved_key:
+        tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+        t_settings = getattr(tenant, "settings", None) or {}
+        stored_enc = (t_settings.get("llm") or {}).get("api_key_encrypted") if isinstance(t_settings, dict) else None
+    try:
+        return test_llm_connection(
+            provider=req.provider,
+            model_name=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+            stored_encrypted_key=stored_enc,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.patch("/{tenant_id}/members/{member_user_id}")
+def update_member_role(
+    tenant_id: int,
+    member_user_id: int,
+    req: MemberRoleUpdateRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    next_role = req.role.strip().lower()
+    if next_role not in ("owner", "admin", "member", "viewer"):
+        raise HTTPException(status_code=400, detail="Invalid role.")
+    if next_role == "owner" and auth.role != "owner":
+        raise HTTPException(status_code=403, detail="Only owners can assign the owner role.")
+
+    m = (
+        db.query(Membership)
+        .filter(Membership.tenant_id == tenant_id, Membership.user_id == member_user_id)
+        .first()
+    )
+    if not m:
+        raise HTTPException(status_code=404, detail="Member not found.")
+    if m.role == "owner" and next_role != "owner":
+        if auth.role != "owner":
+            raise HTTPException(status_code=403, detail="Only owners can change another owner's role.")
+        owner_count = db.query(Membership).filter(Membership.tenant_id == tenant_id, Membership.role == "owner").count()
+        if owner_count <= 1:
+            raise HTTPException(status_code=400, detail="Workspace must retain at least one owner.")
+
+    m.role = next_role
+    db.commit()
+    return {"user_id": member_user_id, "role": m.role}
+
+
+@router.delete("/{tenant_id}/members/{member_user_id}")
+def remove_member(
+    tenant_id: int,
+    member_user_id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    if auth.user and member_user_id == auth.user.id:
+        raise HTTPException(status_code=400, detail="You cannot remove yourself from the workspace.")
+
+    m = (
+        db.query(Membership)
+        .filter(Membership.tenant_id == tenant_id, Membership.user_id == member_user_id)
+        .first()
+    )
+    if not m:
+        raise HTTPException(status_code=404, detail="Member not found.")
+    if m.role == "owner":
+        if auth.role != "owner":
+            raise HTTPException(status_code=403, detail="Only owners can remove another owner.")
+        owner_count = db.query(Membership).filter(Membership.tenant_id == tenant_id, Membership.role == "owner").count()
+        if owner_count <= 1:
+            raise HTTPException(status_code=400, detail="Workspace must retain at least one owner.")
+
+    db.delete(m)
+    db.commit()
+    return {"removed": True, "user_id": member_user_id}
+
+
+@router.delete("/{tenant_id}/invites/{invite_id}")
+def revoke_tenant_invite(
+    tenant_id: int,
+    invite_id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    inv = (
+        db.query(EmailToken)
+        .filter(EmailToken.id == invite_id, EmailToken.tenant_id == tenant_id, EmailToken.purpose == "invite")
+        .first()
+    )
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invitation not found.")
+    db.delete(inv)
+    db.commit()
+    return {"revoked": True, "id": invite_id}
+
+
+@router.post("/{tenant_id}/invites/{invite_id}/resend")
+def resend_tenant_invite(
+    tenant_id: int,
+    invite_id: int,
+    auth: AuthContext = Depends(require_role(["owner", "admin"])),
+    db: Session = Depends(get_db),
+):
+    _assert_tenant_access(auth, tenant_id)
+    set_tenant_context(db, tenant_id)
+    inv = (
+        db.query(EmailToken)
+        .filter(
+            EmailToken.id == invite_id,
+            EmailToken.tenant_id == tenant_id,
+            EmailToken.purpose == "invite",
+            EmailToken.used_at.is_(None),
+        )
+        .first()
+    )
+    if not inv:
+        raise HTTPException(status_code=404, detail="Pending invitation not found.")
+
+    raw_token = secrets.token_urlsafe(32)
+    inv.token_hash = hash_token(raw_token)
+    inv.expires_at = datetime.utcnow() + timedelta(days=7)
+    db.commit()
+
+    try:
+        mailer = get_mailer()
+        invite_url = f"{config.FRONTEND_ORIGIN.rstrip('/')}/accept-invite?token={raw_token}"
+        mailer.send_invite_email(
+            to_email=inv.email,
+            invite_url=invite_url,
+            workspace_name=auth.tenant.name if auth.tenant else "Workspace",
+            inviter_name=auth.user.display_name or auth.user.email if auth.user else "Workspace Admin",
+        )
+    except Exception:
+        pass
+    return {"resent": True, "id": inv.id, "expires_at": inv.expires_at.isoformat()}

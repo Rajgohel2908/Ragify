@@ -583,17 +583,82 @@ def _build_provider_client(
     return GeminiLLMClient(api_key=api_key, model_name=model_name)
 
 
-def build_assistant_llm_client(assistant) -> Optional[LLMClient]:
-    """Build a per-assistant LLMClient when custom provider/credentials are configured."""
-    if assistant is None:
-        return None
-    utc = getattr(assistant, "user_token_config", None) or {}
-    llm_cfg = utc.get("llm") if isinstance(utc, dict) else None
+def serialize_llm_config(container: Optional[Dict[str, Any]], fallback_model: Optional[str] = None) -> Dict[str, Any]:
+    """Serialize encrypted LLM settings safely without ever leaking raw API keys."""
+    cfg_root = container if isinstance(container, dict) else {}
+    llm = cfg_root.get("llm") if isinstance(cfg_root.get("llm"), dict) else {}
+    provider = (llm.get("provider") or "gemini").strip().lower()
+    model = (llm.get("model") or fallback_model or "").strip()
+    has_key = bool(llm.get("api_key_encrypted"))
+    return {
+        "provider": provider,
+        "model": model,
+        "base_url": llm.get("base_url") or "",
+        "has_api_key": has_key,
+        "api_key_hint": llm.get("api_key_hint") or "",
+    }
+
+
+def apply_llm_config_update(
+    existing_container: Optional[Dict[str, Any]],
+    *,
+    provider: Optional[str] = None,
+    model: Optional[str] = None,
+    api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
+    clear_api_key: bool = False,
+) -> Dict[str, Any]:
+    """Validate and store encrypted LLM provider/model/key settings inside a JSONB container."""
+    root = dict(existing_container or {})
+    prev_llm = dict(root.get("llm") or {}) if isinstance(root.get("llm"), dict) else {}
+    eff_provider = (provider if provider is not None else prev_llm.get("provider") or "gemini").strip().lower()
+    if eff_provider not in ("gemini", "openai", "anthropic", "ollama"):
+        raise ValueError(f"Unsupported LLM provider '{eff_provider}'.")
+
+    eff_base_url = (base_url if base_url is not None else prev_llm.get("base_url") or "").strip()
+    eff_model = (model if model is not None else prev_llm.get("model") or "").strip()
+    enc_key = prev_llm.get("api_key_encrypted")
+    hint = prev_llm.get("api_key_hint")
+
+    if clear_api_key:
+        enc_key = None
+        hint = None
+    elif api_key and api_key.strip():
+        from auth.mfa import encrypt_mfa_secret
+        raw = api_key.strip()
+        enc_key = encrypt_mfa_secret(raw)
+        hint = f"••••{raw[-4:]}" if len(raw) >= 4 else "Saved"
+
+    if eff_provider in ("openai", "anthropic") and not enc_key:
+        raise ValueError(f"An API key is required when using provider '{eff_provider}'.")
+    if eff_provider == "ollama" and not eff_base_url:
+        raise ValueError("Base URL is required when using provider 'ollama'.")
+
+    new_llm: Dict[str, Any] = {"provider": eff_provider}
+    if eff_model:
+        new_llm["model"] = eff_model
+    if eff_base_url:
+        new_llm["base_url"] = eff_base_url
+    if enc_key:
+        new_llm["api_key_encrypted"] = enc_key
+        new_llm["api_key_hint"] = hint
+
+    root["llm"] = new_llm
+    return root
+
+
+def build_llm_client_from_config(
+    llm_cfg: Optional[Dict[str, Any]],
+    override_model: Optional[str] = None,
+) -> Optional[LLMClient]:
+    """Build an LLMClient from an encrypted `llm` config dict, or return None to use platform defaults."""
     if not isinstance(llm_cfg, dict) or not llm_cfg:
         return None
 
     provider = (llm_cfg.get("provider") or "").strip().lower()
     base_url = (llm_cfg.get("base_url") or "").strip() or None
+    cfg_model = (llm_cfg.get("model") or "").strip() or None
+    target_model = (override_model or cfg_model or "").strip() or None
     encrypted_key = (llm_cfg.get("api_key_encrypted") or "").strip()
 
     api_key: Optional[str] = None
@@ -602,21 +667,129 @@ def build_assistant_llm_client(assistant) -> Optional[LLMClient]:
             from auth.mfa import decrypt_mfa_secret
             api_key = decrypt_mfa_secret(encrypted_key)
         except Exception as exc:
-            raise LLMError(f"Failed to decrypt assistant LLM API key: {exc}")
+            raise LLMError(f"Failed to decrypt LLM API key: {exc}")
 
-    if not provider and not api_key and not base_url:
+    if not provider and not api_key and not base_url and not cfg_model:
         return None
 
-    target_provider = provider or infer_provider_from_model(getattr(assistant, "model", None))
-    if target_provider == "gemini" and not api_key:
-        return None  # Use platform Gemini client/settings
+    target_provider = provider or infer_provider_from_model(target_model)
+    if target_provider == "gemini" and not api_key and not cfg_model:
+        return None
 
     return _build_provider_client(
         target_provider,
-        model_name=getattr(assistant, "model", None),
+        model_name=target_model,
         api_key=api_key,
         base_url=base_url,
     )
+
+
+def build_assistant_llm_client(assistant) -> Optional[LLMClient]:
+    """Build a per-assistant LLMClient when custom provider/credentials are configured."""
+    if assistant is None:
+        return None
+    utc = getattr(assistant, "user_token_config", None) or {}
+    llm_cfg = utc.get("llm") if isinstance(utc, dict) else None
+    return build_llm_client_from_config(llm_cfg, override_model=getattr(assistant, "model", None))
+
+
+def resolve_workspace_chat_llm(
+    user=None,
+    tenant=None,
+    assistant=None,
+) -> tuple[Optional[LLMClient], Optional[str], Dict[str, str]]:
+    """
+    Resolve effective LLM client, model name, and provenance metadata for Workspace Chat.
+    Precedence: Assistant BYO LLM -> Personal User BYO LLM -> Workspace Default LLM -> Platform Default.
+    """
+    if assistant is not None:
+        asst_model = getattr(assistant, "model", None) or config.GEMINI_MODEL
+        asst_client = build_assistant_llm_client(assistant)
+        asst_utc = getattr(assistant, "user_token_config", None) or {}
+        asst_llm = asst_utc.get("llm") if isinstance(asst_utc, dict) else {}
+        asst_prov = (asst_llm.get("provider") or infer_provider_from_model(asst_model)).lower()
+        return asst_client, asst_model, {
+            "source": "assistant",
+            "provider": asst_prov,
+            "model": asst_model,
+        }
+
+    user_prefs = getattr(user, "preferences", None) or {}
+    user_llm = user_prefs.get("llm") if isinstance(user_prefs, dict) else None
+    if isinstance(user_llm, dict) and (user_llm.get("api_key_encrypted") or user_llm.get("base_url") or (user_llm.get("provider") and user_llm.get("provider") != "gemini") or user_llm.get("model")):
+        u_client = build_llm_client_from_config(user_llm)
+        u_model = (user_llm.get("model") or config.GEMINI_MODEL).strip()
+        u_prov = (user_llm.get("provider") or infer_provider_from_model(u_model)).lower()
+        if u_client is not None or user_llm.get("model"):
+            return u_client, u_model, {
+                "source": "personal",
+                "provider": u_prov,
+                "model": u_model,
+            }
+
+    t_settings = getattr(tenant, "settings", None) or {}
+    t_llm = t_settings.get("llm") if isinstance(t_settings, dict) else None
+    if isinstance(t_llm, dict) and (t_llm.get("api_key_encrypted") or t_llm.get("base_url") or (t_llm.get("provider") and t_llm.get("provider") != "gemini") or t_llm.get("model")):
+        w_client = build_llm_client_from_config(t_llm)
+        w_model = (t_llm.get("model") or config.GEMINI_MODEL).strip()
+        w_prov = (t_llm.get("provider") or infer_provider_from_model(w_model)).lower()
+        if w_client is not None or t_llm.get("model"):
+            return w_client, w_model, {
+                "source": "workspace",
+                "provider": w_prov,
+                "model": w_model,
+            }
+
+    plat_prov = (getattr(config, "LLM_PROVIDER", "gemini") or "gemini").strip().lower()
+    plat_model = (getattr(config, "GEMINI_MODEL", "gemini-3.5-flash-lite") or "gemini-3.5-flash-lite").strip()
+    return None, None, {"source": "platform", "provider": plat_prov, "model": plat_model}
+
+
+def test_llm_connection(
+    *,
+    provider: str,
+    model_name: Optional[str] = None,
+    api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
+    stored_encrypted_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run a tiny low-token health check against the configured LLM credentials."""
+    eff_provider = (provider or "gemini").strip().lower()
+    if eff_provider not in ("gemini", "openai", "anthropic", "ollama"):
+        raise ValueError(f"Unsupported LLM provider '{eff_provider}'.")
+
+    eff_key = (api_key or "").strip() or None
+    if not eff_key and stored_encrypted_key:
+        from auth.mfa import decrypt_mfa_secret
+        eff_key = decrypt_mfa_secret(stored_encrypted_key)
+
+    eff_base = (base_url or "").strip() or None
+    eff_model = (model_name or "").strip() or None
+    if eff_provider in ("openai", "anthropic") and not eff_key:
+        raise ValueError(f"API key is required for '{eff_provider}'.")
+    if eff_provider == "ollama" and not eff_base:
+        raise ValueError("Base URL is required for 'ollama'.")
+    if eff_provider == "gemini" and not eff_key:
+        eff_key = getattr(config, "GEMINI_API_KEY", None) or None
+        if not eff_key:
+            raise ValueError("GEMINI_API_KEY is not configured.")
+
+    client = _build_provider_client(
+        eff_provider,
+        model_name=eff_model,
+        api_key=eff_key,
+        base_url=eff_base,
+    )
+    t0 = time.perf_counter()
+    reply = client.generate("Reply with exactly: OK")
+    latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+    return {
+        "ok": True,
+        "provider": eff_provider,
+        "model": getattr(client, "model_name", eff_model) or eff_model or "",
+        "latency_ms": latency_ms,
+        "reply_preview": (reply or "").strip()[:80],
+    }
 
 
 def load_platform_llm_settings(db) -> None:

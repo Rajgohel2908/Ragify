@@ -6,6 +6,10 @@ export interface AuthUser {
   email_verified?: boolean;
   mfa_enabled?: boolean;
   created_at?: string;
+  chat_preferences?: {
+    response_style?: string;
+    auto_expand_citations?: boolean;
+  };
 }
 
 export interface AuthTenant {
@@ -123,18 +127,34 @@ export async function authFetch(
   });
 }
 
-export async function getMe(): Promise<AuthMeResponse | null> {
+export interface GetMeResult {
+  user: AuthMeResponse | null;
+  unauthorized: boolean;
+  transientError: boolean;
+}
+
+export async function getMeWithStatus(): Promise<GetMeResult> {
   try {
     const res = await authFetch("/api/v1/auth/me", { method: "GET" });
-    if (!res.ok) return null;
+    if (res.status === 401 || res.status === 403) {
+      return { user: null, unauthorized: true, transientError: false };
+    }
+    if (!res.ok) {
+      return { user: null, unauthorized: false, transientError: true };
+    }
     const data: AuthMeResponse = await res.json();
     if (data.csrf_token) {
       setCsrfToken(data.csrf_token);
     }
-    return data;
+    return { user: data, unauthorized: false, transientError: false };
   } catch {
-    return null;
+    return { user: null, unauthorized: false, transientError: true };
   }
+}
+
+export async function getMe(): Promise<AuthMeResponse | null> {
+  const res = await getMeWithStatus();
+  return res.user;
 }
 
 export async function logout(): Promise<void> {

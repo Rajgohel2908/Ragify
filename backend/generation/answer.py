@@ -210,6 +210,7 @@ def build_rag_prompt(
     history: Optional[List[Dict[str, Any]]] = None,
     structured_json: bool = False,
     strict_weak_evidence: bool = False,
+    allow_diagrams: bool = True,
 ) -> str:
     """
     Construct a hardened RAG prompt with explicit instruction hierarchy, XML chunk escaping,
@@ -349,7 +350,8 @@ def build_rag_prompt(
     )
 
     wants_diagram = bool(
-        re.search(
+        allow_diagrams
+        and re.search(
             r"\b(?:diagram|diagrams|flowchart|flow\s*chart|visual|visualize|chart|blueprint|architecture)\b",
             question or "",
             re.IGNORECASE,
@@ -389,11 +391,16 @@ def build_rag_prompt(
             "Do NOT put unverified facts in `answer_segments`. Put anything missing from `<chunk>` context into `unanswered_parts`."
         )
     else:
+        diagram_prose = (
+            "If the user asks for a diagram, flowchart, hierarchy, or visual explanation, include a valid Mermaid diagram in a ```mermaid fenced code block "
+            "(using flowchart TD, classDiagram, or sequenceDiagram with short, clean node labels) grounded strictly in the retrieved facts, followed by cited bullet points."
+            if allow_diagrams
+            else "Use clear text, bold key terms, and bullet points (do NOT include diagrams)."
+        )
         rule_7_formatting = (
             "7. FORMATTING & DIAGRAMS: Start directly with the answer—do NOT begin with greetings or filler phrases like 'Hello!', 'Hi!', or 'I'd be happy to help'. "
             "Structure your answer cleanly with short paragraphs, bold key terms, and bullet points so it is easy to read. "
-            "If the user asks for a diagram, flowchart, hierarchy, or visual explanation, include a valid Mermaid diagram in a ```mermaid fenced code block "
-            "(using flowchart TD, classDiagram, or sequenceDiagram with short, clean node labels) grounded strictly in the retrieved facts, followed by cited bullet points."
+            f"{diagram_prose}"
         )
         output_section = "ANSWER:"
 
@@ -534,6 +541,7 @@ def execute_query(
     nli_model: Optional[Any] = None,
     router_config: Optional[Any] = None,
     infra_config: Optional[Any] = None,
+    allow_diagrams: bool = True,
 ) -> Dict[str, Any]:
     """
     Execute full RAG pipeline or structured computed path for a user question:
@@ -1749,6 +1757,7 @@ def execute_query(
         history=history,
         structured_json=use_structured_json,
         strict_weak_evidence=(gate_decision_label == "weak_evidence"),
+        allow_diagrams=allow_diagrams,
     )
 
     # 4. Generate answer with LLM + H5 Layered Verification & 1-shot Regeneration
@@ -2277,6 +2286,7 @@ def execute_query_stream(
     gate_config: Optional[GateConfig] = None,
     reranker: Optional[Any] = None,
     context_config: Optional[Any] = None,
+    allow_diagrams: bool = True,
 ) -> Iterator[Dict[str, Any]]:
     """
     Stream RAG tokens via llm.generate_stream() for SSE endpoints.
@@ -2405,6 +2415,7 @@ def execute_query_stream(
         history=history,
         structured_json=False,
         strict_weak_evidence=(evidence.get("decision") == "weak_evidence"),
+        allow_diagrams=allow_diagrams,
     )
 
     t_gen_start = time.perf_counter()

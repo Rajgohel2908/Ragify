@@ -30,6 +30,7 @@ from auth.mailer import get_mailer
 from auth.mfa import decrypt_mfa_secret, encrypt_mfa_secret, generate_recovery_codes, generate_totp_setup, verify_totp
 from auth.password import hash_password, validate_password_strength, verify_dummy, verify_password
 from auth.session import clear_auth_cookies, create_session, hash_token, revoke_all_user_sessions, revoke_session, set_auth_cookies
+from generation.llm import apply_llm_config_update, serialize_llm_config, test_llm_connection
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -151,6 +152,12 @@ def signup(
         slug=slug,
         plan="free",
         status="active",
+        limits={
+            "max_documents": config.MAX_DOCUMENTS_DEFAULT,
+            "max_assistants": 5,
+            "max_spaces": 10,
+            "max_users": 10,
+        },
     )
     db.add(tenant)
     db.flush()
@@ -513,6 +520,11 @@ def me(
             "email_verified": auth.user.email_verified_at is not None,
             "mfa_enabled": mfa_record is not None,
             "created_at": auth.user.created_at.isoformat(),
+            "chat_preferences": (
+                auth.user.preferences.get("chat_preferences", {})
+                if isinstance(getattr(auth.user, "preferences", None), dict)
+                else {}
+            ),
         },
         "tenant": {
             "id": auth.tenant.id,
@@ -939,6 +951,128 @@ def mfa_disable(
     db.commit()
 
     return {"status": "success", "message": "MFA disabled successfully."}
+
+
+class ProfileUpdateRequest(BaseModel):
+    display_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    chat_preferences: Optional[Dict[str, Any]] = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class PersonalLLMSettingsRequest(BaseModel):
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+    clear_api_key: bool = False
+
+
+class PersonalLLMTestRequest(BaseModel):
+    provider: str = "gemini"
+    model: Optional[str] = None
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+    use_saved_key: bool = False
+
+
+@router.patch("/me")
+def update_profile(
+    req: ProfileUpdateRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    if req.display_name is not None and req.display_name.strip():
+        auth.user.display_name = req.display_name.strip()[:100]
+    if req.chat_preferences is not None:
+        prefs = dict(getattr(auth.user, "preferences", None) or {})
+        prefs["chat_preferences"] = {
+            "response_style": req.chat_preferences.get("response_style", "balanced"),
+            "auto_expand_citations": bool(req.chat_preferences.get("auto_expand_citations", False)),
+        }
+        auth.user.preferences = prefs
+    db.commit()
+    db.refresh(auth.user)
+    return {
+        "display_name": auth.user.display_name,
+        "chat_preferences": (
+            auth.user.preferences.get("chat_preferences", {})
+            if isinstance(getattr(auth.user, "preferences", None), dict)
+            else {}
+        ),
+    }
+
+
+@router.post("/change-password")
+def change_password(
+    req: ChangePasswordRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    is_valid, _ = verify_password(req.current_password, auth.user.password_hash)
+    if not is_valid:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect.")
+    pwd_err = validate_password_strength(req.new_password, email=auth.user.email)
+    if pwd_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=pwd_err)
+    auth.user.password_hash = hash_password(req.new_password)
+    log_auth_event(db=db, event="password_changed", user_id=auth.user.id, tenant_id=auth.tenant.id if auth.tenant else None)
+    db.commit()
+    return {"status": "success", "message": "Password updated successfully."}
+
+
+@router.get("/me/llm-settings")
+def get_personal_llm_settings(auth: AuthContext = Depends(get_current_auth)):
+    prefs = getattr(auth.user, "preferences", None) or {}
+    return {"llm": serialize_llm_config(prefs if isinstance(prefs, dict) else {}, fallback_model=config.GEMINI_MODEL)}
+
+
+@router.put("/me/llm-settings")
+def update_personal_llm_settings(
+    req: PersonalLLMSettingsRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cur_prefs = dict(getattr(auth.user, "preferences", None) or {})
+    try:
+        updated_prefs = apply_llm_config_update(
+            cur_prefs,
+            provider=req.provider,
+            model=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+            clear_api_key=req.clear_api_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    auth.user.preferences = updated_prefs
+    db.commit()
+    db.refresh(auth.user)
+    return {"llm": serialize_llm_config(updated_prefs, fallback_model=config.GEMINI_MODEL)}
+
+
+@router.post("/me/llm-settings/test")
+def test_personal_llm_settings(
+    req: PersonalLLMTestRequest,
+    auth: AuthContext = Depends(get_current_auth),
+):
+    stored_enc = None
+    if req.use_saved_key:
+        prefs = getattr(auth.user, "preferences", None) or {}
+        stored_enc = (prefs.get("llm") or {}).get("api_key_encrypted") if isinstance(prefs, dict) else None
+    try:
+        return test_llm_connection(
+            provider=req.provider,
+            model_name=req.model,
+            api_key=req.api_key,
+            base_url=req.base_url,
+            stored_encrypted_key=stored_enc,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ── Canonical /auth Alias Router ──────────────────────────────────────────────

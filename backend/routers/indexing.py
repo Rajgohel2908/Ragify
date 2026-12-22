@@ -462,55 +462,60 @@ def _resolve_pending_pdf_ocr(
                 if not still_running:
                     raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
 
-                doc = db.query(Document).filter(Document.id == doc_id).first()
-                if not doc or doc.modality != "ocr_pending":
-                    continue
-
-                p_num = int(page_no or 1)
+                doc = None
                 try:
-                    ocr_res = ocr_pdf_page(fitz_doc, p_num, seen_page_ocr=seen_page_ocr)
-                    ocr_text = (ocr_res.get("text") or "").replace("\x00", "").strip()
-                    existing_text = (doc.content or "").replace("\x00", "").strip()
-                    combined = f"{existing_text}\n{ocr_text}".strip() if existing_text and ocr_text else (ocr_text or existing_text)
+                    doc = db.query(Document).filter(Document.id == doc_id).first()
+                    if not doc or doc.modality != "ocr_pending":
+                        continue
 
-                    doc.content = combined
-                    doc.content_hash = compute_content_hash(combined)
-                    doc.word_count = len(combined.split())
-                    doc.modality = ocr_res.get("modality", "ocr")
-                    doc.extraction_confidence = ocr_res.get("confidence")
-                    doc.quality = safe_json(run_all_checks(combined))
-                    doc.metadata_ = {}
-                    db.commit()
-                    logger.info(
-                        "Deferred PDF OCR page completed (run_id=%s, doc_id=%s, page=%d, chars=%d, modality=%s)",
-                        run_id, doc_id, p_num, len(combined), doc.modality,
-                    )
-                except (GeminiOCRError, TesseractUnavailableError) as exc:
-                    db.rollback()
-                    doc = db.query(Document).filter(Document.id == doc_id).first()
-                    if doc:
-                        doc.modality = "ocr_failed"
-                        doc.status = "quarantined"
-                        doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": str(exc)})
+                    p_num = int(page_no or 1)
+                    try:
+                        ocr_res = ocr_pdf_page(fitz_doc, p_num, seen_page_ocr=seen_page_ocr)
+                        ocr_text = (ocr_res.get("text") or "").replace("\x00", "").strip()
+                        existing_text = (doc.content or "").replace("\x00", "").strip()
+                        combined = f"{existing_text}\n{ocr_text}".strip() if existing_text and ocr_text else (ocr_text or existing_text)
+
+                        doc.content = combined
+                        doc.content_hash = compute_content_hash(combined)
+                        doc.word_count = len(combined.split())
+                        doc.modality = ocr_res.get("modality", "ocr")
+                        doc.extraction_confidence = ocr_res.get("confidence")
+                        doc.quality = safe_json(run_all_checks(combined))
+                        doc.metadata_ = {}
                         db.commit()
-                    logger.warning(
-                        "Deferred PDF OCR page failed (run_id=%s, doc_id=%s, page=%d): %s",
-                        run_id, doc_id, p_num, str(exc),
-                    )
-                except Exception as exc:
-                    db.rollback()
-                    doc = db.query(Document).filter(Document.id == doc_id).first()
-                    if doc:
-                        doc.modality = "ocr_failed"
-                        doc.status = "quarantined"
-                        doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": f"OCR failed ({type(exc).__name__})."})
-                        db.commit()
-                    logger.warning(
-                        "Deferred PDF OCR page error (run_id=%s, doc_id=%s, page=%d): %s",
-                        run_id, doc_id, p_num, type(exc).__name__,
-                    )
+                        logger.info(
+                            "Deferred PDF OCR page completed (run_id=%s, doc_id=%s, page=%d, chars=%d, modality=%s)",
+                            run_id, doc_id, p_num, len(combined), doc.modality,
+                        )
+                    except (GeminiOCRError, TesseractUnavailableError) as exc:
+                        db.rollback()
+                        doc = db.query(Document).filter(Document.id == doc_id).first()
+                        if doc:
+                            doc.modality = "ocr_failed"
+                            doc.status = "quarantined"
+                            doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": str(exc)})
+                            db.commit()
+                        logger.warning(
+                            "Deferred PDF OCR page failed (run_id=%s, doc_id=%s, page=%d): %s",
+                            run_id, doc_id, p_num, str(exc),
+                        )
+                    except Exception as exc:
+                        db.rollback()
+                        doc = db.query(Document).filter(Document.id == doc_id).first()
+                        if doc:
+                            doc.modality = "ocr_failed"
+                            doc.status = "quarantined"
+                            doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": f"OCR failed ({type(exc).__name__})."})
+                            db.commit()
+                        logger.warning(
+                            "Deferred PDF OCR page error (run_id=%s, doc_id=%s, page=%d): %s",
+                            run_id, doc_id, p_num, type(exc).__name__,
+                        )
                 finally:
-                    db.expunge_all()
+                    if doc is not None:
+                        from sqlalchemy import inspect as sa_inspect
+                        if sa_inspect(doc).session is not None:
+                            db.expunge(doc)
                     fitz.TOOLS.store_shrink(100)
                     _trim_memory()
         finally:
@@ -684,8 +689,9 @@ def perform_indexing(
             run_row = db.query(IndexRun).filter(IndexRun.id == run_id).first()
             if run_row is not None:
                 run_row.embed_model = eff_embed_model
-            if source is not None and not getattr(source, "active_embed_model", None):
-                source.active_embed_model = eff_embed_model
+            source_row = db.query(Source).filter(Source.id == source_id).first()
+            if source_row is not None and not getattr(source_row, "active_embed_model", None):
+                source_row.active_embed_model = eff_embed_model
             db.commit()
 
         _log_memory("before_load_embedder", run_id=run_id, source_id=source_id)
@@ -852,13 +858,9 @@ def perform_indexing(
                 raise RuntimeError("OCR extraction failed for all pages; no indexable text was produced.")
             raise RuntimeError("No extractable text or active content was found to index.")
 
-        # 4. Mark the run completed (compare-and-set)
+        # 4. Invalidate caches before flipping status to 'completed' so immediate readers never see stale caches
         if datetime.utcnow() - started > MAX_RUN_DURATION:
             raise IndexRunNoLongerActive(RUN_TOO_LONG_ERROR)
-        if not _transition_run(db, run_id, status="completed",
-                               chunk_count=total_chunks, finished_at=datetime.utcnow()):
-            raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
-        db.commit()
         from generation.cache import invalidate_semantic_cache
         from retrieval.lexical import get_lexical_retriever
         invalidate_semantic_cache(db, tenant_id=t_id, source_id=source_id)
@@ -869,11 +871,15 @@ def perform_indexing(
                 lex.invalidate_runs(all_src_runs or [run_id])
         except Exception:
             pass
+        _log_memory("worker_complete", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks, batch=batch_num)
+        if not _transition_run(db, run_id, status="completed",
+                               chunk_count=total_chunks, finished_at=datetime.utcnow()):
+            raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
+        db.commit()
         logger.info(
             "Index run status transition (run_id=%s, source_id=%s, status=running->completed, chunk_count=%d)",
             run_id, source_id, total_chunks,
         )
-        _log_memory("worker_complete", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks, batch=batch_num)
         completed_run = db.query(IndexRun).filter(IndexRun.id == run_id).first()
         return completed_run
 
@@ -1124,6 +1130,37 @@ def create_index_run(
         db.commit()
         raise
     return _serialize_run(run)
+
+
+@router.get("/index-runs", summary="List workspace index runs (optionally filtered by status)")
+def list_workspace_index_runs(
+    status: Optional[str] = Query(None),
+    limit: int = Query(25, ge=1, le=100),
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    """Return recent index runs for the active workspace, including source names."""
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    q = (
+        db.query(IndexRun, Source.name)
+        .outerjoin(Source, Source.id == IndexRun.source_id)
+        .filter(IndexRun.tenant_id == tenant_id)
+    )
+    if status:
+        q = q.filter(IndexRun.status == status.strip().lower())
+    rows = q.order_by(IndexRun.id.desc()).limit(limit).all()
+
+    out = []
+    for run, source_name in rows:
+        if run.status == "running":
+            _reap_if_orphaned_by_restart(db, run)
+            if status and run.status != status.strip().lower():
+                continue
+        payload = _serialize_run(run)
+        payload["source_name"] = source_name or f"Source #{run.source_id}"
+        out.append(payload)
+    return out
 
 
 @router.get("/index-runs/{index_run_id}", summary="Get status and progress for an index run")

@@ -34,9 +34,11 @@ import {
 } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
 import { usePopup } from "@/components/PopupProvider";
+import { useIndexing } from "@/components/IndexingProvider";
 
 export default function SourceDetailPage({ params }: { params?: { id: string } }) {
   const { notify } = usePopup();
+  const { activeSourceIds, trackRuns, subscribeRunComplete } = useIndexing();
   const routeParams = useParams();
   const idStr =
     params?.id ||
@@ -92,6 +94,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
   const [chunkStrategy, setChunkStrategy] = useState<"paragraph" | "fixed">("paragraph");
   const [isIndexing, setIsIndexing] = useState<boolean>(false);
   const [indexingStep, setIndexingStep] = useState<number>(0);
+  const indexingBusy = isIndexing || activeSourceIds.includes(sourceId);
   const mountedRef = useRef<boolean>(true);
 
   useEffect(() => {
@@ -217,8 +220,11 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
 
   useEffect(() => {
     loadSourceData();
+    return subscribeRunComplete(() => {
+      loadSourceData();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceId]);
+  }, [sourceId, subscribeRunComplete]);
 
   useEffect(() => {
     if (tab === "versions") {
@@ -335,11 +341,9 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
 
   async function handleStartIndex() {
     setIsIndexing(true);
-    setIndexingStep(0);
-    const t1 = setTimeout(() => setIndexingStep((s) => Math.max(s, 1)), 400);
-
+    setIndexingStep(1);
     try {
-      let currentRun = await api.startIndexRun(sourceId, {
+      const currentRun = await api.startIndexRun(sourceId, {
         version: currentVersion,
         chunk_size: chunkSizeInput,
         chunk_overlap: chunkOverlapInput,
@@ -349,56 +353,19 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
       const initialRuns = await api.getIndexRuns(sourceId).catch(() => []);
       if (initialRuns.length > 0) setIndexRuns(initialRuns);
 
-      if (currentRun && currentRun.status === "running") {
-        setIndexingStep(1);
-        const maxPolls = 800; // up to ~20 min at 1.5s interval
-        let transientFailures = 0;
-        for (let i = 0; i < maxPolls; i++) {
-          await new Promise((r) => setTimeout(r, 1500));
-          if (!mountedRef.current) return;
-          try {
-            currentRun = await api.getIndexRun(currentRun.id);
-            transientFailures = 0;
-          } catch (pollErr: any) {
-            const msg = String(pollErr?.message || "");
-            const isTransient = /\(50[234]\)|Failed to fetch|NetworkError/i.test(msg);
-            transientFailures += 1;
-            if (isTransient && transientFailures < 5) {
-              continue;
-            }
-            throw pollErr;
-          }
-          if (!mountedRef.current) return;
-          setIndexRuns((prev) =>
-            prev.some((r) => r.id === currentRun.id)
-              ? prev.map((r) => (r.id === currentRun.id ? currentRun : r))
-              : [currentRun, ...prev]
-          );
-          if ((currentRun.chunk_count ?? 0) > 0) {
-            setIndexingStep(2);
-          }
-          if (currentRun.status === "completed" || currentRun.status === "failed") {
-            break;
-          }
-        }
-      }
-
-      clearTimeout(t1);
-      setIndexingStep(2);
-
-      const irList = await api.getIndexRuns(sourceId);
-      setIndexRuns(irList);
-
-      if (currentRun?.status === "completed") {
-        if (irList.length > 0) loadChunks(currentRun.id || irList[0].id);
-        notify(`Indexing completed: ${currentRun.chunk_count ?? 0} chunks created.`, "success");
-      } else if (currentRun?.status === "failed") {
-        notify(currentRun.error || "Indexing failed.", "error");
-      } else {
-        notify("Indexing is still running in the background. Refresh to check progress.", "info");
+      trackRuns([
+        {
+          id: currentRun.id,
+          sourceId,
+          sourceName: source?.name || `Source #${sourceId}`,
+          chunkCount: currentRun.chunk_count,
+          status: currentRun.status,
+        },
+      ]);
+      if (currentRun.status === "completed") {
+        await loadSourceData();
       }
     } catch (err: any) {
-      clearTimeout(t1);
       api.getIndexRuns(sourceId).then(setIndexRuns).catch(() => {});
       notify(err.message || "Failed to trigger indexing run.", "error");
     } finally {
@@ -533,17 +500,42 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                 Vector Index
               </span>
               <span className="mt-1">
-                {indexRuns.length > 0 ? (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald/10 border border-emerald/30 text-emerald text-xs font-mono">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald" />
-                    Indexed
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber/10 border border-amber/30 text-amber text-xs font-mono">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber animate-pulse" />
-                    Unindexed
-                  </span>
-                )}
+                {(() => {
+                  const completedRun = indexRuns.find(
+                    (r: any) => r.status === "completed" && (r.chunk_count ?? 0) > 0
+                  );
+                  const latestRun = indexRuns[0] as any;
+                  if (completedRun || source?.is_indexed) {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald/10 border border-emerald/30 text-emerald text-xs font-mono">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald" />
+                        Indexed
+                      </span>
+                    );
+                  }
+                  if (latestRun?.status === "running") {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-primary/10 border border-primary/30 text-primary text-xs font-mono">
+                        <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                        Indexing
+                      </span>
+                    );
+                  }
+                  if (latestRun?.status === "failed") {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-crimson/10 border border-crimson/30 text-crimson text-xs font-mono">
+                        <span className="w-1.5 h-1.5 rounded-full bg-crimson" />
+                        Failed
+                      </span>
+                    );
+                  }
+                  return (
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber/10 border border-amber/30 text-amber text-xs font-mono">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber animate-pulse" />
+                      Unindexed
+                    </span>
+                  );
+                })()}
               </span>
             </div>
 
@@ -552,7 +544,12 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                 Total Chunks
               </span>
               <span className="font-heading font-semibold text-lg text-fg mt-0.5 font-mono">
-                {indexRuns[0]?.chunks_created ?? 0}
+                {(() => {
+                  const completedRun = indexRuns.find(
+                    (r: any) => r.status === "completed" && (r.chunk_count ?? 0) > 0
+                  ) as any;
+                  return completedRun?.chunk_count ?? source?.chunks_count ?? 0;
+                })()}
               </span>
             </div>
           </>
@@ -1102,10 +1099,10 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
 
                 <button
                   onClick={handleStartIndex}
-                  disabled={isIndexing}
+                  disabled={indexingBusy}
                   className="px-4 py-2 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground text-xs font-bold cursor-pointer shadow-[0_0_12px_rgb(var(--primary)/0.15)] flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait shrink-0 self-start sm:self-center"
                 >
-                  {isIndexing ? (
+                  {indexingBusy ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       <span>Indexing Content...</span>
@@ -1147,10 +1144,10 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
                 <div className="pt-5">
                   <button
                     onClick={handleStartIndex}
-                    disabled={isIndexing}
+                    disabled={indexingBusy}
                     className="px-4 py-2 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground text-xs font-bold cursor-pointer shadow-[0_0_12px_rgb(var(--primary)/0.15)] flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait"
                   >
-                    {isIndexing ? (
+                    {indexingBusy ? (
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         <span>Indexing Content...</span>
@@ -1167,7 +1164,7 @@ export default function SourceDetailPage({ params }: { params?: { id: string } }
             )}
 
             {/* Dynamic Indexing Animation Bar */}
-            {isIndexing && (
+            {indexingBusy && (
               <div className="mt-4 pt-4 border-t border-graphite/60 space-y-3">
                 <div className="flex items-center justify-between text-xs font-mono">
                   <span className="flex items-center gap-2 text-primary">

@@ -21,11 +21,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 import config
-from db import Base, get_db, set_tenant_context, ChatThread, ChatMessage, SharedChat, Source, SpaceSource, safe_json
+from db import Base, get_db, set_tenant_context, Assistant, AssistantSpace, ChatThread, ChatMessage, SharedChat, Source, SpaceSource, safe_json
 from auth.dependencies import get_current_auth, AuthContext
 from auth.scope import Scope
 from generation.answer import execute_query, execute_query_stream
-from routers.public_chat import detect_conversational_intent
+from generation.llm import resolve_workspace_chat_llm
+from routers.public_chat import detect_conversational_intent, _format_assistant_guidelines
 from generation.traces import record_query_trace
 
 router = APIRouter(prefix="/workspace-chat", tags=["workspace-chat"])
@@ -36,6 +37,7 @@ class ThreadCreateRequest(BaseModel):
     scope_mode: str = "all"  # all | space | sources
     space_id: Optional[int] = None
     source_ids: List[int] = Field(default_factory=list)
+    assistant_id: Optional[int] = None
 
 
 class ThreadUpdateRequest(BaseModel):
@@ -43,6 +45,8 @@ class ThreadUpdateRequest(BaseModel):
     scope_mode: Optional[str] = None
     space_id: Optional[int] = None
     source_ids: Optional[List[int]] = None
+    assistant_id: Optional[int] = None
+    clear_assistant: bool = False
 
 
 class SendMessageRequest(BaseModel):
@@ -70,10 +74,21 @@ def _get_owned_thread(db: Session, thread_id: int, auth: AuthContext) -> ChatThr
     return thread
 
 
+def _resolve_thread_assistant(db: Session, tenant_id: int, assistant_id: Optional[int]) -> Optional[Assistant]:
+    if not assistant_id:
+        return None
+    return (
+        db.query(Assistant)
+        .filter(Assistant.tenant_id == tenant_id, Assistant.id == assistant_id)
+        .first()
+    )
+
+
 def _resolve_scope_sources(
     db: Session,
     tenant_id: int,
     thread: ChatThread,
+    assistant: Optional[Assistant] = None,
 ) -> tuple[List[int], Optional[Scope]]:
     mode = thread.scope_mode or "all"
     if mode == "space" and thread.space_id:
@@ -93,6 +108,22 @@ def _resolve_scope_sources(
         )
         source_ids = [r[0] for r in valid_rows]
         return source_ids, Scope(tenant_id=tenant_id)
+
+    if assistant is not None:
+        asst_space_rows = (
+            db.query(AssistantSpace.space_id)
+            .filter(AssistantSpace.tenant_id == tenant_id, AssistantSpace.assistant_id == assistant.id)
+            .all()
+        )
+        asst_space_ids = [r[0] for r in asst_space_rows]
+        if asst_space_ids:
+            src_rows = (
+                db.query(SpaceSource.source_id)
+                .filter(SpaceSource.tenant_id == tenant_id, SpaceSource.space_id.in_(asst_space_ids))
+                .distinct()
+                .all()
+            )
+            return [r[0] for r in src_rows], Scope(tenant_id=tenant_id, space_ids=asst_space_ids)
 
     # Default: all workspace sources
     all_rows = db.query(Source.id).filter(Source.tenant_id == tenant_id).all()
@@ -127,6 +158,7 @@ def list_threads(
             "scope_mode": t.scope_mode,
             "space_id": t.space_id,
             "source_ids": t.source_ids or [],
+            "assistant_id": getattr(t, "assistant_id", None),
             "message_count": counts.get(t.id, 0),
             "created_at": t.created_at.isoformat() if t.created_at else None,
             "updated_at": t.updated_at.isoformat() if t.updated_at else None,
@@ -142,6 +174,9 @@ def create_thread(
 ):
     now = datetime.now(timezone.utc)
     mode = req.scope_mode if req.scope_mode in ("all", "space", "sources") else "all"
+    asst = _resolve_thread_assistant(db, auth.tenant_id, req.assistant_id)
+    if req.assistant_id is not None and asst is None:
+        raise HTTPException(status_code=404, detail="Assistant not found")
     thread = ChatThread(
         tenant_id=auth.tenant_id,
         user_id=auth.user_id,
@@ -149,6 +184,7 @@ def create_thread(
         scope_mode=mode,
         space_id=req.space_id if mode == "space" else None,
         source_ids=req.source_ids if mode == "sources" else [],
+        assistant_id=asst.id if asst else None,
         created_at=now,
         updated_at=now,
     )
@@ -161,6 +197,7 @@ def create_thread(
         "scope_mode": thread.scope_mode,
         "space_id": thread.space_id,
         "source_ids": thread.source_ids or [],
+        "assistant_id": getattr(thread, "assistant_id", None),
         "message_count": 0,
         "created_at": thread.created_at.isoformat(),
         "updated_at": thread.updated_at.isoformat(),
@@ -174,6 +211,12 @@ def get_thread(
     db: Session = Depends(get_db),
 ):
     thread = _get_owned_thread(db, thread_id, auth)
+    asst = _resolve_thread_assistant(db, auth.tenant_id, getattr(thread, "assistant_id", None))
+    _, _, llm_info = resolve_workspace_chat_llm(
+        user=getattr(auth, "user", None),
+        tenant=getattr(auth, "tenant", None),
+        assistant=asst,
+    )
     messages = (
         db.query(ChatMessage)
         .filter(ChatMessage.thread_id == thread.id)
@@ -186,6 +229,8 @@ def get_thread(
         "scope_mode": thread.scope_mode,
         "space_id": thread.space_id,
         "source_ids": thread.source_ids or [],
+        "assistant_id": getattr(thread, "assistant_id", None),
+        "llm_info": llm_info,
         "created_at": thread.created_at.isoformat() if thread.created_at else None,
         "updated_at": thread.updated_at.isoformat() if thread.updated_at else None,
         "messages": [
@@ -221,16 +266,31 @@ def update_thread(
         thread.space_id = req.space_id
     if req.source_ids is not None:
         thread.source_ids = req.source_ids
+    if req.clear_assistant:
+        thread.assistant_id = None
+    elif req.assistant_id is not None:
+        asst = _resolve_thread_assistant(db, auth.tenant_id, req.assistant_id)
+        if asst is None:
+            raise HTTPException(status_code=404, detail="Assistant not found")
+        thread.assistant_id = asst.id
 
     thread.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(thread)
+    asst_cur = _resolve_thread_assistant(db, auth.tenant_id, getattr(thread, "assistant_id", None))
+    _, _, llm_info = resolve_workspace_chat_llm(
+        user=getattr(auth, "user", None),
+        tenant=getattr(auth, "tenant", None),
+        assistant=asst_cur,
+    )
     return {
         "id": thread.id,
         "title": thread.title,
         "scope_mode": thread.scope_mode,
         "space_id": thread.space_id,
         "source_ids": thread.source_ids or [],
+        "assistant_id": getattr(thread, "assistant_id", None),
+        "llm_info": llm_info,
         "updated_at": thread.updated_at.isoformat(),
     }
 
@@ -288,7 +348,9 @@ def send_thread_message(
         thread.title = _auto_title(user_text)
 
     # 3. Greeting fast-path
-    greeting_reply = detect_conversational_intent(user_text, "RAGIFY Workspace AI")
+    assistant = _resolve_thread_assistant(db, auth.tenant_id, getattr(thread, "assistant_id", None))
+    assistant_name = assistant.name if assistant else "RAGIFY Workspace AI"
+    greeting_reply = detect_conversational_intent(user_text, assistant_name)
     if greeting_reply is not None:
         assistant_msg = ChatMessage(
             thread_id=thread.id,
@@ -336,8 +398,28 @@ def send_thread_message(
             },
         }
 
-    # 4. Resolve document/space scope
-    source_ids, scope = _resolve_scope_sources(db, auth.tenant_id, thread)
+    # 4. Resolve document/space scope & active assistant/LLM settings
+    source_ids, scope = _resolve_scope_sources(db, auth.tenant_id, thread, assistant=assistant)
+    asst_guidelines = _format_assistant_guidelines(assistant.system_prompt) if assistant else None
+    auth_user = getattr(auth, "user", None)
+    auth_tenant = getattr(auth, "tenant", None)
+    llm_client, model_name, llm_info = resolve_workspace_chat_llm(
+        user=auth_user,
+        tenant=auth_tenant,
+        assistant=assistant,
+    )
+    eff_top_k = max(int(assistant.retrieval_k), 5) if assistant and assistant.retrieval_k else max(int(config.TOP_K), 15)
+    eff_min_score = assistant.min_score if assistant else None
+    eff_strategy = (
+        assistant.strategy
+        if (assistant and assistant.strategy in ("dense", "lexical", "hybrid_rerank"))
+        else "auto"
+    )
+    t_settings = getattr(auth_tenant, "settings", None) or {}
+    t_chat_cfg = t_settings.get("chat_defaults") if isinstance(t_settings, dict) else {}
+    allow_diagrams = bool(
+        getattr(assistant, "allow_diagrams", t_chat_cfg.get("allow_diagrams", True) if isinstance(t_chat_cfg, dict) else True)
+    )
 
     if not source_ids:
         empty_reply = (
@@ -397,11 +479,15 @@ def send_thread_message(
                 db=db,
                 question=user_text,
                 source_ids=source_ids,
-                top_k=max(int(config.TOP_K), 15),
-                min_score=None,
-                strategy="auto",
+                top_k=eff_top_k,
+                min_score=eff_min_score,
+                strategy=eff_strategy,
                 scope=scope,
+                assistant_guidelines=asst_guidelines,
                 history=history_turns,
+                model_name=model_name,
+                llm_client=llm_client,
+                allow_diagrams=allow_diagrams,
             ):
                 if evt["type"] == "delta":
                     yield f"data: {json.dumps({'delta': evt['delta']})}\n\n"
@@ -472,11 +558,15 @@ def send_thread_message(
         db=db,
         question=user_text,
         source_ids=source_ids,
-        top_k=max(int(config.TOP_K), 15),
-        min_score=None,
-        strategy="auto",
+        top_k=eff_top_k,
+        min_score=eff_min_score,
+        strategy=eff_strategy,
         scope=scope,
+        assistant_guidelines=asst_guidelines,
         history=history_turns,
+        model_name=model_name,
+        llm_client=llm_client,
+        allow_diagrams=allow_diagrams,
     )
 
     ans_status = result.get("status", "answered")

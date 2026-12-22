@@ -53,6 +53,7 @@ export interface DocumentItem {
 export interface IndexRunItem {
   id: number;
   source_id?: number;
+  source_name?: string;
   version_no?: number;
   status: string;
   strategy?: string;
@@ -304,6 +305,8 @@ export const api = {
     }),
   getIndexRun: (indexRunId: number) =>
     requestJson<IndexRunItem>(`/api/index-runs/${indexRunId}`),
+  getActiveIndexRuns: (status?: string) =>
+    requestJson<IndexRunItem[]>(`/api/index-runs${toQueryString({ status })}`),
   getIndexRuns: (sourceId: number) =>
     requestJson<IndexRunItem[]>(`/api/sources/${sourceId}/index-runs`),
   getChunks: (indexRunId: number, limit = 25) =>

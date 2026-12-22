@@ -665,6 +665,7 @@ class Tenant(Base):
     plan = Column(Text, nullable=False, default="free")
     status = Column(Text, nullable=False, default="active")
     limits = Column(JSONB, nullable=False, default=dict)
+    settings = Column(JSONB, nullable=False, default=dict)
     support_access_until = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -677,6 +678,7 @@ class User(Base):
     email_verified_at = Column(DateTime, nullable=True)
     password_hash = Column(Text, nullable=False)
     display_name = Column(Text, nullable=False)
+    preferences = Column(JSONB, nullable=False, default=dict)
     status = Column(Text, nullable=False, default="active")
     is_platform_admin = Column(Boolean, nullable=False, default=False)
     failed_login_count = Column(Integer, nullable=False, default=0)
@@ -794,6 +796,9 @@ class Assistant(Base):
     is_public = Column(Boolean, nullable=False, default=False)
     allowed_origins = Column(TextArray, nullable=False, default=list)
     user_token_config = Column(JSONB, nullable=False, default=dict)
+    starter_prompts = Column(JSONB, nullable=False, default=list)
+    allow_diagrams = Column(Boolean, nullable=False, default=True)
+    strict_citations = Column(Boolean, nullable=False, default=True)
     rate_limit_rpm = Column(Integer, nullable=False, default=60)
     rate_limit_rpd = Column(Integer, nullable=False, default=1000)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -851,6 +856,8 @@ class ChatThread(Base):
     scope_mode = Column(Text, nullable=False, default="all")  # all | space | sources
     space_id = Column(Integer, ForeignKey("spaces.id", ondelete="SET NULL"), nullable=True)
     source_ids = Column(JSONB, nullable=False, default=list)
+    assistant_id = Column(Integer, ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True, index=True)
+    llm_override = Column(JSONB, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
@@ -1105,6 +1112,7 @@ def init_db():
         "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
         "021_phase_h0_traces.sql", "022_phase_h3_context_provenance.sql", "023_phase_h4_semantic_cache.sql",
         "024_phase_h7_infra_embeddings.sql", "025_phase_h8_online_loop.sql", "026_phase_v6_chunk_origin_flag.sql",
+        "027_assistants_chat_byo_llm_and_limits.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():

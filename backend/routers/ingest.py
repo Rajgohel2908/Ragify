@@ -82,6 +82,11 @@ def ingest_url(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    from auth.quotas import enforce_document_upload_quota
+    enforce_document_upload_quota(db, auth, tenant_id)
+
     origin = _get_origin(seed_url)
     pages_skipped = []
     stored_docs = []
@@ -165,9 +170,6 @@ def ingest_url(
             })
 
     # ── 5. Persist to DB ──────────────────────────────────────────────────────
-    tenant_id = require_tenant(auth)
-    set_tenant_context(db, tenant_id)
-
     try:
         # Create the source row
         source = Source(

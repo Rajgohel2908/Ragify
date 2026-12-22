@@ -7,10 +7,12 @@ import FeaturesGrid from "@/components/landing/FeaturesGrid";
 import UseCases from "@/components/landing/UseCases";
 import MagneticCTA from "@/components/landing/MagneticCTA";
 import Footer from "@/components/landing/Footer";
+import LandingSessionRedirect from "@/components/LandingSessionRedirect";
 
 export default function HomePage() {
   return (
     <div className="relative w-full min-h-screen bg-obsidian text-fg overflow-x-hidden selection:bg-primary selection:text-primary-foreground">
+      <LandingSessionRedirect />
       <Navbar />
       <Hero />
       <SocialProof />

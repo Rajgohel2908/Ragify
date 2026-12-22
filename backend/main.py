@@ -857,6 +857,11 @@ def _process_uploaded_file(
         db.flush()
 
         safe_report = safe_json(quality_report)
+        if isinstance(safe_report, dict):
+            if storage_key:
+                safe_report["_storage_key"] = storage_key
+            elif disk_path is not None:
+                safe_report["_local_path"] = str(disk_path)
         report_record = QualityReport(tenant_id=tenant_id, file_id=file_record.id, report=safe_report)
         db.add(report_record)
         db.flush()
@@ -930,6 +935,9 @@ async def upload_file(
     tenant_id = require_tenant(auth)
     set_tenant_context(db, tenant_id)
 
+    from auth.quotas import enforce_document_upload_quota
+    enforce_document_upload_quota(db, auth, tenant_id)
+
     cleaned_filename = sanitize_filename(file.filename)
     fmt = detect_format(cleaned_filename)
     disk_filename, disk_path = _build_validated_disk_target(cleaned_filename, fmt)
@@ -997,8 +1005,13 @@ def _load_chunk_meta(meta_path: Path, part_path: Path, tenant_id: int) -> dict:
 def init_chunked_upload(
     body: ChunkedUploadInitRequest,
     auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
 ):
     tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    from auth.quotas import enforce_document_upload_quota
+    enforce_document_upload_quota(db, auth, tenant_id)
+
     cleaned_filename = sanitize_filename(body.filename)
     fmt = detect_format(cleaned_filename)
 
@@ -1076,6 +1089,15 @@ def complete_chunked_upload(
 
     meta_path, part_path = _chunk_paths(upload_id)
     meta = _load_chunk_meta(meta_path, part_path, tenant_id)
+
+    from auth.quotas import enforce_document_upload_quota
+    try:
+        enforce_document_upload_quota(db, auth, tenant_id)
+    except HTTPException:
+        meta_path.unlink(missing_ok=True)
+        part_path.unlink(missing_ok=True)
+        raise
+
     meta_path.unlink(missing_ok=True)
 
     total_size = part_path.stat().st_size if part_path.exists() else 0

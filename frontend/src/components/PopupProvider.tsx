@@ -20,7 +20,7 @@ interface ConfirmOptions {
 }
 
 interface PopupContextValue {
-  notify: (message: string, variant?: ToastVariant) => void;
+  notify: (message: string, variant?: ToastVariant, durationMs?: number) => void;
   confirm: (opts: ConfirmOptions) => Promise<boolean>;
 }
 
@@ -40,12 +40,12 @@ export function PopupProvider({ children }: { children: React.ReactNode }) {
     resolve: (v: boolean) => void;
   } | null>(null);
 
-  const notify = useCallback((message: string, variant: ToastVariant = "info") => {
+  const notify = useCallback((message: string, variant: ToastVariant = "info", durationMs = 3500) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
     setToasts((prev) => [...prev, { id, message, variant }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
+    }, durationMs);
   }, []);
 
   const confirm = useCallback((opts: ConfirmOptions) => {

@@ -533,11 +533,35 @@ def delete_source(
         )
     db.query(CleaningProposal).filter(CleaningProposal.source_id == source_id).delete(synchronize_session=False)
 
+    # Collect stored bucket keys / local paths before deleting DB metadata
+    storage_keys = set()
+    local_paths = set()
+    doc_rows = db.query(Document.metadata_).filter(Document.source_id == source_id).all()
+    for (meta,) in doc_rows:
+        if isinstance(meta, dict):
+            sk = meta.get("storage_key") or meta.get("_storage_key")
+            lp = meta.get("local_path") or meta.get("_local_path")
+            if sk:
+                storage_keys.add(str(sk))
+            if lp:
+                local_paths.add(str(lp))
+
+    file_id = source.file_id
+    if file_id:
+        qr_rows = db.query(QualityReport.report).filter(QualityReport.file_id == file_id).all()
+        for (rep,) in qr_rows:
+            if isinstance(rep, dict):
+                sk = rep.get("_storage_key") or rep.get("storage_key")
+                lp = rep.get("_local_path") or rep.get("local_path")
+                if sk:
+                    storage_keys.add(str(sk))
+                if lp:
+                    local_paths.add(str(lp))
+
     # 5. Purge documents and records
     db.query(Document).filter(Document.source_id == source_id).delete(synchronize_session=False)
     db.query(Record).filter(Record.source_id == source_id).delete(synchronize_session=False)
 
-    file_id = source.file_id
     db.delete(source)
     db.flush()
 
@@ -550,6 +574,20 @@ def delete_source(
         )
 
     db.commit()
+
+    # Best-effort cleanup of Supabase Storage object(s) and local disk files after commit
+    if storage_keys:
+        from storage import delete_from_supabase
+        for sk in storage_keys:
+            delete_from_supabase(sk)
+    if local_paths:
+        from pathlib import Path
+        for lp in local_paths:
+            try:
+                Path(lp).unlink(missing_ok=True)
+            except OSError:
+                pass
+
     from generation.cache import invalidate_semantic_cache
     invalidate_semantic_cache(db, tenant_id=auth.tenant_id, source_id=source_id)
     return {"deleted": True, "source_id": source_id}

@@ -21,6 +21,8 @@ import {
   Copy,
   Upload,
   Share2,
+  Bot,
+  Cpu,
 } from "lucide-react";
 import { authFetch } from "@/lib/auth";
 import ChatMarkdownRenderer, { stripInlineCitations } from "@/components/ChatMarkdownRenderer";
@@ -33,9 +35,27 @@ interface ThreadSummary {
   scope_mode: "all" | "space" | "sources";
   space_id?: number | null;
   source_ids: number[];
+  assistant_id?: number | null;
   message_count: number;
   created_at?: string;
   updated_at?: string;
+}
+
+interface AssistantOption {
+  id: number;
+  name: string;
+  slug: string;
+  description?: string;
+  model?: string;
+  starter_prompts?: string[];
+  allow_diagrams?: boolean;
+  spaces?: Array<{ id: number; name: string; slug: string }>;
+}
+
+interface ActiveLlmInfo {
+  source: string;
+  provider: string;
+  model: string;
 }
 
 interface ThreadMessage {
@@ -78,9 +98,13 @@ export default function WorkspaceChatPage() {
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
-  // Workspace Resources (Spaces & Sources)
+  // Workspace Resources (Spaces, Sources & Assistants)
   const [spaces, setSpaces] = useState<SpaceOption[]>([]);
   const [sources, setSources] = useState<SourceOption[]>([]);
+  const [assistants, setAssistants] = useState<AssistantOption[]>([]);
+  const [selectedAssistantId, setSelectedAssistantId] = useState<number | null>(null);
+  const [assistantPickerOpen, setAssistantPickerOpen] = useState(false);
+  const [activeLlmInfo, setActiveLlmInfo] = useState<ActiveLlmInfo | null>(null);
   const [scopeMode, setScopeMode] = useState<"all" | "space" | "sources">("all");
   const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null);
   const [selectedSourceIds, setSelectedSourceIds] = useState<number[]>([]);
@@ -126,10 +150,11 @@ export default function WorkspaceChatPage() {
   const loadInitialData = async () => {
     try {
       setLoadingThreads(true);
-      const [tRes, spRes, srcRes] = await Promise.all([
+      const [tRes, spRes, srcRes, asstRes] = await Promise.all([
         authFetch("/api/workspace-chat/threads"),
         authFetch("/api/spaces"),
         authFetch("/api/sources"),
+        authFetch("/api/assistants"),
       ]);
       if (spRes.ok) {
         const spData = await spRes.json();
@@ -139,10 +164,21 @@ export default function WorkspaceChatPage() {
         const srcData = await srcRes.json();
         setSources(Array.isArray(srcData) ? srcData : []);
       }
+      if (asstRes.ok) {
+        const asstData = await asstRes.json();
+        setAssistants(Array.isArray(asstData) ? asstData : []);
+      }
+      const urlAsstParam =
+        typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("assistant")) : 0;
+      if (urlAsstParam > 0) {
+        setActiveThreadId(null);
+        setMessages([]);
+        setSelectedAssistantId(urlAsstParam);
+      }
       if (tRes.ok) {
         const tData: ThreadSummary[] = await tRes.json();
         setThreads(Array.isArray(tData) ? tData : []);
-        if (Array.isArray(tData) && tData.length > 0) {
+        if (!urlAsstParam && Array.isArray(tData) && tData.length > 0) {
           selectThread(tData[0].id);
         }
       }
@@ -175,6 +211,8 @@ export default function WorkspaceChatPage() {
         setScopeMode(data.scope_mode || "all");
         setSelectedSpaceId(data.space_id || null);
         setSelectedSourceIds(Array.isArray(data.source_ids) ? data.source_ids : []);
+        setSelectedAssistantId(data.assistant_id ?? null);
+        setActiveLlmInfo(data.llm_info || null);
       }
     } catch {
       setMessages([]);
@@ -190,9 +228,34 @@ export default function WorkspaceChatPage() {
     setScopeMode("all");
     setSelectedSpaceId(null);
     setSelectedSourceIds([]);
+    setActiveLlmInfo(null);
     setInput("");
     if (typeof window !== "undefined" && window.innerWidth < 768) {
       setSidebarOpen(false);
+    }
+  };
+
+  const handleSelectAssistant = async (nextId: number | null) => {
+    setSelectedAssistantId(nextId);
+    setAssistantPickerOpen(false);
+    if (activeThreadId) {
+      try {
+        const res = await authFetch(`/api/workspace-chat/threads/${activeThreadId}`, {
+          method: "PATCH",
+          body: JSON.stringify(
+            nextId === null ? { clear_assistant: true } : { assistant_id: nextId }
+          ),
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          setActiveLlmInfo(updated.llm_info || null);
+          setThreads((prev) =>
+            prev.map((t) => (t.id === activeThreadId ? { ...t, assistant_id: nextId } : t))
+          );
+        }
+      } catch {
+        // ignore
+      }
     }
   };
 
@@ -247,6 +310,7 @@ export default function WorkspaceChatPage() {
             scope_mode: scopeMode,
             space_id: selectedSpaceId,
             source_ids: selectedSourceIds,
+            assistant_id: selectedAssistantId,
           }),
         });
         if (!createRes.ok) throw new Error("Failed to start conversation");
@@ -645,6 +709,67 @@ export default function WorkspaceChatPage() {
               </button>
             )}
 
+          {/* Assistant Selector */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setAssistantPickerOpen((p) => !p)}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate border border-graphite hover:border-primary/50 text-xs text-fg transition-colors cursor-pointer"
+              title="Choose an Assistant persona & custom LLM"
+            >
+              <Bot className="w-3.5 h-3.5 text-primary shrink-0" />
+              <span className="max-w-[95px] sm:max-w-[140px] truncate">
+                {assistants.find((a) => a.id === selectedAssistantId)?.name || "Workspace AI"}
+              </span>
+            </button>
+
+            {assistantPickerOpen && (
+              <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-carbon border border-steel shadow-2xl p-2 z-30 space-y-1 text-xs">
+                <div className="px-2 py-1.5 border-b border-graphite font-heading font-semibold text-fg flex items-center justify-between">
+                  <span>Chat Assistant</span>
+                  <Link
+                    href="/console/assistants"
+                    className="text-[11px] font-normal text-primary hover:underline"
+                  >
+                    Manage
+                  </Link>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectAssistant(null)}
+                  className={`w-full text-left px-2.5 py-2 rounded-xl flex items-center justify-between cursor-pointer ${
+                    selectedAssistantId === null
+                      ? "bg-primary/15 text-primary font-semibold"
+                      : "text-muted hover:bg-slate hover:text-fg"
+                  }`}
+                >
+                  <span>Default Workspace AI</span>
+                  {selectedAssistantId === null && <Check className="w-3.5 h-3.5" />}
+                </button>
+                {assistants.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => handleSelectAssistant(a.id)}
+                    className={`w-full text-left px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 cursor-pointer ${
+                      selectedAssistantId === a.id
+                        ? "bg-primary/15 text-primary font-semibold"
+                        : "text-muted hover:bg-slate hover:text-fg"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate">{a.name}</div>
+                      {a.model && (
+                        <div className="text-[10px] font-mono opacity-75 truncate">{a.model}</div>
+                      )}
+                    </div>
+                    {selectedAssistantId === a.id && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Scope Picker Button */}
           <div className="relative shrink-0">
             <button
@@ -804,7 +929,10 @@ export default function WorkspaceChatPage() {
                   </Link>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-xl mx-auto text-left">
-                    {STARTER_PROMPTS.map((promptText, idx) => (
+                    {((assistants.find((a) => a.id === selectedAssistantId)?.starter_prompts?.length
+                      ? assistants.find((a) => a.id === selectedAssistantId)!.starter_prompts!
+                      : STARTER_PROMPTS)
+                    ).map((promptText, idx) => (
                       <button
                         key={idx}
                         type="button"
@@ -918,9 +1046,23 @@ export default function WorkspaceChatPage() {
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               </button>
             </div>
-            <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] font-mono text-muted">
+            <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[10px] font-mono text-muted">
               <span className="hidden sm:inline">Press Enter to send &bull; Shift+Enter for new line</span>
-              <span>Tap any [chunk] badge to inspect evidence</span>
+              <Link
+                href="/console/settings?tab=models"
+                className="inline-flex items-center gap-1 hover:text-primary transition-colors truncate"
+                title="Configure your own LLM provider and API key in Settings"
+              >
+                <Cpu className="w-3 h-3 shrink-0" />
+                <span>
+                  {activeLlmInfo
+                    ? `${activeLlmInfo.model} (${activeLlmInfo.source})`
+                    : selectedAssistantId
+                    ? `${assistants.find((a) => a.id === selectedAssistantId)?.model || "Assistant LLM"}`
+                    : "Workspace Model · Change in Settings"}
+                </span>
+              </Link>
+              <span className="hidden md:inline">Tap any [chunk] badge to inspect evidence</span>
             </div>
           </div>
         </div>
