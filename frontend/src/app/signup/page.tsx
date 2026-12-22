@@ -93,22 +93,21 @@ export default function SignupPage() {
 
   
   return (
-    <div className="min-h-screen bg-obsidian text-fg flex items-center justify-center py-10 px-4 sm:px-6 lg:px-8">
-      <div className="w-full max-w-5xl grid lg:grid-cols-12 gap-10 items-center">
-        <div className="lg:col-span-6 w-full max-w-md mx-auto">
-          <div className="mb-6">
-            <Link href="/" className="inline-flex items-center group mb-4">
-              <RagifyLogo size="lg" iconSize={38} />
-            </Link>
-            <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
-              Create your workspace
-            </h2>
-            <p className="mt-1 text-xs text-muted">
-              Deploy scoped knowledge spaces and grounded assistants
-            </p>
-          </div>
+    <div className="min-h-screen bg-obsidian text-fg flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
+        <Link href="/" className="inline-flex items-center group mb-4">
+          <RagifyLogo size="lg" iconSize={38} />
+        </Link>
+        <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
+          Create your workspace
+        </h2>
+        <p className="mt-1 text-xs text-muted">
+          Deploy scoped knowledge spaces and grounded assistants
+        </p>
+      </div>
 
-          <div className="bg-card py-7 px-6 border border-graphite rounded-[14px] sm:px-8">
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
+        <div className="bg-carbon py-8 px-6 border border-graphite rounded-[14px] sm:px-10">
           {error && (
             <div className="mb-6 p-3 rounded-lg bg-crimson/10 border border-crimson/30 flex items-start gap-2.5 text-xs text-crimson">
               <AlertCircle className="w-4 h-4 text-crimson shrink-0 mt-0.5" />
@@ -226,28 +225,6 @@ export default function SignupPage() {
                 Sign in
               </Link>
             </p>
-          </div>
-        </div>
-        </div>
-
-        {/* Desktop Preview Panel */}
-        <div className="hidden lg:block lg:col-span-6">
-          <div className="rounded-[14px] border border-graphite bg-card p-6 space-y-4">
-            <p className="text-xs font-mono text-primary">Grounded by Default</p>
-            <h3 className="font-heading text-lg font-semibold text-fg">
-              Every workspace isolates its own documents, spaces, and assistants.
-            </h3>
-            <ul className="space-y-2.5 text-xs text-muted">
-              <li className="px-3.5 py-2.5 rounded-[10px] bg-slate border border-graphite text-fg">
-                Upload PDF, DOCX, CSV, XLSX, TXT, images, or website links
-              </li>
-              <li className="px-3.5 py-2.5 rounded-[10px] bg-slate border border-graphite text-fg">
-                Deterministic SQL fast-path for spreadsheet counts &amp; averages
-              </li>
-              <li className="px-3.5 py-2.5 rounded-[10px] bg-slate border border-graphite text-fg">
-                Shareable assistant links with citation verification
-              </li>
-            </ul>
           </div>
         </div>
       </div>
