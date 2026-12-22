@@ -104,15 +104,32 @@ def capture_provenance(
 
     var = variant or {}
     strategy = var.get("strategy", "dense")
-    use_rerank = bool(var.get("use_rerank", False) or strategy == "hybrid_rerank")
+    use_rerank = bool(
+        var.get("use_rerank", False)
+        or var.get("rerank_all_routes", False)
+        or (isinstance(var.get("gate"), dict) and var["gate"].get("rerank_all_routes", False))
+        or strategy == "hybrid_rerank"
+    )
+    resolved_reranker = (
+        var.get("reranker_model")
+        or (var.get("gate") or {}).get("reranker_model")
+        or (var.get("retrieval") or {}).get("reranker_model")
+        or getattr(config, "RERANK_MODEL", "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1")
+    )
+
+    resolved_embedder = (
+        var.get("embed_model")
+        or (var.get("infra") or {}).get("embed_model")
+        or getattr(config, "EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+    )
 
     return {
         "git_commit": commit,
         "dirty": dirty,
         "diff_sha256": diff_sha256,
-        "embedder": getattr(config, "EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
+        "embedder": resolved_embedder,
         "embedder_used": True,
-        "reranker": getattr(config, "RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"),
+        "reranker": resolved_reranker,
         "reranker_used": use_rerank,
         "python_version": sys.version.split()[0],
         "freshness_reference_date": os.getenv("FRESHNESS_REFERENCE_DATE", "none"),

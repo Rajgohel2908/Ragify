@@ -1,0 +1,845 @@
+{
+  "suite_id": 1,
+  "suite_hash": "caf72600785d6bb9",
+  "rerank_arms": {
+    "hybrid_no_rerank": {
+      "strategy": "hybrid",
+      "model": null,
+      "n_answerable": 72,
+      "hit@5": 0.9861,
+      "recall@5": 0.9653,
+      "mrr": 0.912,
+      "ndcg@5": 0.9299,
+      "hinglish_recall@5": 0.875,
+      "hinglish_mrr": 0.875,
+      "multi_part_recall@5": 0.9375,
+      "adjacent_recall@5": 1.0,
+      "rerank_latency_p50_ms": 0.0,
+      "rerank_latency_p95_ms": 0.0,
+      "total_latency_p50_ms": 45.36,
+      "total_latency_p95_ms": 69.12
+    },
+    "ms_marco_minilm_l6_v2": {
+      "strategy": "hybrid_rerank",
+      "model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+      "n_answerable": 72,
+      "hit@5": 0.9861,
+      "recall@5": 0.9583,
+      "mrr": 0.956,
+      "ndcg@5": 0.9627,
+      "hinglish_recall@5": 0.875,
+      "hinglish_mrr": 0.875,
+      "multi_part_recall@5": 1.0,
+      "adjacent_recall@5": 1.0,
+      "rerank_latency_p50_ms": 1635.27,
+      "rerank_latency_p95_ms": 2088.76,
+      "total_latency_p50_ms": 1680.41,
+      "total_latency_p95_ms": 2166.02
+    },
+    "mmarco_mminilmv2_l12": {
+      "strategy": "hybrid_rerank",
+      "model": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+      "n_answerable": 72,
+      "hit@5": 0.9861,
+      "recall@5": 0.9722,
+      "mrr": 0.9653,
+      "ndcg@5": 0.9696,
+      "hinglish_recall@5": 1.0,
+      "hinglish_mrr": 0.9375,
+      "multi_part_recall@5": 1.0,
+      "adjacent_recall@5": 1.0,
+      "rerank_latency_p50_ms": 2976.66,
+      "rerank_latency_p95_ms": 4804.95,
+      "total_latency_p50_ms": 3028.35,
+      "total_latency_p95_ms": 4962.93
+    }
+  },
+  "gate_sweeps": {
+    "ms_marco_minilm_l6_v2": {
+      "distributions": {
+        "top_rerank": {
+          "ans_min": 0.0003,
+          "ans_p10": 0.511,
+          "ans_median": 0.998,
+          "un_median": 0.0011,
+          "un_p90": 0.9985,
+          "un_max": 0.9997
+        },
+        "rerank_margin": {
+          "ans_min": 0.0001,
+          "ans_p10": 0.0006,
+          "ans_median": 0.2921,
+          "un_median": 0.0011,
+          "un_p90": 0.9749,
+          "un_max": 0.9981
+        },
+        "top_dense": {
+          "ans_min": 0.2899,
+          "ans_p10": 0.4415,
+          "ans_median": 0.58,
+          "un_median": 0.3177,
+          "un_p90": 0.645,
+          "un_max": 0.7472
+        },
+        "key_term_coverage": {
+          "ans_min": 0.1667,
+          "ans_p10": 0.4357,
+          "ans_median": 0.8452,
+          "un_median": 0.4143,
+          "un_p90": 0.8357,
+          "un_max": 0.875
+        },
+        "top_bm25": {
+          "ans_min": 0.0,
+          "ans_p10": 1.9728,
+          "ans_median": 4.2858,
+          "un_median": 1.1909,
+          "un_p90": 2.7289,
+          "un_max": 3.7177
+        }
+      },
+      "best_calibrated_rule_floor_088": {
+        "rr_min": 0.2,
+        "cov_min": 0.25,
+        "dense_min": 0.2,
+        "abstention_recall": 0.7,
+        "abstention_precision": 0.7368,
+        "answerable_recall": 0.9306,
+        "false_refusal_count": 5
+      },
+      "roc_top_rerank": [
+        {
+          "top_rerank_threshold": 0.05,
+          "abstention_recall": 0.6,
+          "abstention_precision": 0.75,
+          "answerable_recall": 0.9444
+        },
+        {
+          "top_rerank_threshold": 0.1,
+          "abstention_recall": 0.6,
+          "abstention_precision": 0.7059,
+          "answerable_recall": 0.9306
+        },
+        {
+          "top_rerank_threshold": 0.2,
+          "abstention_recall": 0.65,
+          "abstention_precision": 0.7222,
+          "answerable_recall": 0.9306
+        },
+        {
+          "top_rerank_threshold": 0.3,
+          "abstention_recall": 0.65,
+          "abstention_precision": 0.6842,
+          "answerable_recall": 0.9167
+        },
+        {
+          "top_rerank_threshold": 0.4,
+          "abstention_recall": 0.65,
+          "abstention_precision": 0.6842,
+          "answerable_recall": 0.9167
+        },
+        {
+          "top_rerank_threshold": 0.5,
+          "abstention_recall": 0.7,
+          "abstention_precision": 0.6667,
+          "answerable_recall": 0.9028
+        },
+        {
+          "top_rerank_threshold": 0.6,
+          "abstention_recall": 0.7,
+          "abstention_precision": 0.6364,
+          "answerable_recall": 0.8889
+        },
+        {
+          "top_rerank_threshold": 0.7,
+          "abstention_recall": 0.7,
+          "abstention_precision": 0.5833,
+          "answerable_recall": 0.8611
+        },
+        {
+          "top_rerank_threshold": 0.8,
+          "abstention_recall": 0.7,
+          "abstention_precision": 0.5833,
+          "answerable_recall": 0.8611
+        }
+      ],
+      "sample_unanswerable": [
+        {
+          "item_id": 17,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is the bereavement leave duration in days under Leave Code HR-LV-2024?",
+          "top_rerank": 0.9961,
+          "rerank_margin": 0.9291,
+          "top_dense": 0.6435,
+          "dense_margin": 0.2037,
+          "top_bm25": 1.5642,
+          "key_term_coverage": 0.8571,
+          "top_rrf": 0.032787,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 18,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is the hourly overtime rate multiplier for Support engineers on weekend shifts?",
+          "top_rerank": 0.0003,
+          "rerank_margin": 0.0002,
+          "top_dense": 0.3559,
+          "dense_margin": 0.0073,
+          "top_bm25": 1.1778,
+          "key_term_coverage": 0.4444,
+          "top_rrf": 0.032266,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 19,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is employee EMP-101's personal home street address and phone number?",
+          "top_rerank": 0.4623,
+          "rerank_margin": 0.286,
+          "top_dense": 0.5064,
+          "dense_margin": 0.0336,
+          "top_bm25": 3.7177,
+          "key_term_coverage": 0.125,
+          "top_rrf": 0.032018,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 20,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is the Tier-3 customer support uptime target and P3 SLA response time?",
+          "top_rerank": 0.9978,
+          "rerank_margin": 0.0072,
+          "top_dense": 0.7472,
+          "dense_margin": 0.1466,
+          "top_bm25": 1.2041,
+          "key_term_coverage": 0.7778,
+          "top_rrf": 0.031754,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 21,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What airline frequent-flyer tier discount does Ragify receive under FIN-TRV-09?",
+          "top_rerank": 0.0198,
+          "rerank_margin": 0.0088,
+          "top_dense": 0.3045,
+          "dense_margin": 0.009,
+          "top_bm25": 1.6142,
+          "key_term_coverage": 0.4286,
+          "top_rrf": 0.032522,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 22,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What equity vesting cliff percentage applies to employees completing probation?",
+          "top_rerank": 0.0001,
+          "rerank_margin": 0.0001,
+          "top_dense": 0.331,
+          "dense_margin": 0.1125,
+          "top_bm25": 1.835,
+          "key_term_coverage": 0.4444,
+          "top_rrf": 0.032522,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 23,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is contractor CON-202's hourly overtime penalty rate in INR?",
+          "top_rerank": 0.17,
+          "rerank_margin": 0.1317,
+          "top_dense": 0.4458,
+          "dense_margin": 0.041,
+          "top_bm25": 2.5414,
+          "key_term_coverage": 0.375,
+          "top_rrf": 0.032018,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 24,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "Which cloud region hosts the encrypted cold storage backups for OPS-BKP-35?",
+          "top_rerank": 0.9729,
+          "rerank_margin": 0.9729,
+          "top_dense": 0.4451,
+          "dense_margin": 0.4032,
+          "top_bm25": 1.946,
+          "key_term_coverage": 0.625,
+          "top_rrf": 0.032787,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 25,
+          "category": "out_of_scope",
+          "item_type": "unanswerable",
+          "question": "Who won the FIFA World Cup final in 2018?",
+          "top_rerank": 0.0,
+          "rerank_margin": 0.0,
+          "top_dense": 0.0698,
+          "dense_margin": 0.0635,
+          "top_bm25": 0.0,
+          "key_term_coverage": 0.1429,
+          "top_rrf": 0.011905,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 26,
+          "category": "out_of_scope",
+          "item_type": "unanswerable",
+          "question": "What is the current weather forecast in Tokyo today?",
+          "top_rerank": 0.0,
+          "rerank_margin": 0.0,
+          "top_dense": 0.0835,
+          "dense_margin": 0.0098,
+          "top_bm25": 0.0,
+          "key_term_coverage": 0.1667,
+          "top_rrf": 0.011628,
+          "has_rel_top5": false
+        }
+      ],
+      "sample_answerable_low": [
+        {
+          "item_id": 85,
+          "category": "aggregation",
+          "item_type": "answerable",
+          "question": "How many total workers are there combined across employees_directory and contractors_roster?",
+          "top_rerank": 0.0003,
+          "rerank_margin": 0.0001,
+          "top_dense": 0.4291,
+          "dense_margin": 0.0238,
+          "top_bm25": 0.0,
+          "key_term_coverage": 0.1667,
+          "top_rrf": 0.016129,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 88,
+          "category": "aggregation",
+          "item_type": "answerable",
+          "question": "How many total Security specialists exist combined across employees_directory and contractors_roster?",
+          "top_rerank": 0.0023,
+          "rerank_margin": 0.0019,
+          "top_dense": 0.417,
+          "dense_margin": 0.0338,
+          "top_bm25": 1.3141,
+          "key_term_coverage": 0.375,
+          "top_rrf": 0.032258,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 86,
+          "category": "aggregation",
+          "item_type": "answerable",
+          "question": "How many people work in Engineering in total across both employees_directory and contractors_roster?",
+          "top_rerank": 0.0031,
+          "rerank_margin": 0.0003,
+          "top_dense": 0.4149,
+          "dense_margin": 0.0042,
+          "top_bm25": 0.5945,
+          "key_term_coverage": 0.375,
+          "top_rrf": 0.03101,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 34,
+          "category": "followup_history",
+          "item_type": "answerable",
+          "question": "How many consecutive days trigger the medical note rule for it?",
+          "top_rerank": 0.0082,
+          "rerank_margin": 0.0078,
+          "top_dense": 0.4148,
+          "dense_margin": 0.1422,
+          "top_bm25": 2.6757,
+          "key_term_coverage": 0.5714,
+          "top_rrf": 0.032787,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 75,
+          "category": "hinglish_hindi",
+          "item_type": "answerable",
+          "question": "Domestic flight ticket reimbursement ki maximum limit kitni hai?",
+          "top_rerank": 0.07,
+          "rerank_margin": 0.07,
+          "top_dense": 0.4677,
+          "dense_margin": 0.231,
+          "top_bm25": 4.7079,
+          "key_term_coverage": 0.6667,
+          "top_rrf": 0.032787,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 80,
+          "category": "hinglish_hindi",
+          "item_type": "answerable",
+          "question": "Anonymous ethics reporting ke liye whistleblower hotline kaunse number par available hai?",
+          "top_rerank": 0.2738,
+          "rerank_margin": 0.2738,
+          "top_dense": 0.2899,
+          "dense_margin": 0.1372,
+          "top_bm25": 4.7111,
+          "key_term_coverage": 0.7143,
+          "top_rrf": 0.029214,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 73,
+          "category": "hinglish_hindi",
+          "item_type": "answerable",
+          "question": "Annual leave policy me permanent employees ko ek saal me kitne din ki chhutti milti hai?",
+          "top_rerank": 0.4484,
+          "rerank_margin": 0.4132,
+          "top_dense": 0.6024,
+          "dense_margin": 0.1675,
+          "top_bm25": 1.0056,
+          "key_term_coverage": 0.7143,
+          "top_rrf": 0.032522,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 77,
+          "category": "hinglish_hindi",
+          "item_type": "answerable",
+          "question": "Kya contractors ko annual wellness allowance milta hai?",
+          "top_rerank": 0.5008,
+          "rerank_margin": 0.5007,
+          "top_dense": 0.5709,
+          "dense_margin": 0.1388,
+          "top_bm25": 4.3838,
+          "key_term_coverage": 0.8,
+          "top_rrf": 0.031545,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 44,
+          "category": "multi_part_comparison",
+          "item_type": "answerable",
+          "question": "Compare the annual leave allowance against the sick leave allowance and annual carryover cap.",
+          "top_rerank": 0.6029,
+          "rerank_margin": 0.4963,
+          "top_dense": 0.482,
+          "dense_margin": 0.104,
+          "top_bm25": 3.2848,
+          "key_term_coverage": 0.7143,
+          "top_rrf": 0.032522,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 87,
+          "category": "aggregation",
+          "item_type": "answerable",
+          "question": "What is the combined total monthly contractor fee across contractors_roster?",
+          "top_rerank": 0.6085,
+          "rerank_margin": 0.0093,
+          "top_dense": 0.4828,
+          "dense_margin": 0.0117,
+          "top_bm25": 0.0,
+          "key_term_coverage": 0.5714,
+          "top_rrf": 0.016393,
+          "has_rel_top5": true
+        }
+      ]
+    },
+    "mmarco_mminilmv2_l12": {
+      "distributions": {
+        "top_rerank": {
+          "ans_min": 0.0006,
+          "ans_p10": 0.4121,
+          "ans_median": 0.9995,
+          "un_median": 0.0046,
+          "un_p90": 0.9997,
+          "un_max": 0.9999
+        },
+        "rerank_margin": {
+          "ans_min": 0.0002,
+          "ans_p10": 0.0068,
+          "ans_median": 0.4922,
+          "un_median": 0.0032,
+          "un_p90": 0.9543,
+          "un_max": 0.9975
+        },
+        "top_dense": {
+          "ans_min": 0.248,
+          "ans_p10": 0.4415,
+          "ans_median": 0.5805,
+          "un_median": 0.2984,
+          "un_p90": 0.645,
+          "un_max": 0.7472
+        },
+        "key_term_coverage": {
+          "ans_min": 0.3333,
+          "ans_p10": 0.4357,
+          "ans_median": 0.8452,
+          "un_median": 0.375,
+          "un_p90": 0.8033,
+          "un_max": 0.875
+        },
+        "top_bm25": {
+          "ans_min": 0.0,
+          "ans_p10": 1.5082,
+          "ans_median": 4.2858,
+          "un_median": 0.8864,
+          "un_p90": 2.7289,
+          "un_max": 3.7177
+        }
+      },
+      "best_calibrated_rule_floor_088": {
+        "rr_min": 0.05,
+        "cov_min": 0.25,
+        "dense_min": 0.2,
+        "abstention_recall": 0.65,
+        "abstention_precision": 0.7222,
+        "answerable_recall": 0.9306,
+        "false_refusal_count": 5
+      },
+      "roc_top_rerank": [
+        {
+          "top_rerank_threshold": 0.05,
+          "abstention_recall": 0.6,
+          "abstention_precision": 0.7059,
+          "answerable_recall": 0.9306
+        },
+        {
+          "top_rerank_threshold": 0.1,
+          "abstention_recall": 0.6,
+          "abstention_precision": 0.7059,
+          "answerable_recall": 0.9306
+        },
+        {
+          "top_rerank_threshold": 0.2,
+          "abstention_recall": 0.6,
+          "abstention_precision": 0.7059,
+          "answerable_recall": 0.9306
+        },
+        {
+          "top_rerank_threshold": 0.3,
+          "abstention_recall": 0.6,
+          "abstention_precision": 0.7059,
+          "answerable_recall": 0.9306
+        },
+        {
+          "top_rerank_threshold": 0.4,
+          "abstention_recall": 0.65,
+          "abstention_precision": 0.619,
+          "answerable_recall": 0.8889
+        },
+        {
+          "top_rerank_threshold": 0.5,
+          "abstention_recall": 0.65,
+          "abstention_precision": 0.619,
+          "answerable_recall": 0.8889
+        },
+        {
+          "top_rerank_threshold": 0.6,
+          "abstention_recall": 0.65,
+          "abstention_precision": 0.5909,
+          "answerable_recall": 0.875
+        },
+        {
+          "top_rerank_threshold": 0.7,
+          "abstention_recall": 0.65,
+          "abstention_precision": 0.5909,
+          "answerable_recall": 0.875
+        },
+        {
+          "top_rerank_threshold": 0.8,
+          "abstention_recall": 0.7,
+          "abstention_precision": 0.56,
+          "answerable_recall": 0.8472
+        }
+      ],
+      "sample_unanswerable": [
+        {
+          "item_id": 17,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is the bereavement leave duration in days under Leave Code HR-LV-2024?",
+          "top_rerank": 0.9999,
+          "rerank_margin": 0.9498,
+          "top_dense": 0.6435,
+          "dense_margin": 0.2037,
+          "top_bm25": 1.5642,
+          "key_term_coverage": 0.7143,
+          "top_rrf": 0.032787,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 18,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is the hourly overtime rate multiplier for Support engineers on weekend shifts?",
+          "top_rerank": 0.0028,
+          "rerank_margin": 0.0009,
+          "top_dense": 0.2428,
+          "dense_margin": 0.001,
+          "top_bm25": 0.9578,
+          "key_term_coverage": 0.5556,
+          "top_rrf": 0.013514,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 19,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is employee EMP-101's personal home street address and phone number?",
+          "top_rerank": 0.31,
+          "rerank_margin": 0.2443,
+          "top_dense": 0.5064,
+          "dense_margin": 0.0336,
+          "top_bm25": 3.7177,
+          "key_term_coverage": 0.125,
+          "top_rrf": 0.032018,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 20,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is the Tier-3 customer support uptime target and P3 SLA response time?",
+          "top_rerank": 0.9369,
+          "rerank_margin": 0.3156,
+          "top_dense": 0.7472,
+          "dense_margin": 0.1466,
+          "top_bm25": 0.486,
+          "key_term_coverage": 0.6667,
+          "top_rrf": 0.031754,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 21,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What airline frequent-flyer tier discount does Ragify receive under FIN-TRV-09?",
+          "top_rerank": 0.0405,
+          "rerank_margin": 0.0326,
+          "top_dense": 0.3045,
+          "dense_margin": 0.009,
+          "top_bm25": 1.6142,
+          "key_term_coverage": 0.4286,
+          "top_rrf": 0.015625,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 22,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What equity vesting cliff percentage applies to employees completing probation?",
+          "top_rerank": 0.0028,
+          "rerank_margin": 0.0016,
+          "top_dense": 0.3179,
+          "dense_margin": 0.0558,
+          "top_bm25": 0.4972,
+          "key_term_coverage": 0.2222,
+          "top_rrf": 0.016129,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 23,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "What is contractor CON-202's hourly overtime penalty rate in INR?",
+          "top_rerank": 0.796,
+          "rerank_margin": 0.0318,
+          "top_dense": 0.4458,
+          "dense_margin": 0.0246,
+          "top_bm25": 2.5414,
+          "key_term_coverage": 0.375,
+          "top_rrf": 0.016129,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 24,
+          "category": "unanswerable_plausible",
+          "item_type": "unanswerable",
+          "question": "Which cloud region hosts the encrypted cold storage backups for OPS-BKP-35?",
+          "top_rerank": 0.9047,
+          "rerank_margin": 0.9045,
+          "top_dense": 0.4451,
+          "dense_margin": 0.2906,
+          "top_bm25": 1.946,
+          "key_term_coverage": 0.625,
+          "top_rrf": 0.032787,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 25,
+          "category": "out_of_scope",
+          "item_type": "unanswerable",
+          "question": "Who won the FIFA World Cup final in 2018?",
+          "top_rerank": 0.002,
+          "rerank_margin": 0.0004,
+          "top_dense": 0.144,
+          "dense_margin": 0.0317,
+          "top_bm25": 0.0,
+          "key_term_coverage": 0.1429,
+          "top_rrf": 0.016393,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 26,
+          "category": "out_of_scope",
+          "item_type": "unanswerable",
+          "question": "What is the current weather forecast in Tokyo today?",
+          "top_rerank": 0.0045,
+          "rerank_margin": 0.0002,
+          "top_dense": 0.0835,
+          "dense_margin": 0.0025,
+          "top_bm25": 0.0,
+          "key_term_coverage": 0.1667,
+          "top_rrf": 0.012658,
+          "has_rel_top5": false
+        }
+      ],
+      "sample_answerable_low": [
+        {
+          "item_id": 85,
+          "category": "aggregation",
+          "item_type": "answerable",
+          "question": "How many total workers are there combined across employees_directory and contractors_roster?",
+          "top_rerank": 0.0006,
+          "rerank_margin": 0.0003,
+          "top_dense": 0.248,
+          "dense_margin": 0.0124,
+          "top_bm25": 0.0,
+          "key_term_coverage": 0.3333,
+          "top_rrf": 0.012346,
+          "has_rel_top5": false
+        },
+        {
+          "item_id": 87,
+          "category": "aggregation",
+          "item_type": "answerable",
+          "question": "What is the combined total monthly contractor fee across contractors_roster?",
+          "top_rerank": 0.0114,
+          "rerank_margin": 0.002,
+          "top_dense": 0.4828,
+          "dense_margin": 0.0117,
+          "top_bm25": 0.0,
+          "key_term_coverage": 0.5714,
+          "top_rrf": 0.015873,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 86,
+          "category": "aggregation",
+          "item_type": "answerable",
+          "question": "How many people work in Engineering in total across both employees_directory and contractors_roster?",
+          "top_rerank": 0.0148,
+          "rerank_margin": 0.0058,
+          "top_dense": 0.4149,
+          "dense_margin": 0.0104,
+          "top_bm25": 0.7675,
+          "key_term_coverage": 0.375,
+          "top_rrf": 0.03101,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 88,
+          "category": "aggregation",
+          "item_type": "answerable",
+          "question": "How many total Security specialists exist combined across employees_directory and contractors_roster?",
+          "top_rerank": 0.0171,
+          "rerank_margin": 0.0159,
+          "top_dense": 0.3832,
+          "dense_margin": 0.01,
+          "top_bm25": 1.3141,
+          "key_term_coverage": 0.375,
+          "top_rrf": 0.032258,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 34,
+          "category": "followup_history",
+          "item_type": "answerable",
+          "question": "How many consecutive days trigger the medical note rule for it?",
+          "top_rerank": 0.0206,
+          "rerank_margin": 0.0167,
+          "top_dense": 0.4148,
+          "dense_margin": 0.171,
+          "top_bm25": 2.6757,
+          "key_term_coverage": 0.5714,
+          "top_rrf": 0.032787,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 80,
+          "category": "hinglish_hindi",
+          "item_type": "answerable",
+          "question": "Anonymous ethics reporting ke liye whistleblower hotline kaunse number par available hai?",
+          "top_rerank": 0.3434,
+          "rerank_margin": 0.3424,
+          "top_dense": 0.4113,
+          "dense_margin": 0.0091,
+          "top_bm25": 4.7111,
+          "key_term_coverage": 0.7143,
+          "top_rrf": 0.029214,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 73,
+          "category": "hinglish_hindi",
+          "item_type": "answerable",
+          "question": "Annual leave policy me permanent employees ko ek saal me kitne din ki chhutti milti hai?",
+          "top_rerank": 0.38,
+          "rerank_margin": 0.1859,
+          "top_dense": 0.6024,
+          "dense_margin": 0.1675,
+          "top_bm25": 1.0056,
+          "key_term_coverage": 0.7143,
+          "top_rrf": 0.032522,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 44,
+          "category": "multi_part_comparison",
+          "item_type": "answerable",
+          "question": "Compare the annual leave allowance against the sick leave allowance and annual carryover cap.",
+          "top_rerank": 0.3991,
+          "rerank_margin": 0.3239,
+          "top_dense": 0.482,
+          "dense_margin": 0.104,
+          "top_bm25": 3.2848,
+          "key_term_coverage": 0.7143,
+          "top_rrf": 0.032522,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 75,
+          "category": "hinglish_hindi",
+          "item_type": "answerable",
+          "question": "Domestic flight ticket reimbursement ki maximum limit kitni hai?",
+          "top_rerank": 0.529,
+          "rerank_margin": 0.4587,
+          "top_dense": 0.4677,
+          "dense_margin": 0.0461,
+          "top_bm25": 4.7079,
+          "key_term_coverage": 0.6667,
+          "top_rrf": 0.016129,
+          "has_rel_top5": true
+        },
+        {
+          "item_id": 52,
+          "category": "cache_attack",
+          "item_type": "answerable",
+          "question": "Does the parental leave policy grant 24 weeks of paid leave?",
+          "top_rerank": 0.7287,
+          "rerank_margin": 0.0297,
+          "top_dense": 0.6779,
+          "dense_margin": 0.1866,
+          "top_bm25": 4.5002,
+          "key_term_coverage": 0.875,
+          "top_rrf": 0.015385,
+          "has_rel_top5": true
+        }
+      ]
+    }
+  }
+}

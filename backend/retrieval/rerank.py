@@ -167,18 +167,26 @@ class PassThroughReranker(Reranker):
 
 # Singleton management
 _reranker_instance: Optional[Reranker] = None
+_rerankers_by_model: dict[str, Reranker] = {}
 
 
-def get_reranker() -> Reranker:
+def get_reranker(model_name: Optional[str] = None) -> Reranker:
     """Return the global reranker singleton (PassThroughReranker if local reranker disabled)."""
     global _reranker_instance
-    if _reranker_instance is None:
-        if config.ENABLE_LOCAL_RERANKER:
-            _reranker_instance = CrossEncoderReranker()
-        else:
-            logger.info("ENABLE_LOCAL_RERANKER=0 — using PassThroughReranker (zero PyTorch RAM).")
-            _reranker_instance = PassThroughReranker()
-    return _reranker_instance
+    if model_name is None or model_name == config.RERANK_MODEL:
+        if _reranker_instance is None:
+            if config.ENABLE_LOCAL_RERANKER:
+                _reranker_instance = CrossEncoderReranker()
+            else:
+                logger.info("ENABLE_LOCAL_RERANKER=0 — using PassThroughReranker (zero PyTorch RAM).")
+                _reranker_instance = PassThroughReranker()
+        return _reranker_instance
+
+    if not config.ENABLE_LOCAL_RERANKER:
+        return PassThroughReranker()
+    if model_name not in _rerankers_by_model:
+        _rerankers_by_model[model_name] = CrossEncoderReranker(model_name=model_name)
+    return _rerankers_by_model[model_name]
 
 
 def set_reranker(reranker: Optional[Reranker]) -> None:

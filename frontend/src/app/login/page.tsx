@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
 import RagifyLogo from "@/components/RagifyLogo";
-import { setCsrfToken, formatApiError } from "@/lib/auth";
+import { getMe, setCsrfToken, formatApiError } from "@/lib/auth";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -16,6 +16,25 @@ export default function LoginPage() {
   const [needsMfa, setNeedsMfa] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    getMe().then((me) => {
+      if (!mounted || !me) return;
+      const rawRedirect =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("redirect")
+          : null;
+      const safeRedirect =
+        rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
+          ? rawRedirect
+          : "/console";
+      router.replace(safeRedirect);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

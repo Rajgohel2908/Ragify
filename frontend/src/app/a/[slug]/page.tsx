@@ -307,7 +307,7 @@ export default function HostedChatPage() {
                       className="px-2 py-0.5 rounded bg-slate hover:bg-graphite border border-graphite hover:border-primary/50 text-[10px] text-primary font-mono transition-colors cursor-pointer"
                       title="Click to inspect source evidence"
                     >
-                      [{c.chunk_id}] {c.title ? c.title.slice(0, 24) : "Source chunk"}
+                      [{c.chunk_id}] {c.title ? c.title.slice(0, 38) : "Source chunk"}
                     </button>
                   ))}
                 </div>

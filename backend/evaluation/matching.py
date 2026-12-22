@@ -103,10 +103,70 @@ def union_covers_span(
     return overlap >= threshold, overlap
 
 
+def _evidence_matches_chunk_text(
+    chunk_text: str,
+    ev: Dict[str, Any],
+    *,
+    threshold: float = 0.80,
+    chunk_id: Optional[Any] = None,
+) -> Tuple[bool, str]:
+    span = ev.get("span", "")
+    row_key = ev.get("row_key")
+    if span and str(span).strip():
+        is_rel, _ = chunk_matches_span(chunk_text, str(span), row_key, threshold=threshold)
+        return is_rel, str(span)
+
+    norm_chunk = normalize_text(chunk_text)
+    if ev.get("record_key") is not None and str(ev.get("record_key")).strip():
+        rec_key = str(ev["record_key"]).strip()
+        norm_key = normalize_text(rec_key)
+        tbl = str(ev.get("table") or "").split(".")[-1].strip()
+        norm_tbl = normalize_text(tbl)
+        row_id = ev.get("row_id")
+        if not norm_key or norm_key not in norm_chunk:
+            return False, rec_key
+        if norm_tbl and norm_tbl not in norm_chunk:
+            return False, rec_key
+        if row_id is not None and str(row_id) == rec_key:
+            id_tok = normalize_text(f"id {row_id}")
+            if id_tok not in norm_chunk:
+                return False, rec_key
+        return True, rec_key
+
+    ev_chunk_ids = ev.get("chunk_ids")
+    if ev_chunk_ids and chunk_id is not None:
+        if chunk_id in ev_chunk_ids:
+            return True, f"chunk_id:{chunk_id}"
+        return False, ""
+
+    return False, ""
+
+
+def union_covers_evidence(
+    chunk_texts: List[str],
+    ev: Dict[str, Any],
+    *,
+    threshold: float = 0.80,
+    chunk_ids: Optional[List[Any]] = None,
+) -> Tuple[bool, float]:
+    span = ev.get("span", "")
+    row_key = ev.get("row_key")
+    if span and str(span).strip():
+        return union_covers_span(chunk_texts, str(span), row_key, threshold=threshold)
+
+    for idx, c_text in enumerate(chunk_texts):
+        cid = chunk_ids[idx] if (chunk_ids is not None and idx < len(chunk_ids)) else None
+        ok, _ = _evidence_matches_chunk_text(c_text, ev, threshold=threshold, chunk_id=cid)
+        if ok:
+            return True, 1.0
+    return False, 0.0
+
+
 def match_retrieved_chunk(
     chunk_text: str,
     expected_evidence: List[Dict[str, Any]],
     threshold: float = 0.80,
+    chunk_id: Optional[Any] = None,
 ) -> Tuple[bool, List[str]]:
     """
     Evaluate an individual retrieved chunk against an item's expected_evidence list.
@@ -114,11 +174,9 @@ def match_retrieved_chunk(
     """
     matched_spans = []
     for ev in expected_evidence:
-        span = ev.get("span", "")
-        row_key = ev.get("row_key")
-        is_rel, _ = chunk_matches_span(chunk_text, span, row_key, threshold=threshold)
+        is_rel, label = _evidence_matches_chunk_text(chunk_text, ev, threshold=threshold, chunk_id=chunk_id)
         if is_rel:
-            matched_spans.append(span)
+            matched_spans.append(label)
 
     return (len(matched_spans) > 0), matched_spans
 

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text, func
 
 from db import (
-    Source, Record, SourceVersion, ColumnRole, QualityReport,
+    Document, Source, Record, SourceVersion, ColumnRole, QualityReport,
     tenant_sql_predicate, describe_exception_safely,
 )
 
@@ -43,11 +43,24 @@ class KBSchemaContext:
     tables: Dict[int, StructuredTableSchema] = field(default_factory=dict)
     all_source_ids: List[int] = field(default_factory=list)
     custom_identifier_resolver: Optional[Callable[[List[str]], Set[str]]] = None
+    kb_vocab: Set[str] = field(default_factory=set)
+    identifier_prefixes: Set[str] = field(default_factory=set)
     _db: Optional[Session] = None
 
     @property
     def structured_source_ids(self) -> List[int]:
         return list(self.tables.keys())
+
+    def matches_identifier_pattern(self, tokens: List[str]) -> List[str]:
+        """Return tokens matching observed identifier column-role patterns (when non-empty)."""
+        if not tokens or not self.identifier_prefixes:
+            return []
+        out: List[str] = []
+        for tok in tokens:
+            t_low = tok.strip().lower()
+            if any(t_low.startswith(pref) and len(t_low) > len(pref) for pref in self.identifier_prefixes):
+                out.append(tok)
+        return out
 
     def resolve_identifiers(self, tokens: List[str]) -> Set[str]:
         """
@@ -213,7 +226,11 @@ def build_schema_context(
             columns = sorted(list(col_set))
 
         num_pattern = re.compile(r"^\s*-?[0-9][0-9,]*(\.[0-9]+)?\s*$")
-        common_num_names = {"salary", "amount", "price", "cost", "budget", "age", "revenue", "expense", "balance", "total", "count", "pay", "rate", "wage", "bonus"}
+        common_num_names = {
+            "salary", "amount", "price", "cost", "budget", "age", "revenue",
+            "expense", "balance", "total", "count", "pay", "rate", "wage",
+            "bonus", "fee", "stipend", "allowance", "tenure", "duration",
+        }
 
         dtypes_dict: Dict[str, str] = {}
         numeric_cols: List[str] = []
@@ -318,8 +335,61 @@ def build_schema_context(
     # With a tenant bound, never echo back caller-supplied ids that were not found
     # in the tenant's sources.
     all_sids = [s.id for s in sources] if (sources or t_params) else (source_ids or [])
+
+    # Phase H6: Populate lightweight KB domain vocabulary & identifier prefix patterns
+    kb_vocab: Set[str] = set()
+    id_prefixes: Set[str] = set()
+    for s in sources:
+        if s.name:
+            for w in re.findall(r"[a-zA-Z]{3,}", s.name.lower()):
+                kb_vocab.add(w)
+    for tbl in tables.values():
+        for col in tbl.columns:
+            for w in re.findall(r"[a-zA-Z]{3,}", col.lower()):
+                kb_vocab.add(w)
+        for vals in tbl.category_values.values():
+            for val in vals:
+                for w in re.findall(r"[a-zA-Z]{3,}", str(val).lower()):
+                    kb_vocab.add(w)
+        # Sample identifier prefixes if identifier columns exist
+        if tbl.identifier_columns and tbl.source_id:
+            try:
+                sample_q = (
+                    db.query(Record.data)
+                    .filter(Record.source_id == tbl.source_id, Record.version_no == tbl.version, Record.status == "active")
+                    .limit(15)
+                    .all()
+                )
+                for (row_d,) in sample_q:
+                    if not isinstance(row_d, dict):
+                        continue
+                    for id_c in tbl.identifier_columns:
+                        val = str(row_d.get(id_c) or "").strip().lower()
+                        m_pref = re.match(r"^([a-z]{1,6}[-_]?)\d{2,}$", val)
+                        if m_pref:
+                            id_prefixes.add(m_pref.group(1))
+            except Exception:
+                pass
+
+    if all_sids:
+        try:
+            doc_q = db.query(Document.title, Document.content).filter(
+                Document.source_id.in_(all_sids),
+                Document.status == "active",
+            )
+            if t_params:
+                doc_q = doc_q.filter(Document.tenant_id == t_params["tenant_id"])
+            for d_title, d_content in doc_q.limit(40).all():
+                for src_txt in (d_title or "", (d_content or "")[:600]):
+                    for w in re.findall(r"[a-zA-Z]{3,}", src_txt.lower()):
+                        kb_vocab.add(w)
+        except Exception:
+            pass
+
     return KBSchemaContext(
         tables=tables,
         all_source_ids=all_sids,
+        kb_vocab=kb_vocab,
+        identifier_prefixes=id_prefixes,
         _db=db,
     )

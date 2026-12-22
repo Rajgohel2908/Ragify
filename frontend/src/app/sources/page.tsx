@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { api, SourceItem } from "@/lib/api";
 import StatusBadge from "@/components/StatusBadge";
+import { useIndexing } from "@/components/IndexingProvider";
 
 export default function SourcesPage() {
   const [sources, setSources] = useState<SourceItem[]>([]);
@@ -30,11 +31,12 @@ export default function SourcesPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Upload state
+  const { activeSourceIds, isBatchActive, trackRuns, subscribeRunComplete } = useIndexing();
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; name: string } | null>(null);
-  const [batchIndexing, setBatchIndexing] = useState<boolean>(false);
-  const [indexingSourceId, setIndexingSourceId] = useState<number | null>(null);
+  const [queuingBatch, setQueuingBatch] = useState<boolean>(false);
+  const batchIndexing = queuingBatch || isBatchActive;
   const docInputRef = useRef<HTMLInputElement>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
 
@@ -69,7 +71,10 @@ export default function SourcesPage() {
 
   useEffect(() => {
     loadSources();
-  }, []);
+    return subscribeRunComplete(() => {
+      loadSources();
+    });
+  }, [subscribeRunComplete]);
 
   // Handle multi-file batch upload (Without immediate auto-indexing)
   async function handleBatchUpload(files: File[]) {
@@ -116,6 +121,11 @@ export default function SourcesPage() {
         message: errors.join(" • "),
         type: "error",
       });
+    } else if (errors.length > 0) {
+      setToast({
+        message: `Uploaded ${uploadedCount} file(s). Some failed: ${errors.join(" • ")}`,
+        type: "error",
+      });
     } else {
       setToast({
         message: `Uploaded ${uploadedCount} file(s). Click "Index Unindexed Documents" below when ready to build their search index!`,
@@ -124,164 +134,80 @@ export default function SourcesPage() {
     }
   }
 
-  // Handle indexing unindexed sources (async 202 per source + polling to avoid proxy 502)
+  // Handle indexing unindexed sources (dispatched to global IndexingProvider so page navigation keeps progress toast alive)
   async function handleIndexUnindexed() {
     try {
-      setBatchIndexing(true);
-      const targets = sources.filter((s) => !s.is_indexed);
+      setQueuingBatch(true);
+      const targets = sources.filter((s) => !s.is_indexed && !activeSourceIds.includes(s.id));
       if (targets.length === 0) {
-        setToast({ message: "All documents are already indexed.", type: "success" });
+        setToast({
+          message: isBatchActive ? "Indexing is already running in the background." : "All documents are already indexed.",
+          type: "success",
+        });
         return;
       }
 
-      const queued: { sourceId: number; runId: number }[] = [];
+      const queued: Array<{ id: number; sourceId: number; sourceName: string; chunkCount?: number; status?: string }> = [];
       let queueErrors = 0;
       let firstError = "";
 
       for (const src of targets) {
         try {
           const run = await api.startIndexRun(src.id, {});
-          queued.push({ sourceId: src.id, runId: run.id });
+          queued.push({
+            id: run.id,
+            sourceId: src.id,
+            sourceName: src.name,
+            chunkCount: run.chunk_count,
+            status: run.status,
+          });
         } catch (err: any) {
           queueErrors += 1;
           if (!firstError) firstError = err?.message || "Failed to queue indexing.";
         }
       }
 
-      let completed = 0;
-      let failed = queueErrors;
-      const pendingIds = new Set(queued.map((q) => q.runId));
-      const transientErrors = new Map<number, number>();
-      const maxPolls = 800;
-
-      for (let i = 0; i < maxPolls && pendingIds.size > 0; i++) {
-        await new Promise((r) => setTimeout(r, 1500));
-        for (const runId of Array.from(pendingIds)) {
-          try {
-            const run = await api.getIndexRun(runId);
-            transientErrors.delete(runId);
-            if (run.status === "completed") {
-              completed += 1;
-              pendingIds.delete(runId);
-            } else if (run.status === "failed") {
-              failed += 1;
-              if (!firstError && run.error) firstError = run.error;
-              pendingIds.delete(runId);
-            }
-          } catch (err: any) {
-            const msg = String(err?.message || "");
-            const isTransient = /\(50[234]\)|Failed to fetch|NetworkError/i.test(msg);
-            const tries = (transientErrors.get(runId) || 0) + 1;
-            if (isTransient && tries < 5) {
-              transientErrors.set(runId, tries);
-              continue;
-            }
-            failed += 1;
-            if (!firstError) firstError = msg || "Failed to poll run status.";
-            pendingIds.delete(runId);
-          }
-        }
+      if (queued.length > 0) {
+        trackRuns(queued);
       }
-
-      const fresh = await loadSources();
-      const pending = fresh ? fresh.filter((s) => !s.is_indexed).length : null;
-      const pendingText = pending === null ? "" : ` ${pending} still pending.`;
-
-      if (failed > 0) {
+      if (queueErrors > 0) {
         setToast({
-          message:
-            `Indexing finished with errors: ${completed} completed, ${failed} failed.${pendingText}` +
-            (firstError ? ` ${firstError}` : ""),
+          message: `Failed to queue ${queueErrors} document(s). ${firstError}`,
           type: "error",
-        });
-      } else if (completed > 0) {
-        setToast({
-          message: `Indexed ${completed} document(s): ${completed} completed, 0 failed.${pendingText}`,
-          type: "success",
-        });
-      } else if (pending) {
-        setToast({
-          message: `No documents were indexed.${pendingText}`,
-          type: "error",
-        });
-      } else {
-        setToast({
-          message: "All documents are already indexed.",
-          type: "success",
         });
       }
     } catch (err: any) {
-      const fresh = await loadSources();
-      const pending = fresh ? fresh.filter((s) => !s.is_indexed).length : null;
       setToast({
-        message:
-          `Indexing request failed: ${err.message || "unknown error"}.` +
-          (pending === null ? "" : ` ${pending} document(s) still unindexed.`),
+        message: `Indexing request failed: ${err.message || "unknown error"}.`,
         type: "error",
       });
     } finally {
-      setBatchIndexing(false);
+      setQueuingBatch(false);
     }
   }
 
-  // Handle single source indexing (async 202 + polling)
+  // Handle single source indexing (dispatched to global IndexingProvider)
   async function handleIndexSingle(sourceId: number, sourceName: string) {
     try {
-      setIndexingSourceId(sourceId);
-      let currentRun = await api.startIndexRun(sourceId, {
+      const currentRun = await api.startIndexRun(sourceId, {
         version: 1,
         chunk_size: 800,
         chunk_overlap: 120,
       });
-
-      if (currentRun && currentRun.status === "running") {
-        let transientFailures = 0;
-        const maxPolls = 800;
-        for (let i = 0; i < maxPolls; i++) {
-          await new Promise((r) => setTimeout(r, 1500));
-          try {
-            currentRun = await api.getIndexRun(currentRun.id);
-            transientFailures = 0;
-          } catch (pollErr: any) {
-            const msg = String(pollErr?.message || "");
-            const isTransient = /\(50[234]\)|Failed to fetch|NetworkError/i.test(msg);
-            transientFailures += 1;
-            if (isTransient && transientFailures < 5) {
-              continue;
-            }
-            throw pollErr;
-          }
-          if (currentRun.status === "completed" || currentRun.status === "failed") {
-            break;
-          }
-        }
-      }
-
-      await loadSources();
-      if (currentRun?.status === "completed") {
-        setToast({
-          message: `Indexed "${sourceName}" (${currentRun.chunk_count ?? 0} chunks).`,
-          type: "success",
-        });
-      } else if (currentRun?.status === "failed") {
-        setToast({
-          message: currentRun.error || `Indexing "${sourceName}" failed.`,
-          type: "error",
-        });
-      } else {
-        setToast({
-          message: `Indexing "${sourceName}" is still running in the background.`,
-          type: "error",
-        });
-      }
+      trackRuns([
+        {
+          id: currentRun.id,
+          sourceId,
+          sourceName,
+          chunkCount: currentRun.chunk_count,
+          status: currentRun.status,
+        },
+      ]);
     } catch (err: any) {
-      await loadSources().catch(() => {});
       setToast({
         message: err.message || "Indexing failed.",
         type: "error",
       });
-    } finally {
-      setIndexingSourceId(null);
     }
   }
 
@@ -719,10 +645,10 @@ export default function SourcesPage() {
                             </span>
                             <button
                               onClick={() => handleIndexSingle(s.id, s.name)}
-                              disabled={indexingSourceId === s.id}
+                              disabled={activeSourceIds.includes(s.id)}
                               className="text-[11px] text-primary hover:underline font-medium"
                             >
-                              {indexingSourceId === s.id ? "Indexing..." : "Index Now"}
+                              {activeSourceIds.includes(s.id) ? "Indexing..." : "Index Now"}
                             </button>
                           </div>
                         )}

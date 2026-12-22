@@ -323,13 +323,29 @@ def chat_endpoint(
     # 3b. Conversational Greeting / Small-Talk Fast-Path
     greeting_reply = detect_conversational_intent(req.message, assistant.name)
     if greeting_reply is not None:
+        from generation.traces import record_query_trace
+        trace_id = record_query_trace(
+            db=db,
+            tenant_id=tenant_id,
+            raw_query=req.message,
+            history=[m.model_dump() for m in (req.history or [])],
+            route="greeting_fastpath",
+            route_reason="conversational_intent_greeting",
+            cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "greeting_fastpath"},
+            gate_decision="not_applicable",
+            model_name=target_model,
+            raw_llm_output=greeting_reply,
+            final_status="answered",
+            latency_ms={"total": 1.0},
+        )
         if req.stream:
             def sse_greeting():
                 yield f"data: {json.dumps({'delta': greeting_reply})}\n\n"
-                yield f"data: {json.dumps({'citations': [], 'status': 'answered', 'model_used': target_model})}\n\n"
+                yield f"data: {json.dumps({'trace_id': trace_id, 'citations': [], 'status': 'answered', 'model_used': target_model})}\n\n"
                 yield "data: [DONE]\n\n"
             return StreamingResponse(sse_greeting(), media_type="text/event-stream")
         return {
+            "trace_id": trace_id,
             "answer": greeting_reply,
             "citations": [],
             "status": "answered",
@@ -370,7 +386,7 @@ def chat_endpoint(
                     db.commit()
             except Exception:
                 db.rollback()
-            yield f"data: {json.dumps({'query_id': final_res.get('query_id'), 'citations': final_res.get('citations', []), 'claim_grounding': final_res.get('claim_grounding', []), 'status': final_res.get('status', 'answered'), 'model_used': target_model})}\n\n"
+            yield f"data: {json.dumps({'query_id': final_res.get('query_id'), 'trace_id': final_res.get('trace_id'), 'citations': final_res.get('citations', []), 'claim_grounding': final_res.get('claim_grounding', []), 'status': final_res.get('status', 'answered'), 'model_used': target_model})}\n\n"
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse_generator(), media_type="text/event-stream")
@@ -407,7 +423,16 @@ def chat_endpoint(
 
     return {
         "query_id": result.get("query_id"),
-        "answer": result.get("answer"),
+        "trace_id": result.get("trace_id"),
+        "answer": (
+            result.get("answer")
+            or result.get("provider_error_message")
+            or result.get("error_detail")
+            or result.get("insufficient_evidence_reason")
+        ),
+        "insufficient_evidence_reason": result.get("insufficient_evidence_reason"),
+        "provider_error": bool(result.get("provider_error") or result.get("status") == "llm_error"),
+        "provider_error_message": result.get("provider_error_message") or result.get("error_detail"),
         "citations": result.get("citations", []),
         "claim_grounding": result.get("claim_grounding", []),
         "status": result.get("status"),
@@ -503,7 +528,23 @@ def hosted_chat_endpoint(
     # 4b. Conversational Greeting / Small-Talk Fast-Path
     greeting_reply = detect_conversational_intent(req.message, assistant.name)
     if greeting_reply is not None:
+        from generation.traces import record_query_trace
+        trace_id = record_query_trace(
+            db=db,
+            tenant_id=assistant.tenant_id,
+            raw_query=req.message,
+            history=[m.model_dump() for m in (req.history or [])],
+            route="greeting_fastpath",
+            route_reason="conversational_intent_greeting",
+            cache_decision={"hit": False, "score": None, "key": None, "tier": "bypassed", "reason": "greeting_fastpath"},
+            gate_decision="not_applicable",
+            model_name=target_model,
+            raw_llm_output=greeting_reply,
+            final_status="answered",
+            latency_ms={"total": 1.0},
+        )
         return {
+            "trace_id": trace_id,
             "answer": greeting_reply,
             "citations": [],
             "status": "answered",
@@ -547,7 +588,7 @@ def hosted_chat_endpoint(
                     yield f"data: {json.dumps({'delta': evt['delta']})}\n\n"
                 elif evt["type"] == "done":
                     final_res = evt["result"]
-            yield f"data: {json.dumps({'query_id': final_res.get('query_id'), 'citations': final_res.get('citations', []), 'claim_grounding': final_res.get('claim_grounding', []), 'status': final_res.get('status', 'answered'), 'assistant': {'name': assistant.name, 'slug': assistant.slug, 'description': assistant.description}, 'model_used': target_model})}\n\n"
+            yield f"data: {json.dumps({'query_id': final_res.get('query_id'), 'trace_id': final_res.get('trace_id'), 'citations': final_res.get('citations', []), 'claim_grounding': final_res.get('claim_grounding', []), 'status': final_res.get('status', 'answered'), 'assistant': {'name': assistant.name, 'slug': assistant.slug, 'description': assistant.description}, 'model_used': target_model})}\n\n"
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse_hosted(), media_type="text/event-stream")
@@ -568,7 +609,16 @@ def hosted_chat_endpoint(
 
     return {
         "query_id": result.get("query_id"),
-        "answer": result.get("answer"),
+        "trace_id": result.get("trace_id"),
+        "answer": (
+            result.get("answer")
+            or result.get("provider_error_message")
+            or result.get("error_detail")
+            or result.get("insufficient_evidence_reason")
+        ),
+        "insufficient_evidence_reason": result.get("insufficient_evidence_reason"),
+        "provider_error": bool(result.get("provider_error") or result.get("status") == "llm_error"),
+        "provider_error_message": result.get("provider_error_message") or result.get("error_detail"),
         "citations": result.get("citations", []),
         "claim_grounding": result.get("claim_grounding", []),
         "status": result.get("status"),

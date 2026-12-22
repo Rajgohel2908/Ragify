@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text, func
 
 from db import (
-    Record, Source, SourceVersion, CleaningProposal, QualityReport,
+    Record, Source, SourceVersion, CleaningProposal, QualityReport, ColumnRole,
+    Document, Chunk, SemanticTable, SemanticColumn,
     assert_source_owned, tenant_sql_predicate, describe_exception_safely,
 )
 from routing.context import StructuredTableSchema
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 NUMERIC_REGEX = re.compile(r"^\s*-?[0-9][0-9,]*(\.[0-9]+)?\s*$")
 MAX_GROUPS = 50
+MAX_LIST_ROWS = 25
 
 
 def _parse_num(val: Any) -> Tuple[str, Optional[float]]:
@@ -151,7 +153,7 @@ def execute_aggregation(
     Bound parameters only, zero SQL interpolation.
     """
     op = op.lower().strip()
-    if op not in ("count", "sum", "avg", "min", "max"):
+    if op not in ("count", "sum", "avg", "min", "max", "list"):
         raise ValueError(f"Unsupported operation '{op}'.")
 
     v_no = version if version is not None else table_schema.version
@@ -424,6 +426,130 @@ def execute_aggregation(
             "display_columns": display_cols,
             "data_quality_notes": data_quality_notes,
             "sql_description": sql_description,
+        }
+
+    # 3b. Handle list template (enumerate rows of one table safely, capped at MAX_LIST_ROWS)
+    if op == "list":
+        identifier_col = (
+            table_schema.identifier_columns[0]
+            if table_schema.identifier_columns
+            else None
+        )
+        preferred_cols = [
+            c for c in table_schema.columns
+            if c != identifier_col and table_schema.column_roles.get(c) in ("category", "free_text", "optional", "numeric")
+        ]
+        if not identifier_col and preferred_cols:
+            identifier_col = preferred_cols[0]
+            preferred_cols = preferred_cols[1:]
+        display_cols = preferred_cols[:5]
+
+        all_active_recs: List[Any] = []
+        if dialect == "postgresql":
+            params_l: Dict[str, Any] = {
+                "source_id": source_id,
+                "version_no": v_no,
+                "status": "active",
+                **t_params,
+            }
+            f_clauses = []
+            for i, (f_col, f_val) in enumerate(active_filters):
+                params_l[f"fcol_{i}"] = f_col
+                params_l[f"fval_{i}"] = f_val
+                f_clauses.append(f"lower(trim(data ->> :fcol_{i})) = lower(trim(:fval_{i}))")
+            f_sql = (" AND " + " AND ".join(f_clauses)) if f_clauses else ""
+            raw_list_rows = db.execute(
+                text(
+                    f"SELECT data FROM records "
+                    f"WHERE source_id = :source_id{t_sql} AND version_no = :version_no AND status = :status{f_sql} "
+                    f"ORDER BY id ASC"
+                ),
+                params_l,
+            ).fetchall()
+            all_active_recs = [r[0] or {} for r in raw_list_rows]
+        else:
+            q_list = db.query(Record).filter(
+                Record.source_id == source_id,
+                Record.version_no == v_no,
+                Record.status == "active",
+            ).order_by(Record.id.asc()).all()
+            for r in q_list:
+                d = r.data or {}
+                ok = True
+                for fc, fv in active_filters:
+                    vr = d.get(fc)
+                    if vr is None or str(vr).strip().lower() != fv.strip().lower():
+                        ok = False
+                        break
+                if ok:
+                    all_active_recs.append(d)
+
+        rows_considered = len(all_active_recs)
+        if rows_considered == 0:
+            return {
+                "success": False,
+                "reason": "no_matching_rows",
+                "match_status": "no_matching_rows",
+                "template": "list",
+                "source_id": source_id,
+                "source_name": source_name,
+                "version": v_no,
+                "column": None,
+                "op": "list",
+                "group_by": None,
+                "filters": deduped_filters,
+                "rows_considered": 0,
+                "rows_used": 0,
+                "rows_excluded_non_numeric": 0,
+                "rows_null": 0,
+                "result_value": None,
+                "list_rows": [],
+                "list_limit": MAX_LIST_ROWS,
+                "list_truncated": False,
+                "data_quality_notes": [],
+                "sql_description": f"SELECT * FROM records WHERE {where_desc} LIMIT {MAX_LIST_ROWS}",
+            }
+
+        list_rows: List[Dict[str, Any]] = []
+        for idx, d in enumerate(all_active_recs[:MAX_LIST_ROWS], start=1):
+            id_val = str(d.get(identifier_col, "")).strip() if identifier_col else f"Row {idx}"
+            if not id_val:
+                id_val = f"Row {idx}"
+            fields = {}
+            for dc in display_cols:
+                dv = d.get(dc)
+                if dv is not None and str(dv).strip():
+                    fields[dc] = str(dv).strip()
+            list_rows.append({"identifier_value": id_val, "fields": fields})
+
+        used_cols_list = ([identifier_col] if identifier_col else []) + display_cols + [fc for fc, _ in active_filters]
+        return {
+            "success": True,
+            "reason": None,
+            "match_status": "matched",
+            "null_handling_rule": "active_rows_listed",
+            "columns_used": list(dict.fromkeys(used_cols_list)),
+            "result_row_count": rows_considered,
+            "template": "list",
+            "source_id": source_id,
+            "source_name": source_name,
+            "version": v_no,
+            "column": identifier_col,
+            "op": "list",
+            "group_by": None,
+            "filters": deduped_filters,
+            "rows_considered": rows_considered,
+            "rows_used": rows_considered,
+            "rows_excluded_non_numeric": 0,
+            "rows_null": 0,
+            "result_value": rows_considered,
+            "list_rows": list_rows,
+            "list_limit": MAX_LIST_ROWS,
+            "list_truncated": rows_considered > MAX_LIST_ROWS,
+            "identifier_column": identifier_col,
+            "display_columns": display_cols,
+            "data_quality_notes": [],
+            "sql_description": f"SELECT * FROM records WHERE {where_desc} LIMIT {MAX_LIST_ROWS}",
         }
 
     # 4. Standard Aggregations (count, sum, avg, min, max)
@@ -737,9 +863,15 @@ def execute_aggregation(
 
     outlier_info = _evaluate_outliers(used_numeric_items, op, column)
 
-    # 5. Check for zero usable numeric rows
+    # 5. Check for empty matching rows vs zero usable numeric rows
     reason = None
-    if op in ("sum", "avg", "min", "max") and rows_used == 0:
+    match_status = "matched"
+    if rows_considered == 0 and active_filters:
+        match_status = "no_matching_rows"
+        if op in ("sum", "avg", "min", "max"):
+            reason = "no_matching_rows"
+    elif op in ("sum", "avg", "min", "max") and rows_used == 0:
+        match_status = "no_numeric_values"
         reason = "no_numeric_values"
 
     used_columns = set()
@@ -764,6 +896,11 @@ def execute_aggregation(
     return {
         "success": (reason is None),
         "reason": reason,
+        "match_status": match_status,
+        "null_handling_rule": "null_and_empty_excluded_before_aggregation" if column else "count_includes_active_rows",
+        "unit_format_rule": "numeric_comma_stripped_2dp",
+        "columns_used": sorted(used_columns),
+        "result_row_count": rows_used,
         "template": template_name,
         "source_id": source_id,
         "source_name": source_name,
@@ -787,6 +924,136 @@ def execute_aggregation(
         "display_columns": [],
         "data_quality_notes": data_quality_notes,
         "sql_description": sql_description,
+    }
+
+
+def execute_multi_source_aggregation(
+    db: Session,
+    table_schemas: List[StructuredTableSchema],
+    op: str,
+    column_map: Optional[Dict[int, Optional[str]]] = None,
+    group_by: Optional[str] = None,
+    filters_by_source: Optional[Dict[int, List[Tuple[str, str]]]] = None,
+    versions_by_source: Optional[Dict[int, int]] = None,
+) -> Dict[str, Any]:
+    """
+    Phase H6: Deterministic multi-source SQL aggregation (never lets LLM do arithmetic over chunks).
+    Executes per-source SQL via execute_aggregation() and combines scalars with full provenance breakdown.
+    """
+    if not table_schemas or len(table_schemas) < 2:
+        raise ValueError("execute_multi_source_aggregation requires at least 2 structured table schemas.")
+    op_clean = op.lower().strip()
+    if op_clean not in ("count", "sum", "avg", "min", "max"):
+        raise ValueError(f"Unsupported multi-source operation '{op}'.")
+
+    per_source_results: List[Dict[str, Any]] = []
+    total_considered = 0
+    total_used = 0
+    total_excluded = 0
+    total_null = 0
+    combined_filters: List[Dict[str, Any]] = []
+    used_cols_all: Set[str] = set()
+    sql_parts: List[str] = []
+
+    for ts in table_schemas:
+        sid = ts.source_id
+        col = (column_map or {}).get(sid)
+        filts = list((filters_by_source or {}).get(sid, []))
+        v_no = (versions_by_source or {}).get(sid, ts.version)
+        # Apply only filters whose column exists on this table
+        valid_filts = [(c, v) for c, v in filts if c in set(ts.columns)]
+        grp = group_by if (group_by and group_by in set(ts.columns)) else None
+
+        res = execute_aggregation(
+            db=db,
+            table_schema=ts,
+            op=op_clean,
+            column=col,
+            group_by=grp,
+            filters=valid_filts,
+            version=v_no,
+        )
+        per_source_results.append(res)
+        total_considered += int(res.get("rows_considered") or 0)
+        total_used += int(res.get("rows_used") or 0)
+        total_excluded += int(res.get("rows_excluded_non_numeric") or 0)
+        total_null += int(res.get("rows_null") or 0)
+        combined_filters.extend(res.get("filters") or [])
+        used_cols_all.update(res.get("columns_used") or [])
+        sql_parts.append(f"[{ts.source_name}] {res.get('sql_description')}")
+
+    valid_vals = [
+        (r.get("result_value"), int(r.get("rows_used") or 0))
+        for r in per_source_results
+        if r.get("result_value") is not None
+    ]
+
+    combined_val: Optional[float] = None
+    reason: Optional[str] = None
+    if op_clean == "count":
+        combined_val = int(sum(int(r.get("result_value") or 0) for r in per_source_results))
+    elif not valid_vals:
+        reason = "no_numeric_values"
+    elif op_clean == "sum":
+        combined_val = float(sum(float(v) for v, _ in valid_vals))
+    elif op_clean == "avg":
+        w_sum = sum(n for _, n in valid_vals)
+        combined_val = (sum(float(v) * n for v, n in valid_vals) / w_sum) if w_sum > 0 else None
+    elif op_clean == "min":
+        combined_val = float(min(float(v) for v, _ in valid_vals))
+    elif op_clean == "max":
+        combined_val = float(max(float(v) for v, _ in valid_vals))
+
+    # Deduplicate combined filters cleanly while merging variants across sources
+    seen_comb_filts: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for cf in combined_filters:
+        ck = (str(cf.get("column") or "").lower(), str(cf.get("value") or "").lower())
+        if ck not in seen_comb_filts:
+            seen_comb_filts[ck] = dict(cf)
+        else:
+            prev_v = list(seen_comb_filts[ck].get("variants") or [])
+            for v in (cf.get("variants") or []):
+                if v not in prev_v:
+                    prev_v.append(v)
+            seen_comb_filts[ck]["variants"] = prev_v
+    deduped_combined_filters = list(seen_comb_filts.values())
+
+    return {
+        "success": (reason is None),
+        "reason": reason,
+        "is_multi_source": True,
+        "template": f"multi_source_{op_clean}",
+        "source_id": table_schemas[0].source_id,
+        "source_name": " + ".join(f"{r['source_name']} v{r['version']}" for r in per_source_results),
+        "version": table_schemas[0].version,
+        "column": next((c for c in (column_map or {}).values() if c), None),
+        "op": op_clean,
+        "group_by": None,
+        "filters": deduped_combined_filters,
+        "columns_used": sorted(used_cols_all),
+        "rows_considered": total_considered,
+        "rows_used": total_used,
+        "rows_excluded_non_numeric": total_excluded,
+        "rows_null": total_null,
+        "result_value": combined_val,
+        "per_source": [
+            {
+                "source_id": r["source_id"],
+                "source_name": r["source_name"],
+                "version": r["version"],
+                "op": r["op"],
+                "column": r.get("column"),
+                "filters": r.get("filters") or [],
+                "rows_considered": r.get("rows_considered", 0),
+                "rows_used": r.get("rows_used", 0),
+                "result_value": r.get("result_value"),
+                "sql_description": r.get("sql_description"),
+            }
+            for r in per_source_results
+        ],
+        "null_handling_rule": "null_and_empty_excluded_before_aggregation" if op_clean != "count" else "count_includes_active_rows",
+        "sql_description": " + ".join(sql_parts),
+        "data_quality_notes": [],
     }
 
 
@@ -889,3 +1156,149 @@ def _build_data_quality_notes(
         data_quality_notes.insert(0, "Warning: Query executed on uncleaned data (Version 1). Known quality issues exist.")
 
     return data_quality_notes
+
+
+def execute_corpus_overview(
+    db: Session,
+    source_ids: Optional[List[int]] = None,
+    tenant_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Build a grounded deterministic overview of structured tables and document sources
+    within the caller's allowed source_ids. Zero LLM calls.
+    """
+    q = db.query(Source)
+    if tenant_id is not None:
+        q = q.filter(Source.tenant_id == tenant_id)
+    if source_ids is not None:
+        if not source_ids:
+            sources = []
+        else:
+            sources = q.filter(Source.id.in_(list(source_ids))).order_by(Source.id.asc()).all()
+    else:
+        sources = q.order_by(Source.id.asc()).all()
+
+    if not sources:
+        return {
+            "success": False,
+            "reason": "no_matching_rows",
+            "match_status": "no_matching_rows",
+            "template": "overview",
+            "op": "overview",
+            "column": None,
+            "group_by": None,
+            "filters": [],
+            "source_id": None,
+            "source_name": "workspace",
+            "version": 1,
+            "rows_considered": 0,
+            "rows_used": 0,
+            "rows_excluded_non_numeric": 0,
+            "rows_null": 0,
+            "result_value": 0,
+            "overview_sources": [],
+            "data_quality_notes": [],
+            "sql_description": "SELECT overview of workspace sources",
+        }
+
+    sid_list = [s.id for s in sources]
+    sem_tables = {
+        st.source_id: st
+        for st in db.query(SemanticTable).filter(SemanticTable.source_id.in_(sid_list)).all()
+    }
+    sem_cols_by_tbl: Dict[int, List[str]] = {}
+    if sem_tables:
+        tbl_ids = [st.id for st in sem_tables.values()]
+        for sc in db.query(SemanticColumn).filter(SemanticColumn.table_id.in_(tbl_ids)).order_by(SemanticColumn.id.asc()).all():
+            sem_cols_by_tbl.setdefault(sc.table_id, []).append(sc.column_name)
+
+    role_cols_by_src: Dict[int, List[str]] = {}
+    for cr in db.query(ColumnRole).filter(ColumnRole.source_id.in_(sid_list)).order_by(ColumnRole.id.asc()).all():
+        role_cols_by_src.setdefault(cr.source_id, []).append(cr.column_name)
+
+    overview_sources: List[Dict[str, Any]] = []
+    total_rows = 0
+    for src in sources:
+        st = sem_tables.get(src.id)
+        cols = sem_cols_by_tbl.get(st.id, []) if st is not None else []
+        if not cols:
+            cols = role_cols_by_src.get(src.id, [])
+        has_active_records = (
+            db.query(Record.id).filter(Record.source_id == src.id, Record.status == "active").first() is not None
+        )
+        if st is not None or cols or has_active_records or src.source_type in ("csv", "xlsx", "postgres_table", "table", "structured"):
+            latest_ver = (
+                db.query(func.max(Record.version_no))
+                .filter(Record.source_id == src.id, Record.status == "active")
+                .scalar()
+                or 1
+            )
+            rec_cnt = int(
+                db.query(func.count(Record.id))
+                .filter(Record.source_id == src.id, Record.version_no == latest_ver, Record.status == "active")
+                .scalar()
+                or 0
+            )
+            if not cols and rec_cnt > 0:
+                sample_rec = (
+                    db.query(Record)
+                    .filter(Record.source_id == src.id, Record.version_no == latest_ver, Record.status == "active")
+                    .first()
+                )
+                if sample_rec and isinstance(sample_rec.data, dict):
+                    cols = list(sample_rec.data.keys())
+            total_rows += rec_cnt
+            overview_sources.append({
+                "source_id": src.id,
+                "source_name": src.name,
+                "kind": "table",
+                "version": int(latest_ver),
+                "rows_used": rec_cnt,
+                "columns": cols,
+            })
+        else:
+            doc_cnt = int(db.query(func.count(Document.id)).filter(Document.source_id == src.id).scalar() or 0)
+            chunk_cnt = int(db.query(func.count(Chunk.id)).filter(Chunk.source_id == src.id).scalar() or 0)
+            first_doc = db.query(Document).filter(Document.source_id == src.id).order_by(Document.id.asc()).first()
+            first_chunk = db.query(Chunk).filter(Chunk.source_id == src.id).order_by(Chunk.id.asc()).first()
+            snippet = ""
+            if first_chunk and first_chunk.content:
+                clean_snip = " ".join(first_chunk.content.strip().split())
+                snippet = (clean_snip[:160] + "...") if len(clean_snip) > 160 else clean_snip
+            total_rows += max(chunk_cnt, doc_cnt)
+            overview_sources.append({
+                "source_id": src.id,
+                "source_name": src.name,
+                "kind": "document",
+                "version": 1,
+                "rows_used": chunk_cnt,
+                "document_count": doc_cnt,
+                "chunk_count": chunk_cnt,
+                "title": (first_doc.title if first_doc and first_doc.title else src.name),
+                "snippet": snippet,
+            })
+
+    return {
+        "success": True,
+        "reason": None,
+        "match_status": "matched",
+        "null_handling_rule": "workspace_metadata_summary",
+        "columns_used": [],
+        "result_row_count": len(overview_sources),
+        "template": "overview",
+        "op": "overview",
+        "column": None,
+        "group_by": None,
+        "filters": [],
+        "source_id": sources[0].id,
+        "source_name": "workspace",
+        "version": 1,
+        "rows_considered": len(overview_sources),
+        "rows_used": total_rows,
+        "rows_excluded_non_numeric": 0,
+        "rows_null": 0,
+        "result_value": len(overview_sources),
+        "overview_sources": overview_sources,
+        "data_quality_notes": [],
+        "sql_description": f"Workspace metadata summary across {len(overview_sources)} active sources",
+    }

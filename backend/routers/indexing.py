@@ -116,6 +116,90 @@ class IndexRequest(BaseModel):
     chunk_size: Optional[int] = None
     chunk_overlap: Optional[int] = None
     chunk_strategy: Optional[str] = "paragraph"
+    chunker_version: Optional[str] = None
+    rechunk: bool = False
+
+
+def create_rechunk_source_version(
+    db: Session,
+    source_id: int,
+    base_version: int,
+    note: str = "rechunk",
+) -> int:
+    """
+    Create a new immutable SourceVersion when re-chunking, cloning active Document and
+    Record rows from `base_version` to `new_version` without modifying prior version data.
+    """
+    max_ver = (
+        db.query(func.max(SourceVersion.version_no))
+        .filter(SourceVersion.source_id == source_id)
+        .scalar()
+    )
+    new_version = (int(max_ver) if max_ver is not None else int(base_version)) + 1
+    base_sv = (
+        db.query(SourceVersion)
+        .filter(SourceVersion.source_id == source_id, SourceVersion.version_no == base_version)
+        .first()
+    )
+    source = db.query(Source).filter(Source.id == source_id).first()
+    t_id = source.tenant_id if source else (base_sv.tenant_id if base_sv else 1)
+
+    new_sv = SourceVersion(
+        tenant_id=t_id,
+        source_id=source_id,
+        version_no=new_version,
+        parent_version=base_version,
+        note=note,
+        profile=dict(base_sv.profile) if (base_sv and isinstance(base_sv.profile, dict)) else {},
+    )
+    db.add(new_sv)
+
+    active_docs = (
+        db.query(Document)
+        .filter(Document.source_id == source_id, Document.version_no == base_version, Document.status == "active")
+        .order_by(Document.id.asc())
+        .all()
+    )
+    for d in active_docs:
+        db.add(Document(
+            tenant_id=d.tenant_id,
+            source_id=d.source_id,
+            modality=d.modality,
+            title=d.title,
+            url=d.url,
+            page_number=d.page_number,
+            content=d.content,
+            content_hash=d.content_hash,
+            word_count=d.word_count,
+            extraction_confidence=d.extraction_confidence,
+            published_at=d.published_at,
+            metadata_=dict(d.metadata_) if isinstance(d.metadata_, dict) else {},
+            quality=dict(d.quality) if isinstance(d.quality, dict) else {},
+            version_no=new_version,
+            status="active",
+        ))
+
+    active_recs = (
+        db.query(Record)
+        .filter(Record.source_id == source_id, Record.version_no == base_version, Record.status == "active")
+        .order_by(Record.id.asc())
+        .all()
+    )
+    for r in active_recs:
+        db.add(Record(
+            tenant_id=r.tenant_id,
+            source_id=r.source_id,
+            row_index=r.row_index,
+            data=dict(r.data) if isinstance(r.data, dict) else r.data,
+            version_no=new_version,
+            status="active",
+            metadata_=dict(r.metadata_) if isinstance(r.metadata_, dict) else {},
+        ))
+
+    db.commit()
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=t_id, source_id=source_id)
+    return new_version
 
 
 # Run lifecycle guarantees (no schema change needed):
@@ -179,6 +263,7 @@ def _serialize_run(run: IndexRun) -> dict:
         "embed_dim": run.embed_dim,
         "chunk_size": run.chunk_size,
         "chunk_overlap": run.chunk_overlap,
+        "chunker_version": getattr(run, "chunker_version", "chunker-v1"),
         "chunk_count": run.chunk_count,
         "status": run.status,
         "error": run.error,
@@ -215,7 +300,7 @@ def _flush_chunk_batch(
     if not still_running:
         raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
 
-    texts = [c["content"] for c in batch]
+    texts = [c.get("embedded_content") or c["content"] for c in batch]
     _log_memory("before_embed_batch", run_id=run_id, source_id=source_id, chunks=total_chunks_so_far, batch=batch_num)
     logger.info(
         "Embedding batch started (run_id=%s, source_id=%s, batch=%d, batch_size=%d, total_after=%d)",
@@ -229,8 +314,20 @@ def _flush_chunk_batch(
         run_id, source_id, batch_num, len(embeddings),
     )
 
+    from indexing.injection_detector import detect_chunk_injection
+
     added_chunks = []
+    quarantine_enabled = bool(getattr(config, "INGEST_QUARANTINE_INJECTIONS", True))
     for c_data, emb in zip(batch, embeddings):
+        c_meta = dict(c_data.get("metadata") or {})
+        inj = detect_chunk_injection(c_data["content"]) if c_data.get("record_id") is None else {"suspicious": False, "origin_flag": "clean", "score": 0.0, "matched_patterns": []}
+        origin_flag = c_data.get("origin_flag") or c_meta.get("origin_flag") or inj["origin_flag"]
+        is_quar = bool(c_data.get("quarantined") or c_meta.get("quarantined") or (quarantine_enabled and origin_flag == "injection_suspect"))
+        if origin_flag == "injection_suspect":
+            c_meta["origin_flag"] = origin_flag
+            c_meta["quarantined"] = is_quar
+            c_meta["injection_score"] = inj["score"]
+            c_meta["injection_patterns"] = inj["matched_patterns"]
         ch = Chunk(
             tenant_id=tenant_id,
             index_run_id=run_id,
@@ -242,7 +339,15 @@ def _flush_chunk_batch(
             content_hash=c_data["content_hash"],
             token_estimate=c_data["token_estimate"],
             embedding=emb,
-            metadata_=safe_json(c_data["metadata"]),
+            source_version=int(c_data.get("source_version") or c_meta.get("source_version") or 1),
+            section_id=c_data.get("section_id") or c_meta.get("section_id"),
+            heading_path=c_data.get("heading_path") or c_meta.get("heading_path"),
+            origin=c_data.get("origin") or c_meta.get("origin") or "native_text",
+            origin_confidence=c_data.get("origin_confidence") if c_data.get("origin_confidence") is not None else c_meta.get("origin_confidence"),
+            origin_flag=origin_flag,
+            quarantined=is_quar,
+            chunker_version=c_data.get("chunker_version") or c_meta.get("chunker_version") or "chunker-v1",
+            metadata_=safe_json(c_meta),
         )
         db.add(ch)
         added_chunks.append(ch)
@@ -357,55 +462,60 @@ def _resolve_pending_pdf_ocr(
                 if not still_running:
                     raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
 
-                doc = db.query(Document).filter(Document.id == doc_id).first()
-                if not doc or doc.modality != "ocr_pending":
-                    continue
-
-                p_num = int(page_no or 1)
+                doc = None
                 try:
-                    ocr_res = ocr_pdf_page(fitz_doc, p_num, seen_page_ocr=seen_page_ocr)
-                    ocr_text = (ocr_res.get("text") or "").replace("\x00", "").strip()
-                    existing_text = (doc.content or "").replace("\x00", "").strip()
-                    combined = f"{existing_text}\n{ocr_text}".strip() if existing_text and ocr_text else (ocr_text or existing_text)
+                    doc = db.query(Document).filter(Document.id == doc_id).first()
+                    if not doc or doc.modality != "ocr_pending":
+                        continue
 
-                    doc.content = combined
-                    doc.content_hash = compute_content_hash(combined)
-                    doc.word_count = len(combined.split())
-                    doc.modality = ocr_res.get("modality", "ocr")
-                    doc.extraction_confidence = ocr_res.get("confidence")
-                    doc.quality = safe_json(run_all_checks(combined))
-                    doc.metadata_ = {}
-                    db.commit()
-                    logger.info(
-                        "Deferred PDF OCR page completed (run_id=%s, doc_id=%s, page=%d, chars=%d, modality=%s)",
-                        run_id, doc_id, p_num, len(combined), doc.modality,
-                    )
-                except (GeminiOCRError, TesseractUnavailableError) as exc:
-                    db.rollback()
-                    doc = db.query(Document).filter(Document.id == doc_id).first()
-                    if doc:
-                        doc.modality = "ocr_failed"
-                        doc.status = "quarantined"
-                        doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": str(exc)})
+                    p_num = int(page_no or 1)
+                    try:
+                        ocr_res = ocr_pdf_page(fitz_doc, p_num, seen_page_ocr=seen_page_ocr)
+                        ocr_text = (ocr_res.get("text") or "").replace("\x00", "").strip()
+                        existing_text = (doc.content or "").replace("\x00", "").strip()
+                        combined = f"{existing_text}\n{ocr_text}".strip() if existing_text and ocr_text else (ocr_text or existing_text)
+
+                        doc.content = combined
+                        doc.content_hash = compute_content_hash(combined)
+                        doc.word_count = len(combined.split())
+                        doc.modality = ocr_res.get("modality", "ocr")
+                        doc.extraction_confidence = ocr_res.get("confidence")
+                        doc.quality = safe_json(run_all_checks(combined))
+                        doc.metadata_ = {}
                         db.commit()
-                    logger.warning(
-                        "Deferred PDF OCR page failed (run_id=%s, doc_id=%s, page=%d): %s",
-                        run_id, doc_id, p_num, str(exc),
-                    )
-                except Exception as exc:
-                    db.rollback()
-                    doc = db.query(Document).filter(Document.id == doc_id).first()
-                    if doc:
-                        doc.modality = "ocr_failed"
-                        doc.status = "quarantined"
-                        doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": f"OCR failed ({type(exc).__name__})."})
-                        db.commit()
-                    logger.warning(
-                        "Deferred PDF OCR page error (run_id=%s, doc_id=%s, page=%d): %s",
-                        run_id, doc_id, p_num, type(exc).__name__,
-                    )
+                        logger.info(
+                            "Deferred PDF OCR page completed (run_id=%s, doc_id=%s, page=%d, chars=%d, modality=%s)",
+                            run_id, doc_id, p_num, len(combined), doc.modality,
+                        )
+                    except (GeminiOCRError, TesseractUnavailableError) as exc:
+                        db.rollback()
+                        doc = db.query(Document).filter(Document.id == doc_id).first()
+                        if doc:
+                            doc.modality = "ocr_failed"
+                            doc.status = "quarantined"
+                            doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": str(exc)})
+                            db.commit()
+                        logger.warning(
+                            "Deferred PDF OCR page failed (run_id=%s, doc_id=%s, page=%d): %s",
+                            run_id, doc_id, p_num, str(exc),
+                        )
+                    except Exception as exc:
+                        db.rollback()
+                        doc = db.query(Document).filter(Document.id == doc_id).first()
+                        if doc:
+                            doc.modality = "ocr_failed"
+                            doc.status = "quarantined"
+                            doc.metadata_ = safe_json({"ocr_failed": True, "quarantine_reason": f"OCR failed ({type(exc).__name__})."})
+                            db.commit()
+                        logger.warning(
+                            "Deferred PDF OCR page error (run_id=%s, doc_id=%s, page=%d): %s",
+                            run_id, doc_id, p_num, type(exc).__name__,
+                        )
                 finally:
-                    db.expunge_all()
+                    if doc is not None:
+                        from sqlalchemy import inspect as sa_inspect
+                        if sa_inspect(doc).session is not None:
+                            db.expunge(doc)
                     fitz.TOOLS.store_shrink(100)
                     _trim_memory()
         finally:
@@ -425,6 +535,8 @@ def perform_indexing(
     chunk_overlap: Optional[int] = None,
     chunk_strategy: Optional[str] = "paragraph",
     existing_run_id: Optional[int] = None,
+    chunker_version: Optional[str] = None,
+    rechunk: bool = False,
 ) -> IndexRun:
     """
     Perform indexing of active content for a source version into pgvector
@@ -439,6 +551,10 @@ def perform_indexing(
     source_type = source.source_type
     t_id = source.tenant_id   # verified parent source (NOT NULL)
 
+    c_size = chunk_size if chunk_size is not None else config.CHUNK_SIZE
+    c_overlap = chunk_overlap if chunk_overlap is not None else config.CHUNK_OVERLAP
+    eff_chunker_ver = chunker_version or getattr(config, "CHUNKER_VERSION", "chunker-v2-tok")
+
     if version is not None:
         target_version = version
     else:
@@ -449,16 +565,41 @@ def perform_indexing(
         )
         target_version = latest_ver if latest_ver is not None else 1
 
-    c_size = chunk_size if chunk_size is not None else config.CHUNK_SIZE
-    c_overlap = chunk_overlap if chunk_overlap is not None else config.CHUNK_OVERLAP
-
     if existing_run_id is not None:
         run_id = existing_run_id
         run = db.query(IndexRun).filter(IndexRun.id == run_id, IndexRun.source_id == source_id).first()
         if not run:
             raise HTTPException(status_code=404, detail=f"Index run {run_id} not found.")
+        if getattr(run, "chunker_version", None):
+            eff_chunker_ver = run.chunker_version
     else:
         reap_stale_index_runs(db, source_id)
+        if version is None:
+            prev_completed = (
+                db.query(IndexRun)
+                .filter(
+                    IndexRun.source_id == source_id,
+                    IndexRun.source_version == target_version,
+                    IndexRun.status == "completed",
+                )
+                .order_by(IndexRun.id.desc())
+                .first()
+            )
+            params_changed = bool(
+                prev_completed
+                and (
+                    getattr(prev_completed, "chunker_version", "chunker-v1") != eff_chunker_ver
+                    or prev_completed.chunk_size != c_size
+                    or prev_completed.chunk_overlap != c_overlap
+                )
+            )
+            if rechunk or params_changed:
+                target_version = create_rechunk_source_version(
+                    db,
+                    source_id=source_id,
+                    base_version=target_version,
+                    note=f"rechunk:{eff_chunker_ver}",
+                )
 
         # 1. Create index_runs row in 'running' status
         run = IndexRun(
@@ -470,6 +611,7 @@ def perform_indexing(
             chunk_size=c_size,
             chunk_overlap=c_overlap,
             chunk_count=0,
+            chunker_version=eff_chunker_ver,
             status="running",
             error=None,
         )
@@ -517,8 +659,43 @@ def perform_indexing(
         # 1b. Resolve any deferred scanned-PDF OCR pages BEFORE loading FastEmbed (~200 MB RSS)
         _resolve_pending_pdf_ocr(db, run_id, source_id, target_version, started)
 
+        # 1c. Auto-detect Hindi/Hinglish content to pick multilingual-e5-small when enabled
+        from indexing.reembed import choose_default_embed_model_for_source
+        sample_doc_rows = (
+            db.query(Document.content)
+            .filter(
+                Document.source_id == source_id,
+                Document.version_no == target_version,
+                Document.status == "active",
+            )
+            .limit(20)
+            .all()
+        )
+        sample_texts = [r[0] for r in sample_doc_rows if r and r[0]]
+        if not sample_texts and active_rec_count > 0:
+            sample_rec_rows = (
+                db.query(Record.data)
+                .filter(
+                    Record.source_id == source_id,
+                    Record.version_no == target_version,
+                    Record.status == "active",
+                )
+                .limit(20)
+                .all()
+            )
+            sample_texts = [str(r[0]) for r in sample_rec_rows if r and r[0]]
+        eff_embed_model = choose_default_embed_model_for_source(sample_texts)
+        if eff_embed_model != config.EMBED_MODEL:
+            run_row = db.query(IndexRun).filter(IndexRun.id == run_id).first()
+            if run_row is not None:
+                run_row.embed_model = eff_embed_model
+            source_row = db.query(Source).filter(Source.id == source_id).first()
+            if source_row is not None and not getattr(source_row, "active_embed_model", None):
+                source_row.active_embed_model = eff_embed_model
+            db.commit()
+
         _log_memory("before_load_embedder", run_id=run_id, source_id=source_id)
-        embedder = get_embedder()
+        embedder = get_embedder(model_name=eff_embed_model)
         if hasattr(embedder, "_ensure_loaded"):
             embedder._ensure_loaded()
         config.validate_embed_dim(embedder.dimension)
@@ -577,6 +754,8 @@ def perform_indexing(
                 chunk_strategy=chunk_strategy or "paragraph",
                 seen_hashes=seen_hashes,
                 start_chunk_index=total_chunks + len(pending_batch),
+                chunker_version=eff_chunker_ver,
+                embed_model=eff_embed_model,
             )
             logger.info(
                 "Chunks generated for document batch (run_id=%s, source_id=%s, doc_count=%d, chunks=%d)",
@@ -634,6 +813,8 @@ def perform_indexing(
                 chunk_strategy=chunk_strategy or "paragraph",
                 seen_hashes=seen_hashes,
                 start_chunk_index=total_chunks + len(pending_batch),
+                chunker_version=eff_chunker_ver,
+                embed_model=eff_embed_model,
             )
             _log_memory("chunk_generation", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks + len(pending_batch), batch=batch_num)
             for c_data in rec_chunks:
@@ -677,9 +858,20 @@ def perform_indexing(
                 raise RuntimeError("OCR extraction failed for all pages; no indexable text was produced.")
             raise RuntimeError("No extractable text or active content was found to index.")
 
-        # 4. Mark the run completed (compare-and-set)
+        # 4. Invalidate caches before flipping status to 'completed' so immediate readers never see stale caches
         if datetime.utcnow() - started > MAX_RUN_DURATION:
             raise IndexRunNoLongerActive(RUN_TOO_LONG_ERROR)
+        from generation.cache import invalidate_semantic_cache
+        from retrieval.lexical import get_lexical_retriever
+        invalidate_semantic_cache(db, tenant_id=t_id, source_id=source_id)
+        try:
+            all_src_runs = [r[0] for r in db.query(IndexRun.id).filter(IndexRun.source_id == source_id).all()]
+            lex = get_lexical_retriever()
+            if hasattr(lex, "invalidate_runs"):
+                lex.invalidate_runs(all_src_runs or [run_id])
+        except Exception:
+            pass
+        _log_memory("worker_complete", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks, batch=batch_num)
         if not _transition_run(db, run_id, status="completed",
                                chunk_count=total_chunks, finished_at=datetime.utcnow()):
             raise IndexRunNoLongerActive(f"Index run {run_id} is no longer running.")
@@ -688,7 +880,6 @@ def perform_indexing(
             "Index run status transition (run_id=%s, source_id=%s, status=running->completed, chunk_count=%d)",
             run_id, source_id, total_chunks,
         )
-        _log_memory("worker_complete", run_id=run_id, source_id=source_id, pages=processed_pages, chunks=total_chunks, batch=batch_num)
         completed_run = db.query(IndexRun).filter(IndexRun.id == run_id).first()
         return completed_run
 
@@ -758,6 +949,7 @@ def _run_indexing_background(
     chunk_size: int,
     chunk_overlap: int,
     chunk_strategy: str,
+    chunker_version: Optional[str] = None,
 ) -> None:
     """Background worker entrypoint for async POST /sources/{id}/index."""
     logger.info("Background indexing worker started (run_id=%s, source_id=%s, version=%s)", run_id, source_id, version)
@@ -774,6 +966,7 @@ def _run_indexing_background(
             chunk_overlap=chunk_overlap,
             chunk_strategy=chunk_strategy,
             existing_run_id=run_id,
+            chunker_version=chunker_version,
         )
     except BaseException as exc:
         # Ensure run_id is never left permanently 'running' even if perform_indexing
@@ -841,6 +1034,34 @@ def create_index_run(
     c_size = req.chunk_size if req.chunk_size is not None else config.CHUNK_SIZE
     c_overlap = req.chunk_overlap if req.chunk_overlap is not None else config.CHUNK_OVERLAP
     c_strategy = req.chunk_strategy or "paragraph"
+    eff_chunker_ver = req.chunker_version or getattr(config, "CHUNKER_VERSION", "chunker-v2-tok")
+
+    if req.version is None:
+        prev_completed = (
+            db.query(IndexRun)
+            .filter(
+                IndexRun.source_id == source_id,
+                IndexRun.source_version == target_version,
+                IndexRun.status == "completed",
+            )
+            .order_by(IndexRun.id.desc())
+            .first()
+        )
+        params_changed = bool(
+            prev_completed
+            and (
+                getattr(prev_completed, "chunker_version", "chunker-v1") != eff_chunker_ver
+                or prev_completed.chunk_size != c_size
+                or prev_completed.chunk_overlap != c_overlap
+            )
+        )
+        if req.rechunk or params_changed:
+            target_version = create_rechunk_source_version(
+                db,
+                source_id=source_id,
+                base_version=target_version,
+                note=f"rechunk:{eff_chunker_ver}",
+            )
 
     config.validate_embed_dim(config.EMBED_DIM_COLUMN)
     reap_stale_index_runs(db, source_id)
@@ -870,6 +1091,7 @@ def create_index_run(
         chunk_size=c_size,
         chunk_overlap=c_overlap,
         chunk_count=0,
+        chunker_version=eff_chunker_ver,
         status="running",
         error=None,
     )
@@ -893,6 +1115,7 @@ def create_index_run(
             c_size,
             c_overlap,
             c_strategy,
+            eff_chunker_ver,
         )
     except Exception:
         with _ACTIVE_RUNS_LOCK:
@@ -907,6 +1130,37 @@ def create_index_run(
         db.commit()
         raise
     return _serialize_run(run)
+
+
+@router.get("/index-runs", summary="List workspace index runs (optionally filtered by status)")
+def list_workspace_index_runs(
+    status: Optional[str] = Query(None),
+    limit: int = Query(25, ge=1, le=100),
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    """Return recent index runs for the active workspace, including source names."""
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    q = (
+        db.query(IndexRun, Source.name)
+        .outerjoin(Source, Source.id == IndexRun.source_id)
+        .filter(IndexRun.tenant_id == tenant_id)
+    )
+    if status:
+        q = q.filter(IndexRun.status == status.strip().lower())
+    rows = q.order_by(IndexRun.id.desc()).limit(limit).all()
+
+    out = []
+    for run, source_name in rows:
+        if run.status == "running":
+            _reap_if_orphaned_by_restart(db, run)
+            if status and run.status != status.strip().lower():
+                continue
+        payload = _serialize_run(run)
+        payload["source_name"] = source_name or f"Source #{run.source_id}"
+        out.append(payload)
+    return out
 
 
 @router.get("/index-runs/{index_run_id}", summary="Get status and progress for an index run")

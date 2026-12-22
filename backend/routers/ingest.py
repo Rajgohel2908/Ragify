@@ -82,6 +82,11 @@ def ingest_url(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    from auth.quotas import enforce_document_upload_quota
+    enforce_document_upload_quota(db, auth, tenant_id)
+
     origin = _get_origin(seed_url)
     pages_skipped = []
     stored_docs = []
@@ -137,13 +142,14 @@ def ingest_url(
                 pages_skipped.append({"url": page_url, "reason": extracted["skip_reason"]})
                 continue
 
-            # f. Run per-document quality checks (freshness, short, injection)
-            text_content = extracted["text"] or ""
+            # f. Sanitize crawled text & run per-document quality checks (freshness, short, injection)
+            from crawler.extractor import sanitize_crawled_text
+            text_content = sanitize_crawled_text(extracted["text"] or "")
             quality = run_all_checks(text_content, extracted.get("published_at"))
 
             # g. Build the document record
             content_hash = compute_content_hash(text_content)
-            word_count = extracted["word_count"]
+            word_count = len(text_content.split())
 
             stored_docs.append({
                 "url": page_url,
@@ -154,6 +160,8 @@ def ingest_url(
                 "published_at": extracted.get("published_at"),
                 "quality": quality,
                 "metadata": safe_json({
+                    "url":            page_url,
+                    "origin":         "web_crawl",
                     "status_code":    fetch_result["status_code"],
                     "content_type":   content_type,
                     "last_modified":  fetch_result.get("last_modified"),
@@ -162,9 +170,6 @@ def ingest_url(
             })
 
     # ── 5. Persist to DB ──────────────────────────────────────────────────────
-    tenant_id = require_tenant(auth)
-    set_tenant_context(db, tenant_id)
-
     try:
         # Create the source row
         source = Source(

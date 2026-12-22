@@ -152,6 +152,8 @@ class Source(Base):
     name        = Column(Text)                   # filename or seed URL label
     origin      = Column(Text)                   # base URL for web; NULL for file
     file_id     = Column(Integer, ForeignKey("files.id"), nullable=True)
+    active_embed_model = Column(Text, nullable=True)
+    previous_embed_model = Column(Text, nullable=True)
     created_at  = Column(DateTime, default=datetime.utcnow)
 
 
@@ -335,12 +337,14 @@ class IndexRun(Base):
     embed_model    = Column(Text, nullable=False)
     embed_dim      = Column(Integer, nullable=False)
     chunk_size     = Column(Integer, nullable=False)
-    chunk_overlap  = Column(Integer, nullable=False)
-    chunk_count    = Column(Integer, default=0)
-    status         = Column(Text, nullable=False)  # 'running' | 'completed' | 'failed'
-    error          = Column(Text, nullable=True)
-    created_at     = Column(DateTime, default=datetime.utcnow)
-    finished_at    = Column(DateTime, nullable=True)
+    chunk_overlap   = Column(Integer, nullable=False)
+    chunk_count     = Column(Integer, default=0)
+    status          = Column(Text, nullable=False)  # 'running' | 'completed' | 'failed'
+    error           = Column(Text, nullable=True)
+    chunker_version = Column(Text, nullable=False, default="chunker-v1")
+    is_active       = Column(Boolean, nullable=False, default=True)
+    created_at      = Column(DateTime, default=datetime.utcnow)
+    finished_at     = Column(DateTime, nullable=True)
 
 
 class Chunk(Base):
@@ -358,9 +362,32 @@ class Chunk(Base):
     chunk_index    = Column(Integer, nullable=False)
     content        = Column(Text, nullable=False)
     content_hash   = Column(Text, nullable=False)
-    token_estimate = Column(Integer, nullable=False)
-    embedding      = Column(VectorType(384), nullable=True)
-    metadata_      = Column("metadata", JSONB, default=dict)
+    token_estimate    = Column(Integer, nullable=False)
+    embedding         = Column(VectorType(384), nullable=True)
+    source_version    = Column(Integer, nullable=False, default=1)
+    section_id        = Column(Text, nullable=True)
+    heading_path      = Column(Text, nullable=True)
+    origin            = Column(Text, nullable=False, default="native_text")
+    origin_confidence = Column(Float, nullable=True)
+    origin_flag       = Column(Text, nullable=False, default="clean")
+    quarantined       = Column(Boolean, nullable=False, default=False)
+    chunker_version   = Column(Text, nullable=False, default="chunker-v1")
+    metadata_         = Column("metadata", JSONB, default=dict)
+
+
+class ChunkEmbedding(Base):
+    """Model-isolated vector storage row (Phase H7: never mix models/dims in one index)."""
+    __tablename__ = "chunk_embeddings"
+
+    id           = Column(Integer, primary_key=True, index=True)
+    tenant_id    = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
+    chunk_id     = Column(Integer, ForeignKey("chunks.id", ondelete="CASCADE"), nullable=False, index=True)
+    index_run_id = Column(Integer, ForeignKey("index_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_id    = Column(Integer, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    embed_model  = Column(Text, nullable=False)
+    embed_dim    = Column(Integer, nullable=False)
+    embedding    = Column(VectorType(None), nullable=True)
+    created_at   = Column(DateTime, default=datetime.utcnow)
 
 
 class QueryRecord(Base):
@@ -389,6 +416,39 @@ class QueryRecord(Base):
     assistant_id   = Column(Integer, ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True)
     api_key_id     = Column(Integer, ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True)
     created_at     = Column(DateTime, default=datetime.utcnow)
+
+
+class QueryTrace(Base):
+    """Complete per-query observability trace (Phase H0+)."""
+    __tablename__ = "query_traces"
+
+    id                      = Column(Integer, primary_key=True, index=True)
+    tenant_id               = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
+    trace_id                = Column(String(64), nullable=False, unique=True, index=True)
+    query_id                = Column(Integer, ForeignKey("queries.id", ondelete="SET NULL"), nullable=True, index=True)
+    raw_query               = Column(Text, nullable=False)
+    history_hash            = Column(String(64), nullable=True)
+    condensed_query         = Column(Text, nullable=True)
+    features                = Column(JSONB, nullable=True)
+    route                   = Column(String(64), nullable=True)
+    route_reason            = Column(Text, nullable=True)
+    cache_decision          = Column(JSONB, nullable=True)
+    retrieved_chunks        = Column(JSONB, nullable=True)
+    gate_inputs             = Column(JSONB, nullable=True)
+    gate_decision           = Column(String(64), nullable=True)
+    enrichment_chunk_ids    = Column(JSONB, nullable=True)
+    final_prompt_chunk_ids  = Column(JSONB, nullable=True)
+    model_name              = Column(String(128), nullable=True)
+    model_params            = Column(JSONB, nullable=True)
+    raw_llm_output          = Column(Text, nullable=True)
+    verifier_results        = Column(JSONB, nullable=True)
+    final_status            = Column(String(64), nullable=False, index=True)
+    latency_ms              = Column(JSONB, nullable=True)
+    pipeline_config_id      = Column(Integer, ForeignKey("pipeline_configs.id", ondelete="SET NULL"), nullable=True)
+    pipeline_config_version = Column(String(64), nullable=True)
+    inbox_status            = Column(String(32), nullable=False, default="open")
+    promoted_eval_item_id   = Column(Integer, ForeignKey("eval_items.id", ondelete="SET NULL"), nullable=True)
+    created_at              = Column(DateTime, default=datetime.utcnow)
 
 
 class RetrievalResult(Base):
@@ -605,6 +665,7 @@ class Tenant(Base):
     plan = Column(Text, nullable=False, default="free")
     status = Column(Text, nullable=False, default="active")
     limits = Column(JSONB, nullable=False, default=dict)
+    settings = Column(JSONB, nullable=False, default=dict)
     support_access_until = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -617,6 +678,7 @@ class User(Base):
     email_verified_at = Column(DateTime, nullable=True)
     password_hash = Column(Text, nullable=False)
     display_name = Column(Text, nullable=False)
+    preferences = Column(JSONB, nullable=False, default=dict)
     status = Column(Text, nullable=False, default="active")
     is_platform_admin = Column(Boolean, nullable=False, default=False)
     failed_login_count = Column(Integer, nullable=False, default=0)
@@ -734,6 +796,9 @@ class Assistant(Base):
     is_public = Column(Boolean, nullable=False, default=False)
     allowed_origins = Column(TextArray, nullable=False, default=list)
     user_token_config = Column(JSONB, nullable=False, default=dict)
+    starter_prompts = Column(JSONB, nullable=False, default=list)
+    allow_diagrams = Column(Boolean, nullable=False, default=True)
+    strict_citations = Column(Boolean, nullable=False, default=True)
     rate_limit_rpm = Column(Integer, nullable=False, default=60)
     rate_limit_rpd = Column(Integer, nullable=False, default=1000)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -791,6 +856,8 @@ class ChatThread(Base):
     scope_mode = Column(Text, nullable=False, default="all")  # all | space | sources
     space_id = Column(Integer, ForeignKey("spaces.id", ondelete="SET NULL"), nullable=True)
     source_ids = Column(JSONB, nullable=False, default=list)
+    assistant_id = Column(Integer, ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True, index=True)
+    llm_override = Column(JSONB, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
@@ -939,6 +1006,7 @@ class QueryFeedback(Base):
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     query_id = Column(Integer, ForeignKey("queries.id", ondelete="SET NULL"), nullable=True, index=True)
+    trace_id = Column(String(64), nullable=True, index=True)
     assistant_id = Column(Integer, ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True, index=True)
     rating = Column(Text, nullable=False)  # up | down
     reason = Column(Text, nullable=True)   # wrong_citation | inaccurate | incomplete | other
@@ -947,13 +1015,21 @@ class QueryFeedback(Base):
 
 
 class SemanticCacheEntry(Base):
-    """Semantic answer cache keyed by tenant, scope, and active index runs."""
+    """Semantic answer cache keyed by tenant, scope_hash, kb_version, config version, language, and TTL."""
     __tablename__ = "semantic_cache"
 
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True, default=_legacy_default_tenant)
     scope_key = Column(Text, nullable=False, index=True)
     index_version_key = Column(Text, nullable=False, index=True)
+    normalized_question = Column(Text, nullable=True)
+    scope_hash = Column(Text, nullable=True, index=True)
+    kb_version = Column(Text, nullable=True, index=True)
+    pipeline_config_version = Column(Text, nullable=False, default="default")
+    answer_language = Column(Text, nullable=False, default="en")
+    verified = Column(Boolean, nullable=False, default=True)
+    entity_signature = Column(JSONB, nullable=False, default=dict)
+    expires_at = Column(DateTime, nullable=True)
     question = Column(Text, nullable=False)
     question_embedding = Column(JSONB, nullable=False)
     answer = Column(Text, nullable=False)
@@ -1034,6 +1110,9 @@ def init_db():
         "014_spaces_assistants_keys.sql", "015_connectors_vault.sql",
         "016_semantic_layer.sql", "017_chat_threads_rls.sql",
         "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
+        "021_phase_h0_traces.sql", "022_phase_h3_context_provenance.sql", "023_phase_h4_semantic_cache.sql",
+        "024_phase_h7_infra_embeddings.sql", "025_phase_h8_online_loop.sql", "026_phase_v6_chunk_origin_flag.sql",
+        "027_assistants_chat_byo_llm_and_limits.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():
@@ -1046,7 +1125,7 @@ def init_db():
                         except Exception:
                             if engine.dialect.name != "postgresql" and any(
                                 kw in statement.lower()
-                                for kw in ("vector", "row level security", "create policy", "drop policy", "do $$", "grant ")
+                                for kw in ("vector", "tsvector", "using gin", "using hnsw", "row level security", "create policy", "drop policy", "do $$", "grant ", "add column if not exists")
                             ):
                                 pass
                             else:
@@ -1115,11 +1194,11 @@ def set_tenant_context(session: Session, tenant_id: Optional[int] = None) -> Non
 # session; sessions without a tenant (startup tasks, scripts) are unaffected, except
 # that INSERTs without tenant_id under the fail-closed sentinel (-1) are refused.
 TENANT_SCOPED_TABLES = frozenset({
-    "api_keys", "assistant_spaces", "assistants", "chat_sessions", "chat_threads", "chunks",
+    "api_keys", "assistant_spaces", "assistants", "chat_sessions", "chat_threads", "chunk_embeddings", "chunks",
     "cleaning_proposals", "column_roles", "connector_audit", "connectors", "doctor_findings",
     "doctor_reports", "document_overrides", "documents", "eval_items", "eval_results",
     "eval_runs", "eval_suites", "files", "index_runs", "metrics", "pipeline_configs",
-    "quality_reports", "queries", "query_feedback", "recommendations", "records",
+    "quality_reports", "queries", "query_feedback", "query_traces", "recommendations", "records",
     "retrieval_results", "semantic_cache", "semantic_columns", "semantic_tables",
     "source_versions", "sources", "space_sources", "spaces", "sync_runs", "tenant_keys",
     "tenant_webhooks", "transform_log",

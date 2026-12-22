@@ -4,27 +4,30 @@ import React from "react";
 import { usePathname } from "next/navigation";
 import ConsoleShell from "@/components/ConsoleShell";
 
+const CONSOLE_PREFIXES = [
+  "/console",
+  "/ask",
+  "/sources",
+  "/compare",
+  "/pipeline",
+  "/evaluation",
+  "/doctor",
+  "/settings",
+];
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
-  // Public standalone pages that do NOT render inside the Console Shell:
-  // 1. Landing page: /
-  // 2. Public auth flows: /login, /signup, /forgot-password, /reset-password, /accept-invite
-  // 3. Public hosted chat: /a/[slug]
-  const isAuthRoute =
-    pathname === "/login" ||
-    pathname === "/signup" ||
-    pathname === "/forgot-password" ||
-    pathname === "/reset-password" ||
-    pathname === "/accept-invite";
+  // Only valid workspace/console routes should mount ConsoleShell (with sidebar & auth guard).
+  // Unknown paths (404), landing (/), auth pages, docs, and hosted chats render full-screen standalone.
+  const isConsoleRoute = Boolean(
+    pathname &&
+      CONSOLE_PREFIXES.some(
+        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+      )
+  );
 
-  const isHostedChat = pathname?.startsWith("/a/") || pathname?.startsWith("/s/");
-  const isLanding = pathname === "/";
-  const isDocs = pathname === "/docs" || pathname?.startsWith("/docs/");
-
-  const isStandalone = isLanding || isAuthRoute || isHostedChat || isDocs;
-
-  if (isStandalone) {
+  if (!isConsoleRoute) {
     return (
       <div className="min-h-screen bg-obsidian text-fg selection:bg-primary selection:text-primary-foreground overflow-x-hidden">
         {children}
@@ -32,7 +35,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  // All workspace pages (/console, /sources, /ask, /compare, /pipeline, /evaluation, /doctor, /settings)
-  // are rendered inside the single unified Console Shell.
+  // Known workspace pages render inside the unified Console Shell.
   return <ConsoleShell>{children}</ConsoleShell>;
 }

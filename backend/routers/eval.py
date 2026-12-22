@@ -760,7 +760,12 @@ def compare_runs_endpoint(
         "route_slices": {},
     }
 
-    metrics_list = ("hit@5", "recall@5", "precision@5", "mrr", "false_refusal")
+    metrics_list = (
+        "hit@5", "recall@5", "precision_norm@5", "precision@5", "mrr",
+        "false_refusal", "abstention_recall", "abstention_precision",
+        "route_accuracy", "faithfulness", "citation_precision", "citation_recall",
+        "unsupported_number_rate", "answer_correctness", "cache_false_hit_rate",
+    )
     for mk in metrics_list:
         vals_a = []
         vals_b = []
@@ -865,3 +870,68 @@ def draft_eval_suite_items(
 
     db.commit()
     return {"suite_id": suite_id, "drafted_count": len(created)}
+
+
+# ── Phase H8 Online Loop: Failure Inbox & Production Metrics ─────────────────
+
+
+class PromoteTraceRequest(BaseModel):
+    suite_id: int
+    item_type: Optional[str] = None
+    expected_route: Optional[str] = None
+    expected_facts: Optional[List[str]] = None
+    expected_evidence: Optional[List[Dict[str, Any]]] = None
+    reference_answer: Optional[str] = None
+    reviewed: bool = False
+    split: Optional[str] = None
+
+
+@router.get("/failure-inbox", summary="List redacted failed, weak-evidence, and thumbs-down traces")
+def get_failure_inbox_endpoint(
+    status: Optional[str] = Query("open", description="open, promoted, dismissed, or all"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    from evaluation.online_loop import list_failure_inbox
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    return list_failure_inbox(db, tenant_id=tenant_id, status_filter=status, limit=limit, offset=offset)
+
+
+@router.post("/failure-inbox/{trace_id}/promote", summary="Promote a flagged failure inbox trace into an EvalSuite")
+def promote_failure_trace_endpoint(
+    trace_id: str,
+    req: PromoteTraceRequest,
+    auth: AuthContext = Depends(require_role(["owner", "admin", "member"])),
+    db: Session = Depends(get_db),
+):
+    from evaluation.online_loop import promote_trace_to_suite
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    return promote_trace_to_suite(
+        db,
+        tenant_id=tenant_id,
+        trace_id=trace_id,
+        suite_id=req.suite_id,
+        item_type=req.item_type,
+        expected_route=req.expected_route,
+        expected_facts=req.expected_facts,
+        expected_evidence=req.expected_evidence,
+        reference_answer=req.reference_answer,
+        reviewed=req.reviewed,
+        split=req.split,
+    )
+
+
+@router.get("/production-metrics", summary="Get production RAG telemetry & alert status over redacted traces")
+def get_production_metrics_endpoint(
+    window_hours: int = Query(24, ge=1, le=720),
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    from evaluation.online_loop import compute_production_metrics
+    tenant_id = require_tenant(auth)
+    set_tenant_context(db, tenant_id)
+    return compute_production_metrics(db, tenant_id=tenant_id, window_hours=window_hours)

@@ -533,11 +533,35 @@ def delete_source(
         )
     db.query(CleaningProposal).filter(CleaningProposal.source_id == source_id).delete(synchronize_session=False)
 
+    # Collect stored bucket keys / local paths before deleting DB metadata
+    storage_keys = set()
+    local_paths = set()
+    doc_rows = db.query(Document.metadata_).filter(Document.source_id == source_id).all()
+    for (meta,) in doc_rows:
+        if isinstance(meta, dict):
+            sk = meta.get("storage_key") or meta.get("_storage_key")
+            lp = meta.get("local_path") or meta.get("_local_path")
+            if sk:
+                storage_keys.add(str(sk))
+            if lp:
+                local_paths.add(str(lp))
+
+    file_id = source.file_id
+    if file_id:
+        qr_rows = db.query(QualityReport.report).filter(QualityReport.file_id == file_id).all()
+        for (rep,) in qr_rows:
+            if isinstance(rep, dict):
+                sk = rep.get("_storage_key") or rep.get("storage_key")
+                lp = rep.get("_local_path") or rep.get("local_path")
+                if sk:
+                    storage_keys.add(str(sk))
+                if lp:
+                    local_paths.add(str(lp))
+
     # 5. Purge documents and records
     db.query(Document).filter(Document.source_id == source_id).delete(synchronize_session=False)
     db.query(Record).filter(Record.source_id == source_id).delete(synchronize_session=False)
 
-    file_id = source.file_id
     db.delete(source)
     db.flush()
 
@@ -550,6 +574,22 @@ def delete_source(
         )
 
     db.commit()
+
+    # Best-effort cleanup of Supabase Storage object(s) and local disk files after commit
+    if storage_keys:
+        from storage import delete_from_supabase
+        for sk in storage_keys:
+            delete_from_supabase(sk)
+    if local_paths:
+        from pathlib import Path
+        for lp in local_paths:
+            try:
+                Path(lp).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=auth.tenant_id, source_id=source_id)
     return {"deleted": True, "source_id": source_id}
 
 
@@ -641,6 +681,8 @@ def activate_source_version(
         )
     )
     db.commit()
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=tenant_id, source_id=source_id)
     return {
         "source_id": source_id,
         "activated_from_version": version_no,
@@ -692,7 +734,14 @@ def refresh_url_source(
     if not res.get("ok"):
         raise HTTPException(status_code=502, detail=res.get("error") or "Failed to fetch target URL.")
 
-    body = res.get("content") or ""
+    from crawler.extractor import extract_content, sanitize_crawled_text
+    raw_html = res.get("content") or ""
+    extracted_refresh = extract_content(
+        raw_html,
+        source.origin,
+        last_modified_header=res.get("last_modified"),
+    )
+    body = sanitize_crawled_text(extracted_refresh.get("text") or raw_html)
     new_hash = compute_content_hash(body)
     if prev_hash and new_hash == prev_hash:
         return {"source_id": source_id, "changed": False, "content_hash": new_hash}
@@ -709,13 +758,13 @@ def refresh_url_source(
             tenant_id=tenant_id,
             source_id=source_id,
             modality="web",
-            title=source.name,
+            title=extracted_refresh.get("title") or source.name,
             content=body,
             word_count=len(body.split()),
             content_hash=new_hash,
             version_no=new_ver,
             status="active",
-            metadata_={"url": source.origin},
+            metadata_={"url": source.origin, "origin": "web_crawl"},
         )
     )
     db.add(
@@ -729,6 +778,8 @@ def refresh_url_source(
         )
     )
     db.commit()
+    from generation.cache import invalidate_semantic_cache
+    invalidate_semantic_cache(db, tenant_id=tenant_id, source_id=source_id)
     return {"source_id": source_id, "changed": True, "new_version": new_ver, "content_hash": new_hash}
 
 

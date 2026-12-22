@@ -4,7 +4,7 @@ import RagifyLogo from "@/components/RagifyLogo";
 
 export default function NotFound() {
   return (
-    <div className="min-h-screen bg-obsidian flex flex-col items-center justify-center text-center px-4 space-y-5">
+    <div className="fixed inset-0 z-[200] overflow-y-auto min-h-screen w-full bg-obsidian flex flex-col items-center justify-center text-center px-4 py-10 space-y-5">
       <Link href="/" className="mb-2">
         <RagifyLogo size="lg" iconSize={38} />
       </Link>

@@ -18,9 +18,10 @@ class MockLLMClient(LLMClient):
     Always includes provider, model, and is_mock=True metadata.
     """
 
-    def __init__(self, provider: str = "mock", model_name: str = "mock"):
+    def __init__(self, provider: str = "mock", model_name: str = "mock", temperature: float = 0.1):
         self.provider = provider
         self.model_name = model_name
+        self.temperature = temperature
         self.is_mock = True
 
     def generate(self, prompt: str) -> str:

@@ -53,6 +53,7 @@ export interface DocumentItem {
 export interface IndexRunItem {
   id: number;
   source_id?: number;
+  source_name?: string;
   version_no?: number;
   status: string;
   strategy?: string;
@@ -304,6 +305,8 @@ export const api = {
     }),
   getIndexRun: (indexRunId: number) =>
     requestJson<IndexRunItem>(`/api/index-runs/${indexRunId}`),
+  getActiveIndexRuns: (status?: string) =>
+    requestJson<IndexRunItem[]>(`/api/index-runs${toQueryString({ status })}`),
   getIndexRuns: (sourceId: number) =>
     requestJson<IndexRunItem[]>(`/api/sources/${sourceId}/index-runs`),
   getChunks: (indexRunId: number, limit = 25) =>
@@ -361,6 +364,16 @@ export const api = {
 
   // Evaluation
   getEvalSuites: () => requestJson<EvalSuiteItem[]>("/api/eval/suites"),
+  createEvalSuite: (payload: { name: string; description?: string; source_ids: number[] }) =>
+    requestJson<EvalSuiteItem>("/api/eval/suites", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  draftEvalSuiteItems: (suiteId: number, maxItems = 10) =>
+    requestJson<{ suite_id: number; drafted_count: number }>(
+      `/api/eval/suites/${suiteId}/draft${toQueryString({ max_items: maxItems })}`,
+      { method: "POST" }
+    ),
   getEvalSuite: (id: number) =>
     requestJson<EvalSuiteDetail>(`/api/eval/suites/${id}`),
   splitEvalSuite: (
@@ -395,10 +408,10 @@ export const api = {
       body: fd,
     });
   },
-  getTextUnits: (sourceId: number, versionNo?: number, page = 1) =>
+  getTextUnits: (sourceId: number, version?: number, page?: number) =>
     requestJson(
       `/api/eval/sources/${sourceId}/text-units${toQueryString({
-        version_no: versionNo,
+        version,
         page,
       })}`
     ),
@@ -420,13 +433,13 @@ export const api = {
   compareEvalRuns: (runA: number, runB: number, split?: string) =>
     requestJson<CompareRunsResult>(
       `/api/eval/compare${toQueryString({
-        run_a: runA,
-        run_b: runB,
+        a: runA,
+        b: runB,
         split,
       })}`
     ),
   getReportMarkdown: (runId: string) =>
-    requestText(`/api/eval/report.md${toQueryString({ run_id: runId })}`),
+    requestText(`/api/eval/report.md${toQueryString({ run_ids: runId })}`),
 
   // RAG Doctor
   getDoctorReports: () =>

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import RagifyLogo from "@/components/RagifyLogo";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
+import { IndexingProvider } from "@/components/IndexingProvider";
 import {
   Layers,
   Bot,
@@ -25,8 +26,9 @@ import {
   BookOpen,
   Code2,
   BarChart3,
+  Target,
 } from "lucide-react";
-import { getMe, logout, logoutAll, AuthMeResponse } from "@/lib/auth";
+import { getMeWithStatus, logout, logoutAll, AuthMeResponse } from "@/lib/auth";
 
 export default function ConsoleShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -34,6 +36,9 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
 
   const [authData, setAuthData] = useState<AuthMeResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authStatusText, setAuthStatusText] = useState("Authenticating Ragify workspace...");
+  const [transientOffline, setTransientOffline] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [devToolsOpen, setDevToolsOpen] = useState(false);
@@ -42,6 +47,8 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
     if (
       pathname?.startsWith("/console/connectors") ||
       pathname?.startsWith("/console/keys") ||
+      pathname?.startsWith("/evaluation") ||
+      pathname?.startsWith("/doctor") ||
       pathname?.startsWith("/docs")
     ) {
       setDevToolsOpen(true);
@@ -50,19 +57,38 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
 
   useEffect(() => {
     let mounted = true;
-    getMe().then((data) => {
-      if (!mounted) return;
-      if (!data) {
-        router.push(`/login?redirect=${encodeURIComponent(pathname)}`);
-      } else {
-        setAuthData(data);
-        setLoading(false);
+    setTransientOffline(false);
+    setAuthStatusText("Authenticating Ragify workspace...");
+
+    const checkSession = async () => {
+      const delays = [1500, 2500];
+      for (let attempt = 0; attempt <= delays.length; attempt++) {
+        const result = await getMeWithStatus();
+        if (!mounted) return;
+        if (result.user) {
+          setAuthData(result.user);
+          setLoading(false);
+          return;
+        }
+        if (result.unauthorized) {
+          router.push(`/login?redirect=${encodeURIComponent(pathname)}`);
+          return;
+        }
+        if (attempt < delays.length) {
+          setAuthStatusText("Reconnecting to server...");
+          await new Promise((r) => setTimeout(r, delays[attempt]));
+          if (!mounted) return;
+        }
       }
-    });
+      setTransientOffline(true);
+      setLoading(false);
+    };
+
+    checkSession();
     return () => {
       mounted = false;
     };
-  }, [router, pathname]);
+  }, [router, pathname, retryTick]);
 
   // Close mobile drawer on route change
   useEffect(() => {
@@ -84,7 +110,41 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
     return (
       <div className="min-h-screen bg-obsidian flex flex-col items-center justify-center gap-3 font-mono text-xs text-fg/70">
         <Loader2 className="w-6 h-6 animate-spin text-primary" />
-        <span>Authenticating Ragify workspace...</span>
+        <span>{authStatusText}</span>
+      </div>
+    );
+  }
+
+  if (transientOffline) {
+    return (
+      <div className="min-h-screen bg-obsidian flex flex-col items-center justify-center gap-4 p-6 text-center">
+        <div className="max-w-sm p-6 rounded-2xl bg-carbon border border-graphite space-y-3">
+          <h2 className="text-sm font-heading font-semibold text-fg">
+            Unable to reach the server
+          </h2>
+          <p className="text-xs text-muted leading-relaxed">
+            Your workspace backend is starting up or temporarily unreachable. Your session was not cleared.
+          </p>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                setRetryTick((t) => t + 1);
+              }}
+              className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary-hover cursor-pointer"
+            >
+              Retry Connection
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push(`/login?redirect=${encodeURIComponent(pathname)}`)}
+              className="px-4 py-2 rounded-xl bg-slate border border-graphite text-xs text-fg cursor-pointer"
+            >
+              Go to Login
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -100,6 +160,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
   ];
 
   const devNavItems = [
+    { href: "/evaluation", label: "Test & Fix Accuracy", icon: Target },
     { href: "/console/connectors", label: "Database Connectors", icon: Link2 },
     { href: "/console/keys", label: "API Keys", icon: Key },
     { href: "/docs", label: "Documentation", icon: BookOpen },
@@ -110,7 +171,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
       <div className="p-4 space-y-5 overflow-y-auto">
         {/* Brand Header */}
         <div className="flex items-center justify-between px-1">
-          <Link href="/" className="flex items-center gap-2 group py-1">
+          <Link href="/console" className="flex items-center gap-2 group py-1">
             <RagifyLogo size="md" iconSize={30} />
           </Link>
           {isMobileMenuOpen && (
@@ -183,6 +244,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
                   const Icon = item.icon;
                   const active =
                     pathname === item.href ||
+                    (item.href === "/evaluation" && pathname?.startsWith("/doctor")) ||
                     (item.href !== "/console" && pathname?.startsWith(item.href));
                   return (
                     <Link
@@ -304,7 +366,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
 
         {/* Main Content Area */}
         <main className="flex-1 overflow-y-auto bg-obsidian p-4 sm:p-8">
-          {children}
+          <IndexingProvider>{children}</IndexingProvider>
         </main>
       </div>
     </div>

@@ -16,6 +16,54 @@ def render_answer(result: Dict[str, Any]) -> str:
     "Average Salary where City = Mumbai: 54,200.50 (computed from 37 active rows of employees_messy.csv v2; 3 rows had non-numeric values and were excluded)"
     """
     template = result.get("template", "")
+    if template == "overview":
+        ov_sources = result.get("overview_sources") or []
+        tbls = [s for s in ov_sources if s.get("kind") == "table"]
+        docs = [s for s in ov_sources if s.get("kind") != "table"]
+        ov_lines = [
+            f"Workspace overview ({len(ov_sources)} active source(s): {len(tbls)} structured table(s), {len(docs)} document source(s)):"
+        ]
+        if tbls:
+            ov_lines.append("")
+            ov_lines.append("Structured tables (entity records & schema):")
+            for s in tbls:
+                cols = s.get("columns") or []
+                col_preview = ", ".join(cols[:10]) + (f", ... (+{len(cols) - 10} more)" if len(cols) > 10 else "")
+                ov_lines.append(
+                    f"- {s['source_name']} (v{s.get('version', 1)}): {s.get('rows_used', 0):,} active rows | columns: {col_preview or 'none'}"
+                )
+        if docs:
+            ov_lines.append("")
+            ov_lines.append("Documents:")
+            for s in docs:
+                snip = f" — \"{s['snippet']}\"" if s.get("snippet") else ""
+                ov_lines.append(
+                    f"- {s['source_name']}: {s.get('document_count', 0)} document(s), {s.get('chunk_count', 0)} chunk(s){snip}"
+                )
+        return "\n".join(ov_lines)
+
+    if template == "list":
+        list_rows = result.get("list_rows") or []
+        where_str_list = ""
+        if result.get("filters"):
+            fparts = [f"{f.get('column', '')} = {f.get('value', '')}" for f in result["filters"]]
+            where_str_list = f" where {' and '.join(fparts)}"
+        src_n = result.get("source_name", "dataset")
+        ver_n = result.get("version", 1)
+        tot_n = result.get("rows_considered", len(list_rows))
+        out_lines = [f"Records from {src_n} v{ver_n}{where_str_list} ({tot_n:,} active row(s)):"]
+        for r in list_rows:
+            id_v = r.get("identifier_value", "")
+            flds = r.get("fields") or {}
+            fld_str = ", ".join(f"{k}: {v}" for k, v in flds.items())
+            if fld_str:
+                out_lines.append(f"- {id_v} ({fld_str})")
+            else:
+                out_lines.append(f"- {id_v}")
+        if result.get("list_truncated"):
+            out_lines.append(f"(Showing first {len(list_rows)} of {tot_n:,} matching active rows)")
+        return "\n".join(out_lines)
+
     op = result.get("op", "count").lower()
     op_labels = {
         "count": "Count",
@@ -65,7 +113,32 @@ def render_answer(result: Dict[str, Any]) -> str:
     group_by = result.get("group_by")
     lines = []
 
-    if template == "top_n":
+    if result.get("is_multi_source") and result.get("per_source"):
+        val = result.get("result_value")
+        if val is None:
+            val_str = "None"
+        elif isinstance(val, float):
+            val_str = f"{int(val):,}" if val.is_integer() else f"{val:,.2f}"
+        elif isinstance(val, int):
+            val_str = f"{val:,}"
+        else:
+            val_str = str(val)
+
+        lines.append(f"Combined {op_label}{col_str}{where_str}: {val_str} (computed across {len(result['per_source'])} sources, {rows_used} total active rows)")
+        lines.append("Per-source breakdown:")
+        for sub in result["per_source"]:
+            sv = sub.get("result_value")
+            if sv is None:
+                sv_str = "None"
+            elif isinstance(sv, float):
+                sv_str = f"{int(sv):,}" if sv.is_integer() else f"{sv:,.2f}"
+            elif isinstance(sv, int):
+                sv_str = f"{sv:,}"
+            else:
+                sv_str = str(sv)
+            lines.append(f"- {sub['source_name']} v{sub['version']}: {sv_str} ({sub.get('rows_used', 0)} active rows)")
+
+    elif template == "top_n":
         top_rows = result.get("top_rows", [])
         top_n = result.get("top_n", 1)
         col_display = col or "value"

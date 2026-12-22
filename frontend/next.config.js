@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  experimental: {
+    proxyTimeout: 120000,
+  },
   images: {
     unoptimized: true,
   },
@@ -77,6 +80,7 @@ const nextConfig = {
       { source: '/api/reports/:path*', destination: `${backendUrl}/reports/:path*` },
       { source: '/api/proposals/:path*', destination: `${backendUrl}/proposals/:path*` },
       { source: '/api/index/:path*', destination: `${backendUrl}/index/:path*` },
+      { source: '/api/index-runs', destination: `${backendUrl}/index-runs` },
       { source: '/api/index-runs/:path*', destination: `${backendUrl}/index-runs/:path*` },
       { source: '/api/retrieve/:path*', destination: `${backendUrl}/retrieve/:path*` },
       { source: '/api/kb-profile', destination: `${backendUrl}/kb-profile` },

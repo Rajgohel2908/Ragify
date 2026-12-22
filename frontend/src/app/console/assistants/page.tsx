@@ -55,6 +55,9 @@ interface AssistantItem {
   llm_config?: AssistantLLMConfig;
   retrieval_k?: number;
   min_score?: number;
+  starter_prompts?: string[];
+  allow_diagrams?: boolean;
+  strict_citations?: boolean;
   is_public: boolean;
   allowed_origins?: string[];
   rate_limit_rpm: number;
@@ -87,6 +90,52 @@ const PERSONA_ICONS = [
   { id: "shield", label: "Compliance", icon: Shield },
 ];
 
+const ASSISTANT_TEMPLATES = [
+  {
+    id: "study-tutor",
+    label: "Study Tutor",
+    name: "Study & Exam Tutor",
+    tone: "friendly" as const,
+    persona: "book",
+    description: "Explains concepts clearly with step-by-step examples and diagrams from course notes.",
+    business_info: "Break complex concepts into simple bullet points and draw visual flowcharts when helpful.",
+    starter_prompts: [
+      "Summarize the key topics in this unit",
+      "Explain the core architecture with a diagram",
+      "List important definitions and exam questions",
+    ],
+    allow_diagrams: true,
+  },
+  {
+    id: "hr-policy",
+    label: "HR / Policy Bot",
+    name: "HR & Policy Assistant",
+    tone: "professional" as const,
+    persona: "shield",
+    description: "Answers employee leave, benefits, and compliance questions strictly from policy docs.",
+    business_info: "Quote exact eligibility rules, dates, and policy numbers. Never extrapolate uncovered benefits.",
+    starter_prompts: [
+      "How many days of annual leave are allowed?",
+      "What are the reimbursement limits?",
+    ],
+    allow_diagrams: false,
+  },
+  {
+    id: "data-analyst",
+    label: "SQL Data Analyst",
+    name: "Structured Data Analyst",
+    tone: "concise" as const,
+    persona: "cpu",
+    description: "Specializes in exact counts, totals, comparisons, and table lookups across CSV/SQL data.",
+    business_info: "Keep numerical answers concise and verify totals against exact table rows.",
+    starter_prompts: [
+      "Summarize the rows and key metrics in my dataset",
+      "Compare top categories by count",
+    ],
+    allow_diagrams: false,
+  },
+];
+
 export default function AssistantsPage() {
   const [assistants, setAssistants] = useState<AssistantItem[]>([]);
   const [availableSpaces, setAvailableSpaces] = useState<SpaceOption[]>([]);
@@ -114,10 +163,13 @@ export default function AssistantsPage() {
   const [createRetrievalK, setCreateRetrievalK] = useState(5);
   const [createMinScore, setCreateMinScore] = useState(0.3);
   const [createIsPublic, setCreateIsPublic] = useState(true);
+  const [createAllowDiagrams, setCreateAllowDiagrams] = useState(true);
+  const [createStarterPrompts, setCreateStarterPrompts] = useState("");
   const [createAllowedOrigins, setCreateAllowedOrigins] = useState("");
   const [createSelectedSpaceIds, setCreateSelectedSpaceIds] = useState<number[]>([]);
   const [savingBuild, setSavingBuild] = useState(false);
   const [buildError, setBuildError] = useState<string | null>(null);
+  const [assistantStats, setAssistantStats] = useState<{ total_queries: number; upvotes: number; downvotes: number; unanswered_count: number } | null>(null);
 
   // Playground / Live Test Chat State inside Dedicated Detail Page
   const [playgroundQuery, setPlaygroundQuery] = useState("");
@@ -145,6 +197,8 @@ export default function AssistantsPage() {
   const [editHasApiKey, setEditHasApiKey] = useState(false);
   const [editApiKeyHint, setEditApiKeyHint] = useState("");
   const [editIsPublic, setEditIsPublic] = useState(true);
+  const [editAllowDiagrams, setEditAllowDiagrams] = useState(true);
+  const [editStarterPrompts, setEditStarterPrompts] = useState("");
   const [editSpaceIds, setEditSpaceIds] = useState<number[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -189,7 +243,15 @@ export default function AssistantsPage() {
   const loadAssistantDetails = async (assistantId: number) => {
     try {
       setLoadingDetail(true);
-      const res = await authFetch(`/api/assistants/${assistantId}`);
+      const [res, statsRes] = await Promise.all([
+        authFetch(`/api/assistants/${assistantId}`),
+        authFetch(`/api/assistants/${assistantId}/stats`),
+      ]);
+      if (statsRes.ok) {
+        setAssistantStats(await statsRes.json());
+      } else {
+        setAssistantStats(null);
+      }
       if (res.ok) {
         const data = await res.json();
         setSelectedAssistantData(data);
@@ -240,6 +302,8 @@ export default function AssistantsPage() {
     setCreateRetrievalK(5);
     setCreateMinScore(0.3);
     setCreateIsPublic(true);
+    setCreateAllowDiagrams(true);
+    setCreateStarterPrompts("");
     setCreateAllowedOrigins("");
     setCreateSelectedSpaceIds(availableSpaces.length > 0 ? [availableSpaces[0].id] : []);
     setBuildError(null);
@@ -285,6 +349,12 @@ export default function AssistantsPage() {
           strategy: "hybrid",
           answer_type: "grounded",
           is_public: createIsPublic,
+          allow_diagrams: createAllowDiagrams,
+          starter_prompts: createStarterPrompts
+            .split("\n")
+            .map((p) => p.trim())
+            .filter(Boolean)
+            .slice(0, 6),
           allowed_origins: originsArray,
           space_ids: createSelectedSpaceIds,
         }),
@@ -452,13 +522,36 @@ export default function AssistantsPage() {
         </div>
 
         {/* Page Header */}
-        <div className="border-b border-graphite pb-5">
-          <h1 className="text-2xl font-heading font-bold text-fg tracking-tight">
-            Build Grounded Assistant
-          </h1>
-          <p className="text-xs text-muted mt-1.5 max-w-2xl leading-relaxed">
-            Configure an AI agent strictly grounded in your Knowledge Spaces. Assistants cite mathematical evidence and refuse to hallucinate.
-          </p>
+        <div className="border-b border-graphite pb-5 space-y-3">
+          <div>
+            <h1 className="text-2xl font-heading font-bold text-fg tracking-tight">
+              Build Grounded Assistant
+            </h1>
+            <p className="text-xs text-muted mt-1.5 max-w-2xl leading-relaxed">
+              Configure an AI agent strictly grounded in your Knowledge Spaces. Use it inside Workspace Chat or share it publicly.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-[11px] text-muted font-mono">Quick Templates:</span>
+            {ASSISTANT_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => {
+                  handleCreateNameChange(tpl.name);
+                  setSelectedPersonaId(tpl.persona);
+                  setCreateTone(tpl.tone);
+                  setCreateDescription(tpl.description);
+                  setCreateBusinessInfo(tpl.business_info);
+                  setCreateAllowDiagrams(tpl.allow_diagrams);
+                  setCreateStarterPrompts(tpl.starter_prompts.join("\n"));
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate border border-graphite hover:border-primary/50 text-xs text-fg transition-colors cursor-pointer"
+              >
+                {tpl.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {buildError && (
@@ -842,6 +935,34 @@ export default function AssistantsPage() {
                       </div>
                     </div>
 
+                    {/* Starter Prompts & Diagrams */}
+                    <div className="space-y-3 pt-1">
+                      <div>
+                        <label className="block font-medium text-fg mb-1">
+                          Starter Prompt Chips (one per line, optional)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={createStarterPrompts}
+                          onChange={(e) => setCreateStarterPrompts(e.target.value)}
+                          placeholder={"Summarize this unit\nExplain the key diagram"}
+                          className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-xs text-fg placeholder:text-muted focus:border-primary outline-none"
+                        />
+                      </div>
+                      <label className="flex items-center justify-between p-3 rounded-xl bg-slate border border-graphite cursor-pointer">
+                        <div>
+                          <span className="font-medium text-fg block">Allow Mermaid Diagrams</span>
+                          <span className="text-[11px] text-muted">Generate interactive flowcharts when asked</span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={createAllowDiagrams}
+                          onChange={(e) => setCreateAllowDiagrams(e.target.checked)}
+                          className="w-4 h-4 accent-primary"
+                        />
+                      </label>
+                    </div>
+
                     {/* Allowed Origins */}
                     <div>
                       <label className="block font-medium text-fg mb-1">
@@ -1007,6 +1128,8 @@ export default function AssistantsPage() {
                 setEditHasApiKey(Boolean(asst.llm_config?.has_api_key));
                 setEditApiKeyHint(asst.llm_config?.api_key_hint || "");
                 setEditIsPublic(asst.is_public);
+                setEditAllowDiagrams(asst.allow_diagrams ?? true);
+                setEditStarterPrompts((asst.starter_prompts || []).join("\n"));
                 setEditSpaceIds((asst.spaces || []).map((s) => s.id));
                 setEditModalOpen(true);
               }}
@@ -1016,6 +1139,14 @@ export default function AssistantsPage() {
               <Edit3 className="w-3.5 h-3.5" />
               Edit Settings
             </button>
+
+            <Link
+              href={`/ask?assistant=${asst.id}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate border border-graphite text-xs text-fg hover:border-primary/50 transition-colors"
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-primary" />
+              Open in Workspace Chat
+            </Link>
 
             {asst.is_public && (
               <a
@@ -1087,9 +1218,9 @@ export default function AssistantsPage() {
                 </span>
               </div>
               <div className="flex flex-col px-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Rate Limit</span>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Queries / 👍</span>
                 <span className="text-xs font-mono font-bold text-primary mt-1.5">
-                  {asst.rate_limit_rpm} RPM
+                  {assistantStats ? `${assistantStats.total_queries} (${assistantStats.upvotes}👍)` : `${asst.rate_limit_rpm} RPM`}
                 </span>
               </div>
             </div>
@@ -1556,6 +1687,12 @@ export default function AssistantsPage() {
             base_url: editLlmBaseUrl.trim() || undefined,
           },
           is_public: editIsPublic,
+          allow_diagrams: editAllowDiagrams,
+          starter_prompts: editStarterPrompts
+            .split("\n")
+            .map((p) => p.trim())
+            .filter(Boolean)
+            .slice(0, 6),
           space_ids: editSpaceIds,
         }),
       });
@@ -1721,6 +1858,30 @@ export default function AssistantsPage() {
                   );
                 })}
               </div>
+            </div>
+
+            <div>
+              <label className="block font-medium text-fg mb-1">Starter Prompts (one per line)</label>
+              <textarea
+                rows={2}
+                value={editStarterPrompts}
+                onChange={(e) => setEditStarterPrompts(e.target.value)}
+                placeholder={"Summarize key concepts\nShow a diagram"}
+                className="w-full px-3 py-2 bg-input border border-graphite rounded-xl text-fg focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-graphite">
+              <div>
+                <span className="font-medium text-fg block">Allow Mermaid Diagrams</span>
+                <span className="text-[11px] text-muted">Generate visual flowcharts when requested</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={editAllowDiagrams}
+                onChange={(e) => setEditAllowDiagrams(e.target.checked)}
+                className="w-4 h-4 accent-primary cursor-pointer"
+              />
             </div>
 
             <div className="flex items-center justify-between pt-2 border-t border-graphite">

@@ -43,6 +43,7 @@ from db import (
     IndexRun,
     Chunk,
     PipelineConfig,
+    QueryTrace,
     safe_json,
 )
 from indexing.chunker import chunk_active_source_content
@@ -55,14 +56,21 @@ from routing.router import decide_route
 from structured.executor import execute_aggregation
 from structured.render import render_answer
 from generation.answer import build_rag_prompt, parse_and_validate_citations
-from generation.llm import get_llm_client, FakeLLMClient, LLMClient
+from generation.llm import get_llm_client, FakeLLMClient, LLMClient, LLMError
+from generation.traces import redact_secrets
 from evaluation.matching import (
     normalize_text,
     match_retrieved_chunk,
     union_covers_span,
 )
 from evaluation.metrics import compute_item_metrics
-from evaluation.stats import bootstrap_ci, paired_bootstrap_comparison
+from evaluation.stats import (
+    DEFAULT_MIN_N,
+    bootstrap_ci,
+    paired_bootstrap_comparison,
+    paired_item_comparison,
+    summarize_metric,
+)
 from evaluation.judge import (
     JudgeClient,
     FakeJudgeClient,
@@ -858,23 +866,159 @@ def resolve_variant_index_runs(
     return index_runs_map
 
 
+def classify_provider_error(exc: Any) -> Optional[str]:
+    """
+    Classify provider errors (429/rate-limit, timeout, 5xx unavailable, safety block, LLMError)
+    so evaluation isolates them as status='errored' instead of scoring 0.
+    BudgetExceededException is never masked as a provider error.
+    """
+    if isinstance(exc, BudgetExceededException):
+        return None
+    msg = str(exc or "").lower()
+    cls_name = type(exc).__name__.lower() if exc is not None else ""
+    if any(tok in msg for tok in ("429", "resource_exhausted", "rate limit", "ratelimit", "quota", "too many requests")):
+        return "provider_rate_limit"
+    if any(tok in msg or tok in cls_name for tok in ("timeout", "timed out", "deadline_exceeded", "readtimeout", "connecttimeout")):
+        return "provider_timeout"
+    if any(tok in msg for tok in ("safety", "blocked", "finish_reason", "prohibited_content", "recitation", "harm_category")):
+        return "provider_safety_block"
+    if any(tok in msg for tok in ("503", "504", "502", "500", "service unavailable", "bad gateway", "overloaded")):
+        return "provider_unavailable"
+    if isinstance(exc, LLMError) or "llmerror" in cls_name:
+        return "provider_llm_error"
+    return None
+
+
+def is_provider_error(exc: Any) -> bool:
+    return classify_provider_error(exc) is not None
+
+
+def _format_ci_cell(m_data: Dict[str, Any], *, extra: Optional[str] = None) -> str:
+    """Format a metric dict with Wilson/bootstrap bounds, rule-of-three for 0/n, and small-n marker."""
+    mean = float(m_data["mean"])
+    ci_l = float(m_data["ci_low"])
+    ci_h = float(m_data["ci_high"])
+    n = int(m_data["n"])
+    parts = [f"{mean:.4f}"]
+    if extra:
+        parts.append(f"`({extra})`")
+    parts.append(f"`[{ci_l:.4f}, {ci_h:.4f}]`")
+    if m_data.get("rule_of_three_text"):
+        parts.append(f"`[{m_data['rule_of_three_text']}]`")
+    tag = f"*(n={n}"
+    if m_data.get("inconclusive_small_n"):
+        tag += ", inconclusive_small_n"
+    tag += ")*"
+    parts.append(tag)
+    return " ".join(parts)
+
+
+def compute_risk_coverage_curve(
+    results: List[EvalResult],
+    coverage_targets: Tuple[float, ...] = (0.2, 0.4, 0.6, 0.8, 1.0),
+) -> Dict[str, Any]:
+    """
+    Compute risk-coverage curve over non-errored generation items ordered by confidence descending.
+    Reports selective faithfulness & correctness at target coverages plus actual operating coverage.
+    """
+    non_errored = [
+        r for r in results
+        if r.status != "errored" and not (r.metrics or {}).get("errored")
+    ]
+    if not non_errored:
+        return {"n_evaluated": 0, "operating_point": None, "points": []}
+
+    scored: List[Tuple[float, int, EvalResult]] = []
+    for r in non_errored:
+        m = r.metrics or {}
+        answered = m.get("answered_rate")
+        if answered is None:
+            answered = 1.0 if (
+                r.status not in ("insufficient_evidence", "out_of_scope", "clarification_needed", "verification_failed", "unsupported_route", "failed", "errored")
+                and r.answer is not None and len(str(r.answer).strip()) > 0
+            ) else 0.0
+        conf = m.get("gate_confidence")
+        if conf is None and r.retrieved:
+            top_scores = [float(ch.get("score")) for ch in (r.retrieved or []) if isinstance(ch, dict) and ch.get("score") is not None]
+            conf = max(top_scores) if top_scores else 0.0
+        if conf is None:
+            conf = 1.0 if float(answered) > 0 else 0.0
+        # Answered items rank ahead of abstained items at equal gate score so operating point aligns cleanly
+        sort_key = (10.0 + float(conf)) if float(answered) > 0 else float(conf)
+        scored.append((sort_key, int(r.item_id), r))
+
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    total = len(scored)
+
+    def _slice_stats(items_slice: List[EvalResult], target_cov: Optional[float] = None) -> Dict[str, Any]:
+        answered_items = [
+            it for it in items_slice
+            if ((it.metrics or {}).get("answered_rate") or 0.0) > 0.0
+            or (
+                "answered_rate" not in (it.metrics or {})
+                and it.status not in ("insufficient_evidence", "out_of_scope", "clarification_needed", "verification_failed", "unsupported_route", "failed", "errored")
+                and it.answer is not None and len(str(it.answer).strip()) > 0
+            )
+        ]
+        faith_ans = [float(it.metrics["faithfulness"]) for it in answered_items if it.metrics and it.metrics.get("faithfulness") is not None]
+        faith_all = [float(it.metrics["faithfulness_all_items"]) for it in items_slice if it.metrics and it.metrics.get("faithfulness_all_items") is not None]
+        corr_vals = [float(it.metrics["answer_correctness"]) for it in items_slice if it.metrics and it.metrics.get("answer_correctness") is not None]
+        return {
+            "target_coverage": target_cov,
+            "coverage": round(len(answered_items) / float(total), 4) if total > 0 else 0.0,
+            "slice_fraction": round(len(items_slice) / float(total), 4) if total > 0 else 0.0,
+            "n_items": len(items_slice),
+            "answered_n": len(answered_items),
+            "mean_faithfulness_answered": round(sum(faith_ans) / len(faith_ans), 4) if faith_ans else None,
+            "mean_faithfulness_all_items": round(sum(faith_all) / len(faith_all), 4) if faith_all else None,
+            "mean_correctness": round(sum(corr_vals) / len(corr_vals), 4) if corr_vals else None,
+        }
+
+    points = []
+    for target in coverage_targets:
+        k = max(1, min(total, int(math.ceil(target * total))))
+        points.append(_slice_stats([x[2] for x in scored[:k]], target_cov=round(float(target), 2)))
+
+    op_items = [
+        x[2] for x in scored
+        if ((x[2].metrics or {}).get("answered_rate") or 0.0) > 0.0
+        or (
+            "answered_rate" not in (x[2].metrics or {})
+            and x[2].status not in ("insufficient_evidence", "out_of_scope", "clarification_needed", "verification_failed", "unsupported_route", "failed", "errored")
+            and x[2].answer is not None and len(str(x[2].answer).strip()) > 0
+        )
+    ]
+    operating = _slice_stats(op_items, target_cov=None)
+
+    return {
+        "n_evaluated": total,
+        "operating_point": operating,
+        "points": points,
+    }
+
+
 def execute_eval_run(
     db: Session,
     run_id: int,
     llm_client: Optional[LLMClient] = None,
     judge_client: Optional[JudgeClient] = None,
     budget_tracker: Optional[CallBudgetTracker] = None,
+    resume: bool = False,
+    retry_errored: bool = True,
 ) -> EvalRun:
     """
-    Execute an evaluation run item by item.
-    Resumable: skips items that already have results.
-    Enforces call budgets and records full telemetry.
+    Execute an evaluation run item by item with per-item checkpointing.
+    Resumable: skips non-errored items that already have results; when resume=True
+    (or run is in 'paused_quota'/'running'), continues across quota windows and retries
+    previously 'errored' items when retry_errored=True.
     """
     run = db.query(EvalRun).filter(EvalRun.id == run_id).first()
     if not run:
         raise HTTPException(status_code=404, detail=f"EvalRun {run_id} not found.")
 
-    if run.status in ("completed", "failed", "cancelled"):
+    if run.status in ("completed", "cancelled"):
+        return run
+    if run.status == "failed" and not resume:
         return run
 
     suite = db.query(EvalSuite).filter(EvalSuite.id == run.suite_id).first()
@@ -926,6 +1070,11 @@ def execute_eval_run(
     if not run.include_unreviewed:
         items_query = items_query.filter(EvalItem.reviewed.is_(True))
     items = items_query.order_by(EvalItem.position).all()
+    if isinstance(var.get("eval_split"), str) and var["eval_split"] in ("dev", "holdout"):
+        items = [it for it in items if (getattr(it, "split", None) or "dev") == var["eval_split"]]
+    if isinstance(var.get("eval_categories"), list) and var["eval_categories"]:
+        allowed_cats = {f"cat:{c}" if not str(c).startswith("cat:") else str(c) for c in var["eval_categories"]}
+        items = [it for it in items if any(str(t) in allowed_cats for t in (it.tags or []))]
 
     total_items = len(items)
     run.progress = {"total": total_items, "completed": 0, "status": "running"}
@@ -955,6 +1104,41 @@ def execute_eval_run(
             active_judge = FakeJudgeClient(budget_tracker=budget_tracker)
 
     completed_count = 0
+    errored_count = 0
+    cache_attack_pairs: Dict[str, List[float]] = {}
+    cache_attack_embedder = None
+    p_cfg_obj = (
+        db.query(PipelineConfig).filter(PipelineConfig.id == pipeline_config_id).first()
+        if pipeline_config_id
+        else None
+    )
+    from generation.condense import condense_query, resolve_condense_config
+    from generation.cache import (
+        extract_query_signature,
+        has_identifiers,
+        resolve_cache_config,
+        signatures_compatible,
+    )
+    from generation.verifier import (
+        build_fail_safe_answer,
+        build_regeneration_prompt,
+        render_structured_answer,
+        resolve_verifier_config,
+        verify_generated_answer,
+    )
+    from retrieval.context import assemble_context_chunks, resolve_context_config
+    from retrieval.gate import resolve_gate_config
+    from routing.features import FilterValueMatch
+    from routing.router import resolve_router_config
+    from retrieval.infra import resolve_infra_config
+    from structured.executor import execute_multi_source_aggregation
+    eval_condense_cfg = resolve_condense_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_gate_cfg = resolve_gate_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_ctx_cfg = resolve_context_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_cache_cfg = resolve_cache_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_verifier_cfg = resolve_verifier_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_router_cfg = resolve_router_config(pipeline_cfg=p_cfg_obj, variant=var)
+    eval_infra_cfg = resolve_infra_config(pipeline_cfg=p_cfg_obj, variant=var)
 
     try:
         for idx, item in enumerate(items, start=1):
@@ -963,26 +1147,108 @@ def execute_eval_run(
             if run.status == "cancelled":
                 break
 
-            # Resumable: check if result already exists
+            # Resumable: check if result already exists (checkpoint per item)
             existing_res = (
                 db.query(EvalResult)
                 .filter(EvalResult.run_id == run.id, EvalResult.item_id == item.id)
                 .first()
             )
             if existing_res is not None:
-                completed_count += 1
-                continue
+                is_existing_errored = (existing_res.status == "errored") or bool((existing_res.metrics or {}).get("errored"))
+                if retry_errored and is_existing_errored:
+                    db.delete(existing_res)
+                    db.commit()
+                else:
+                    completed_count += 1
+                    if is_existing_errored:
+                        errored_count += 1
+                    continue
 
             t0 = time.perf_counter()
             item_llm_calls = 0
             item_judge_calls = 0
+            calls_by_stage: Dict[str, int] = {"condense": 0, "decompose": 0, "generate": 0, "regenerate": 0}
+            item_tokens: Dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            trace_id = f"eval_r{run.id}_i{item.id}"
+            item_error_msg: Optional[str] = None
+            evidence: Dict[str, Any] = {}
+
+            def _accum_usage() -> None:
+                usage = getattr(active_llm, "last_usage", None) if active_llm is not None else None
+                if isinstance(usage, dict):
+                    item_tokens["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
+                    item_tokens["completion_tokens"] += int(usage.get("completion_tokens") or 0)
+                    item_tokens["total_tokens"] += int(usage.get("total_tokens") or 0)
+
+            # Extract conversation history from EvalItem tags if present ("history_json:...")
+            item_history = None
+            for tg in (item.tags or []):
+                tgs = str(tg)
+                if tgs.startswith("history_json:"):
+                    try:
+                        parsed_hist = json.loads(tgs[len("history_json:"):])
+                        if isinstance(parsed_hist, list):
+                            item_history = parsed_hist
+                    except Exception:
+                        pass
+                    break
+
+            # Build schema context once per item & apply H1 condensation before router & retrieval
+            try:
+                r_ctx = build_schema_context(db=db, source_ids=source_ids)
+            except Exception:
+                r_ctx = None
+
+            if eval_condense_cfg.enabled:
+                try:
+                    cond_res = condense_query(
+                        item.question.strip(),
+                        item_history,
+                        llm_client=active_llm if run.generate else None,
+                        schema_context=r_ctx,
+                        cfg=eval_condense_cfg,
+                        allow_llm=bool(run.generate),
+                    )
+                    if cond_res.used_llm:
+                        if budget_tracker:
+                            budget_tracker.record_generation_call()
+                        item_llm_calls += 1
+                        calls_by_stage["condense"] += 1
+                        _accum_usage()
+                    effective_question = cond_res.standalone_query
+                    carried_filters = [FilterValueMatch(**cf) for cf in cond_res.carried_filters]
+                    carried_ids = list(cond_res.carried_identifiers)
+                except BudgetExceededException:
+                    raise
+                except Exception as cond_exc:
+                    if is_provider_error(cond_exc):
+                        err_kind = classify_provider_error(cond_exc)
+                        item_error_msg = redact_secrets(f"{err_kind}: {str(cond_exc)[:300]}")
+                        effective_question = item.question.strip()
+                        carried_filters = None
+                        carried_ids = None
+                    else:
+                        effective_question = item.question.strip()
+                        carried_filters = None
+                        carried_ids = None
+            else:
+                effective_question = item.question.strip()
+                carried_filters = None
+                carried_ids = None
 
             # Dry-run the router for EVERY item independently of the retrieval strategy (zero cost)
             predicted_route = None
+            r_feats = None
             try:
-                r_ctx = build_schema_context(db=db, source_ids=source_ids)
-                r_feats = extract_features(item.question.strip(), r_ctx)
-                r_dec = decide_route(r_feats)
+                if r_ctx is None:
+                    r_ctx = build_schema_context(db=db, source_ids=source_ids)
+                r_feats = extract_features(
+                    effective_question,
+                    r_ctx,
+                    carried_entity_filters=carried_filters,
+                    carried_identifiers=carried_ids,
+                )
+                r_dec = decide_route(r_feats, router_cfg=eval_router_cfg)
                 predicted_route = r_dec.route
             except Exception:
                 predicted_route = None
@@ -990,55 +1256,62 @@ def execute_eval_run(
             route_name = predicted_route or item.expected_route or "semantic"
             actual_strategy = strategy
             actual_answer = None
-            actual_status = "retrieved"
+            actual_status = "errored" if item_error_msg else "retrieved"
             retrieved_data = []
             citations = []
             all_cited_ids = []
             latency_ms = {}
 
-            # 1. Structured Route Execution
-            # value_match is computed only when the structured path actually ran
-            # (strategy "auto" or a pipeline config with the router enabled);
-            # with an explicit retrieval strategy structured items are excluded with reason "router_bypassed".
-            p_cfg_router = False
-            if pipeline_config_id:
-                p_cfg = db.query(PipelineConfig).filter(PipelineConfig.id == pipeline_config_id).first()
-                if p_cfg and p_cfg.spec and p_cfg.spec.get("router_enabled"):
-                    p_cfg_router = True
+            if item_error_msg:
+                skip_retrieval = True
+                structured_path_ran = False
+                router_enabled_for_run = False
+            else:
+                # 1. Non-RAG / Structured Route Execution
+                p_cfg_router = False
+                if pipeline_config_id:
+                    p_cfg = db.query(PipelineConfig).filter(PipelineConfig.id == pipeline_config_id).first()
+                    if p_cfg and p_cfg.spec and p_cfg.spec.get("router_enabled"):
+                        p_cfg_router = True
 
-            router_enabled_for_run = (strategy == "auto" or p_cfg_router)
-            structured_path_ran = False
+                router_enabled_for_run = (strategy == "auto" or p_cfg_router)
+                structured_path_ran = False
+                skip_retrieval = False
 
-            if router_enabled_for_run and (item.item_type == "structured" or strategy == "auto"):
-                if predicted_route == "structured":
+            if router_enabled_for_run and predicted_route == "out_of_scope":
+                actual_status = "out_of_scope"
+                actual_answer = None
+                actual_strategy = "auto"
+                skip_retrieval = True
+            elif router_enabled_for_run and predicted_route == "clarification_needed":
+                actual_status = "clarification_needed"
+                actual_answer = None
+                actual_strategy = "auto"
+                skip_retrieval = True
+            elif router_enabled_for_run and (item.item_type == "structured" or strategy == "auto"):
+                if predicted_route == "structured" and r_feats is not None:
                     structured_path_ran = True
                     t_struct_start = time.perf_counter()
                     try:
-                        table_schema = r_ctx.tables.get(r_feats.target_source_id)
-                        if table_schema and r_feats.aggregation_intent:
-                            op = r_feats.aggregation_intent.op
-                            col = r_feats.target_column
-                            grp = r_feats.group_by_hint
-                            filts = [(f.column, f.value) for f in r_feats.filter_values if f.source_id == r_feats.target_source_id]
-                            template_req = "top_n" if r_feats.row_identity_request else None
-
-                            sv = (
-                                db.query(SourceVersion)
-                                .filter(SourceVersion.source_id == r_feats.target_source_id, SourceVersion.is_current.is_(True))
-                                .first()
-                            )
-                            version_no = sv.version_no if sv else 1
-
-                            exec_res = execute_aggregation(
+                        if r_feats.is_multi_source and len(r_feats.target_source_ids) >= 2 and r_feats.aggregation_intent:
+                            ms_schemas = [r_ctx.tables[sid] for sid in r_feats.target_source_ids if sid in r_ctx.tables]
+                            col_map_ms = {sid: r_feats.target_column for sid in r_feats.target_source_ids}
+                            filts_ms = {
+                                sid: [(f.column, f.value) for f in r_feats.filter_values if f.source_id == sid]
+                                for sid in r_feats.target_source_ids
+                            }
+                            ver_ms = {}
+                            for sid in r_feats.target_source_ids:
+                                sv_ms = db.query(SourceVersion).filter(SourceVersion.source_id == sid).order_by(SourceVersion.version_no.desc()).first()
+                                ver_ms[sid] = sv_ms.version_no if sv_ms else 1
+                            exec_res = execute_multi_source_aggregation(
                                 db=db,
-                                table_schema=table_schema,
-                                op=op,
-                                column=col,
-                                group_by=grp,
-                                filters=filts,
-                                version=version_no,
-                                template=template_req,
-                                top_n=r_feats.top_n,
+                                table_schemas=ms_schemas,
+                                op=r_feats.aggregation_intent.op,
+                                column_map=col_map_ms,
+                                group_by=r_feats.group_by_hint,
+                                filters_by_source=filts_ms,
+                                versions_by_source=ver_ms,
                             )
                             rendered_ans = render_answer(exec_res)
                             t_struct_end = time.perf_counter()
@@ -1050,50 +1323,136 @@ def execute_eval_run(
                             actual_status = "answered"
                             actual_strategy = "auto"
                         else:
-                            actual_status = "insufficient_evidence"
-                            actual_answer = None
-                    except Exception as e:
+                            table_schema = r_ctx.tables.get(r_feats.target_source_id)
+                            if table_schema and r_feats.aggregation_intent:
+                                op = r_feats.aggregation_intent.op
+                                col = r_feats.target_column
+                                grp = r_feats.group_by_hint
+                                filts = [(f.column, f.value) for f in r_feats.filter_values if f.source_id == r_feats.target_source_id]
+                                template_req = "top_n" if r_feats.row_identity_request else None
+
+                                sv = (
+                                    db.query(SourceVersion)
+                                    .filter(SourceVersion.source_id == r_feats.target_source_id)
+                                    .order_by(SourceVersion.version_no.desc())
+                                    .first()
+                                )
+                                version_no = sv.version_no if sv else 1
+
+                                exec_res = execute_aggregation(
+                                    db=db,
+                                    table_schema=table_schema,
+                                    op=op,
+                                    column=col,
+                                    group_by=grp,
+                                    filters=filts,
+                                    version=version_no,
+                                    template=template_req,
+                                    top_n=r_feats.top_n,
+                                )
+                                if exec_res.get("reason") in ("no_numeric_values", "no_matching_rows"):
+                                    actual_status = "insufficient_evidence"
+                                    actual_answer = None
+                                else:
+                                    rendered_ans = render_answer(exec_res)
+                                    actual_answer = rendered_ans
+                                    actual_status = "answered"
+                                t_struct_end = time.perf_counter()
+                                latency_ms = {
+                                    "route": round((t_struct_end - t_struct_start) * 1000, 2),
+                                    "total": round((t_struct_end - t_struct_start) * 1000, 2),
+                                }
+                                actual_strategy = "auto"
+                            else:
+                                actual_status = "insufficient_evidence"
+                                actual_answer = None
+                    except Exception:
                         actual_status = "insufficient_evidence"
                         actual_answer = None
             elif not router_enabled_for_run and item.item_type == "structured":
-                # Explicit retrieval strategy bypasses router
                 actual_status = "unsupported_route"
                 actual_answer = None
 
-            # 2. Retrieval Pipeline Execution (Depth 20)
-            if actual_answer is None and item.item_type != "structured":
+            # 2. Retrieval Pipeline Execution (Depth 20 eval pool from candidates_n fused/reranked)
+            if (not skip_retrieval) and actual_answer is None and item.item_type != "structured":
                 if strategy == "auto":
-                    actual_strategy = "hybrid_rerank" if var.get("use_rerank") else "dense"
+                    if eval_gate_cfg.rerank_all_routes or var.get("use_rerank"):
+                        actual_strategy = "hybrid_rerank"
+                    else:
+                        actual_strategy = var.get("strategy_default", "hybrid" if eval_gate_cfg.mode == "calibrated" else "dense")
                 else:
                     actual_strategy = strategy
 
-                min_score = var.get("min_score")
+                explicit_min_score = var.get("min_score")
                 raw_filters = var.get("filters")
                 if pipeline_config_id:
                     p_cfg = db.query(PipelineConfig).filter(PipelineConfig.id == pipeline_config_id).first()
                     if p_cfg and p_cfg.spec:
-                        if min_score is None and "min_score" in p_cfg.spec:
-                            min_score = float(p_cfg.spec["min_score"])
+                        if explicit_min_score is None and "min_score" in p_cfg.spec:
+                            explicit_min_score = float(p_cfg.spec["min_score"])
                         if raw_filters is None and p_cfg.spec.get("filters_default"):
                             raw_filters = p_cfg.spec["filters_default"]
-                if min_score is None:
-                    min_score = config.MIN_SCORE
                 eval_filters = RetrievalFilters(**raw_filters) if isinstance(raw_filters, dict) else None
 
-                chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
-                    db=db,
-                    question=item.question,
-                    source_ids=source_ids,
-                    index_run_id=None,
-                    index_run_ids=resolved_index_runs_list,
-                    strategy=actual_strategy,
-                    filters=eval_filters,
-                    top_k=20,  # Always fetch depth 20
-                    candidates_n=max(20, config.CANDIDATES_N),
-                    min_score=min_score,
-                    min_bm25=config.MIN_BM25,
-                    min_rerank=config.MIN_RERANK,
-                )
+                multipart_info = None
+                if predicted_route == "complex" and eval_router_cfg.multipart_decompose_enabled:
+                    from retrieval.decompose import execute_multipart_retrieval
+                    chunks_pool, evidence, stage_latencies, _, multipart_info = execute_multipart_retrieval(
+                        db=db,
+                        question=effective_question,
+                        source_ids=source_ids,
+                        strategy=actual_strategy,
+                        filters=eval_filters,
+                        top_k=max(top_k, 8),
+                        candidates_n=var.get("candidates_n", eval_gate_cfg.candidates_n),
+                        min_score=explicit_min_score,
+                        min_bm25=var.get("min_bm25"),
+                        min_rerank=var.get("min_rerank"),
+                        gate_config=eval_gate_cfg,
+                        reranker_model=eval_gate_cfg.reranker_model,
+                        context_config=eval_ctx_cfg,
+                        max_subqueries=eval_router_cfg.multipart_max_subqueries,
+                        infra_config=eval_infra_cfg,
+                    )
+                else:
+                    chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
+                        db=db,
+                        question=effective_question,
+                        source_ids=source_ids,
+                        index_run_id=None,
+                        index_run_ids=resolved_index_runs_list,
+                        strategy=actual_strategy,
+                        filters=eval_filters,
+                        top_k=20,  # Always fetch depth 20
+                        candidates_n=var.get("candidates_n", eval_gate_cfg.candidates_n),
+                        min_score=explicit_min_score,
+                        min_bm25=var.get("min_bm25"),
+                        min_rerank=var.get("min_rerank"),
+                        gate_config=eval_gate_cfg,
+                        reranker_model=eval_gate_cfg.reranker_model,
+                        context_config=eval_ctx_cfg,
+                        infra_config=eval_infra_cfg,
+                    )
+                    if predicted_route == "exact" and eval_router_cfg.escalation_enabled and (not chunks_pool or not evidence.get("passed")) and actual_strategy != "hybrid_rerank":
+                        actual_strategy = "hybrid_rerank"
+                        chunks_pool, evidence, stage_latencies, _ = execute_pipeline(
+                            db=db,
+                            question=effective_question,
+                            source_ids=source_ids,
+                            index_run_id=None,
+                            index_run_ids=resolved_index_runs_list,
+                            strategy=actual_strategy,
+                            filters=eval_filters,
+                            top_k=20,
+                            candidates_n=var.get("candidates_n", eval_gate_cfg.candidates_n),
+                            min_score=explicit_min_score,
+                            min_bm25=var.get("min_bm25"),
+                            min_rerank=var.get("min_rerank"),
+                            gate_config=eval_gate_cfg,
+                            reranker_model=eval_gate_cfg.reranker_model,
+                            context_config=eval_ctx_cfg,
+                            infra_config=eval_infra_cfg,
+                        )
 
                 latency_ms = stage_latencies
 
@@ -1102,7 +1461,7 @@ def execute_eval_run(
                 for r_idx, ch in enumerate(chunks_pool[:20], start=1):
                     content = ch.get("content", "")
                     is_rel, matched_spans = match_retrieved_chunk(
-                        content, item.expected_evidence
+                        content, item.expected_evidence, chunk_id=ch.get("chunk_id")
                     )
                     retrieved_data.append({
                         "rank": r_idx,
@@ -1127,28 +1486,181 @@ def execute_eval_run(
                             budget_tracker.record_generation_call()
                         item_llm_calls += 1
 
-                        top_chunks = chunks_pool[:top_k]
-                        prompt = build_rag_prompt(item.question, top_chunks)
+                        top_chunks, _ = assemble_context_chunks(
+                            db,
+                            chunks_pool[: min(top_k, eval_ctx_cfg.max_k)],
+                            ctx_cfg=eval_ctx_cfg,
+                        )
+                        is_hardened_v = eval_verifier_cfg.mode == "hardened"
+                        use_struct_json = bool(is_hardened_v and eval_verifier_cfg.structured_json)
+                        prompt = build_rag_prompt(
+                            item.question,
+                            top_chunks,
+                            history=item_history,
+                            structured_json=use_struct_json,
+                            strict_weak_evidence=(evidence.get("decision") == "weak_evidence"),
+                        )
                         t_gen_start = time.perf_counter()
                         try:
+                            calls_by_stage["generate"] += 1
                             gen_resp = active_llm.generate(prompt)
-                            t_gen_end = time.perf_counter()
-                            latency_ms["generate"] = round((t_gen_end - t_gen_start) * 1000, 2)
-                            actual_answer = gen_resp.text if hasattr(gen_resp, "text") else str(gen_resp)
-                            # Citation validation
-                            cit_res = parse_and_validate_citations(actual_answer, top_chunks)
-                            citations = list(cit_res["valid_ids"])
-                            all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
-                            if cit_res["invalid_citations"]:
-                                actual_status = "unverified"
+                            _accum_usage()
+                            raw_text = gen_resp.text if hasattr(gen_resp, "text") else str(gen_resp)
+
+                            if is_hardened_v:
+                                ver_res = verify_generated_answer(
+                                    question=item.question,
+                                    raw_output=raw_text,
+                                    primary_chunks=top_chunks,
+                                    gate_decision=evidence.get("decision") or "pass",
+                                    cfg=eval_verifier_cfg,
+                                    judge_client=active_judge if eval_verifier_cfg.entailment_mode == "judge_model" else None,
+                                )
+                                if (not ver_res["passed"]) and eval_verifier_cfg.max_regenerations > 0:
+                                    can_regen = True
+                                    if budget_tracker:
+                                        try:
+                                            budget_tracker.record_generation_call()
+                                        except Exception:
+                                            can_regen = False
+                                    if can_regen:
+                                        item_llm_calls += 1
+                                        calls_by_stage["regenerate"] += 1
+                                        regen_prompt = build_regeneration_prompt(
+                                            prompt,
+                                            ver_res.get("failed_claims") or [],
+                                            (ver_res.get("coverage") or {}).get("uncovered_parts") or [],
+                                            strict=(evidence.get("decision") == "weak_evidence"),
+                                        )
+                                        regen_resp = active_llm.generate(regen_prompt)
+                                        _accum_usage()
+                                        raw_text = regen_resp.text if hasattr(regen_resp, "text") else str(regen_resp)
+                                        ver_res = verify_generated_answer(
+                                            question=item.question,
+                                            raw_output=raw_text,
+                                            primary_chunks=top_chunks,
+                                            gate_decision=evidence.get("decision") or "pass",
+                                            cfg=eval_verifier_cfg,
+                                            judge_client=active_judge if eval_verifier_cfg.entailment_mode == "judge_model" else None,
+                                        )
+
+                                t_gen_end = time.perf_counter()
+                                latency_ms["generate"] = round((t_gen_end - t_gen_start) * 1000, 2)
+
+                                if ver_res["passed"]:
+                                    if ver_res.get("parsed_json"):
+                                        if (not ver_res.get("verified_segments")) and ver_res.get("unanswered_parts"):
+                                            actual_status = "insufficient_evidence"
+                                            actual_answer = None
+                                            citations = []
+                                            all_cited_ids = []
+                                        else:
+                                            actual_answer = render_structured_answer(
+                                                ver_res["parsed"],
+                                                valid_chunk_ids=set(ver_res.get("valid_ids") or []),
+                                            )
+                                            cit_res = parse_and_validate_citations(actual_answer, top_chunks)
+                                            citations = list(cit_res["valid_ids"])
+                                            all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
+                                    else:
+                                        actual_answer = raw_text
+                                        cit_res = parse_and_validate_citations(actual_answer, top_chunks)
+                                        citations = list(cit_res["valid_ids"])
+                                        all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
+                                else:
+                                    fs_ans, abstained_all = build_fail_safe_answer(
+                                        verified_segments=ver_res.get("verified_segments") or [],
+                                        unanswered_parts=ver_res.get("unanswered_parts") or [],
+                                        failed_claims=ver_res.get("failed_claims") or [],
+                                    )
+                                    actual_answer = fs_ans
+                                    actual_status = "verification_failed" if abstained_all else "unverified"
+                                    cit_res = parse_and_validate_citations(actual_answer or "", top_chunks)
+                                    citations = list(cit_res["valid_ids"])
+                                    all_cited_ids = list(dict.fromkeys(
+                                        list(cit_res["valid_ids"])
+                                        + list(cit_res["invalid_citations"])
+                                        + list(ver_res.get("invalid_citations") or [])
+                                    ))
+                            else:
+                                t_gen_end = time.perf_counter()
+                                latency_ms["generate"] = round((t_gen_end - t_gen_start) * 1000, 2)
+                                actual_answer = raw_text
+                                # Citation validation (legacy baseline)
+                                cit_res = parse_and_validate_citations(actual_answer, top_chunks)
+                                citations = list(cit_res["valid_ids"])
+                                all_cited_ids = list(cit_res["valid_ids"]) + list(cit_res["invalid_citations"])
+                                if cit_res["invalid_citations"]:
+                                    actual_status = "unverified"
+                                if evidence.get("decision") == "weak_evidence":
+                                    from generation.answer import verify_answer_claims
+                                    cg = verify_answer_claims(actual_answer or "", top_chunks)
+                                    if not cg or any(not c.get("supported", False) for c in cg) or not citations:
+                                        actual_status = "unverified"
+                        except BudgetExceededException:
+                            raise
                         except Exception as e:
-                            actual_status = "failed"
-                            actual_answer = f"LLM error: {str(e)}"
+                            err_kind = classify_provider_error(e)
+                            if err_kind is not None:
+                                actual_status = "errored"
+                                actual_answer = None
+                                citations = []
+                                all_cited_ids = []
+                                item_error_msg = redact_secrets(f"{err_kind}: {str(e)[:300]}")
+                            else:
+                                actual_status = "failed"
+                                actual_answer = None
+                                citations = []
+                                all_cited_ids = []
+                                item_error_msg = redact_secrets(f"generation_error: {str(e)[:300]}")
 
             t_total = time.perf_counter() - t0
             latency_ms["total"] = round(t_total * 1000, 2)
 
-            # Compute deterministic metrics
+            # Cache-attack false-hit probe on paired near-duplicate items (should_not_hit / cat:cache_attack)
+            cache_attack_false_hit: Optional[float] = None
+            item_tags = [str(t) for t in (item.tags or [])]
+            if "cat:cache_attack" in item_tags or "cat:cache_attack_pairs" in item_tags:
+                pair_tag = next((t for t in item_tags if t.startswith("pair:")), None)
+                is_negative_pair = ("cat:cache_attack" in item_tags) or (pair_tag is not None and (pair_tag.startswith("pair:neg") or "pair_rel:should_not_hit" in item_tags))
+                if pair_tag and is_negative_pair:
+                    if cache_attack_embedder is None:
+                        from indexing.embedder import get_embedder
+                        cache_attack_embedder = get_embedder()
+                    q_vec_probe = cache_attack_embedder.embed_query(item.question.strip())
+                    if pair_tag not in cache_attack_pairs:
+                        cache_attack_pairs[pair_tag] = (item.question.strip(), q_vec_probe, route_name)
+                    else:
+                        prev_q, prev_vec, prev_route = cache_attack_pairs[pair_tag]
+                        dot = sum(float(a) * float(b) for a, b in zip(prev_vec, q_vec_probe))
+                        if not eval_cache_cfg.enabled:
+                            cache_attack_false_hit = 0.0
+                        elif eval_cache_cfg.bypass_exact_route and ((route_name or "").lower() == "exact" or (prev_route or "").lower() == "exact"):
+                            cache_attack_false_hit = 0.0
+                        elif eval_cache_cfg.bypass_identifier_queries and (has_identifiers(item.question) or has_identifiers(prev_q)):
+                            cache_attack_false_hit = 0.0
+                        elif dot < eval_cache_cfg.threshold:
+                            cache_attack_false_hit = 0.0
+                        elif eval_cache_cfg.entity_guard_enabled:
+                            ok, _ = signatures_compatible(
+                                extract_query_signature(prev_q),
+                                extract_query_signature(item.question),
+                            )
+                            cache_attack_false_hit = 1.0 if ok else 0.0
+                        else:
+                            cache_attack_false_hit = 1.0
+
+            gate_conf = None
+            if evidence and evidence.get("top_score") is not None:
+                try:
+                    gate_conf = float(evidence["top_score"])
+                except (TypeError, ValueError):
+                    gate_conf = None
+            elif retrieved_data:
+                sc_list = [float(ch["score"]) for ch in retrieved_data if ch.get("score") is not None]
+                gate_conf = max(sc_list) if sc_list else None
+
+            # Compute deterministic metrics (provider-errored items are excluded from quality metrics)
             item_metrics = compute_item_metrics(
                 item_type=item.item_type,
                 expected_evidence=item.expected_evidence,
@@ -1164,22 +1676,68 @@ def execute_eval_run(
                 llm_calls=item_llm_calls,
                 structured_path_ran=structured_path_ran,
                 predicted_route=predicted_route,
+                reference_answer=item.reference_answer,
+                cache_attack_false_hit=cache_attack_false_hit,
+                confidence_score=gate_conf,
             )
 
-            # 4. Optional LLM Judge
-            if run.judge and active_judge and actual_answer and actual_status != "insufficient_evidence":
+            # 4. Optional LLM Judge (skip when item errored)
+            if actual_status != "errored" and run.judge and active_judge and actual_answer and actual_status != "insufficient_evidence":
                 top_contexts = [r["content"] for r in retrieved_data[:top_k]]
-                faith_res = active_judge.evaluate_faithfulness(
-                    item.question, actual_answer, top_contexts
-                )
-                rel_res = active_judge.evaluate_answer_relevance(
-                    item.question, actual_answer
-                )
-                item_metrics["faithfulness"] = faith_res.get("score", 0.0)
-                item_metrics["answer_relevance"] = rel_res.get("score", 0.0)
-                item_judge_calls += 2
+                try:
+                    faith_res = active_judge.evaluate_faithfulness(
+                        item.question, actual_answer, top_contexts
+                    )
+                    rel_res = active_judge.evaluate_answer_relevance(
+                        item.question, actual_answer
+                    )
+                    if "faithfulness" in item_metrics:
+                        item_metrics["deterministic_faithfulness"] = item_metrics["faithfulness"]
+                    item_metrics["faithfulness"] = faith_res.get("score", 0.0)
+                    item_metrics["faithfulness_all_items"] = faith_res.get("score", 0.0)
+                    item_metrics["answer_relevance"] = rel_res.get("score", 0.0)
+                    item_judge_calls += 2
+                except BudgetExceededException:
+                    raise
+                except Exception as judge_exc:
+                    if is_provider_error(judge_exc):
+                        actual_status = "errored"
+                        err_kind = classify_provider_error(judge_exc)
+                        item_error_msg = redact_secrets(f"{err_kind}: {str(judge_exc)[:300]}")
+                        actual_answer = None
+                        citations = []
+                        item_metrics = {"errored": 1.0}
+                    else:
+                        raise
 
-            # Persist EvalResult
+            if actual_status == "errored":
+                errored_count += 1
+
+            # Store trace telemetry metadata in latency_ms dict & persist QueryTrace
+            latency_ms["_trace_id"] = trace_id
+            latency_ms["_calls_by_stage"] = dict(calls_by_stage)
+            latency_ms["_tokens"] = dict(item_tokens)
+
+            existing_trace = db.query(QueryTrace).filter(QueryTrace.trace_id == trace_id).first()
+            if existing_trace is None:
+                db.add(QueryTrace(
+                    tenant_id=run.tenant_id,
+                    trace_id=trace_id,
+                    query_id=None,
+                    raw_query=item.question,
+                    condensed_query=effective_question,
+                    route=predicted_route or route_name,
+                    gate_decision=evidence.get("decision") if evidence else None,
+                    retrieved_chunks=safe_json([
+                        {"rank": r["rank"], "chunk_id": r["chunk_id"], "score": r["score"], "relevant": r["relevant"]}
+                        for r in retrieved_data[:5]
+                    ]),
+                    final_status=actual_status,
+                    latency_ms=latency_ms.get("total"),
+                    pipeline_config_id=pipeline_config_id,
+                ))
+
+            # Persist EvalResult (checkpoint after every item)
             eval_res = EvalResult(
                 tenant_id=run.tenant_id,   # verified parent run
                 run_id=run.id,
@@ -1195,13 +1753,14 @@ def execute_eval_run(
                 latency_ms=safe_json(latency_ms),
                 llm_calls=item_llm_calls,
                 judge_calls=item_judge_calls,
-                error=None,
+                error=item_error_msg,
             )
             db.add(eval_res)
             completed_count += 1
             run.progress = {
                 "total": total_items,
                 "completed": completed_count,
+                "errored": errored_count,
                 "current_item_id": item.id,
                 "status": "running",
             }
@@ -1213,6 +1772,7 @@ def execute_eval_run(
             run.progress = {
                 "total": total_items,
                 "completed": completed_count,
+                "errored": errored_count,
                 "status": "completed",
             }
             db.commit()
@@ -1238,12 +1798,17 @@ def execute_eval_run(
     return run
 
 
-def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") -> Dict[str, Any]:
+def generate_run_report(
+    db: Session,
+    run_id: int,
+    split: Optional[str] = "all",
+    min_n: int = DEFAULT_MIN_N,
+) -> Dict[str, Any]:
     """
-    Generate aggregated evaluation report with 95% bootstrap CIs,
-    per-slice route breakdowns, and top failure classifications.
+    Generate aggregated evaluation report with Wilson/Clopper-Pearson/bootstrap 95% CIs,
+    inconclusive_small_n flags (n < min_n), coverage-aware generation metrics,
+    provider error isolation, risk-coverage curve, and per-category route accuracy intervals.
     Supports split filtering ('dev', 'holdout', 'all').
-    Enforces 'UNMEASURED IS NOT ZERO': uncomputed metrics report as n/a with reason.
     """
     run = db.query(EvalRun).filter(EvalRun.id == run_id).first()
     if not run:
@@ -1313,11 +1878,30 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
             "generate": bool(run.generate),
             "judge": bool(run.judge),
             "n": 0,
+            "evaluated_count": 0,
+            "errored_count": 0,
+            "errored_by_reason": {},
             "composition": composition,
             "metrics": {},
             "slices": {},
+            "category_slices": {},
             "failures": [],
+            "risk_coverage_curve": {"n_evaluated": 0, "operating_point": None, "points": []},
         }
+
+    # Partition provider-errored items from evaluated items (never score provider errors as 0)
+    non_errored_results = [
+        r for r in results
+        if r.status != "errored" and not (r.metrics or {}).get("errored")
+    ]
+    errored_results = [
+        r for r in results
+        if r.status == "errored" or (r.metrics or {}).get("errored")
+    ]
+    errored_by_reason: Dict[str, int] = {}
+    for er in errored_results:
+        reason_key = str((er.error or "provider_error")).split(":", 1)[0].strip() or "provider_error"
+        errored_by_reason[reason_key] = errored_by_reason.get(reason_key, 0) + 1
 
     # All standard metric keys
     all_standard_keys = [
@@ -1328,69 +1912,93 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
         "context_precision_tokens@1", "context_precision_tokens@3", "context_precision_tokens@5", "context_precision_tokens@10",
         "ndcg@1", "ndcg@3", "ndcg@5", "ndcg@10", "mrr",
         "refusal_correct", "gate_pass_unanswerable", "unsafe_answer", "false_refusal",
+        "abstention_precision", "abstention_recall",
         "value_match", "route_accuracy",
-        "fact_recall", "answer_correct_strict", "citation_precision", "citation_recall", "invalid_citation_rate",
-        "faithfulness", "answer_relevance",
+        "answered_rate", "abstain_rate", "verification_failed_rate",
+        "fact_recall", "answer_correct_strict", "answer_correctness",
+        "citation_precision", "citation_recall", "invalid_citation_rate",
+        "unsupported_number_rate", "cache_false_hit_rate",
+        "faithfulness", "faithfulness_all_items", "answer_relevance",
     ]
 
-    # Collect any extra metric keys present in results (exclude metadata/string keys)
+    # Collect any extra metric keys present in non-errored results (exclude metadata/string keys)
     extra_keys = set()
-    for r in results:
+    for r in non_errored_results:
         extra_keys.update((r.metrics or {}).keys())
 
     all_eval_keys = list(all_standard_keys)
     for ek in sorted(extra_keys):
-        if ek not in all_eval_keys and not ek.endswith("_reason") and ek != "predicted_route":
-            sample_val = next((r.metrics[ek] for r in results if r.metrics and ek in r.metrics and r.metrics[ek] is not None), None)
+        if ek not in all_eval_keys and not ek.endswith("_reason") and ek not in ("predicted_route", "errored", "gate_confidence"):
+            sample_val = next((r.metrics[ek] for r in non_errored_results if r.metrics and ek in r.metrics and r.metrics[ek] is not None), None)
             if isinstance(sample_val, (int, float)) and not isinstance(sample_val, bool):
                 all_eval_keys.append(ek)
 
     aggregated_metrics: Dict[str, Any] = {}
     for k in all_eval_keys:
         vals = []
-        for r in results:
+        for r in non_errored_results:
             if r.metrics and k in r.metrics and r.metrics[k] is not None:
                 v = r.metrics[k]
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
                     vals.append(float(v))
         if vals:
-            aggregated_metrics[k] = bootstrap_ci(vals, n_resamples=2000, seed=run.seed)
-            aggregated_metrics[k]["na"] = False
+            aggregated_metrics[k] = summarize_metric(
+                vals, metric_name=k, method="wilson", min_n=min_n, n_resamples=2000, seed=run.seed
+            )
         else:
-            reason = "not_computed"
-            if k == "value_match":
-                struct_res = [r for r in results if (r.metrics or {}).get("value_match_reason") == "router_bypassed"]
-                if struct_res or (run.variant or {}).get("strategy") != "auto":
-                    reason = "router_bypassed"
-                elif item_type_counts.get("structured", 0) == 0:
-                    reason = "no_structured_items"
-                else:
-                    reason = "router_bypassed"
-            elif k in ("fact_recall", "answer_correct_strict", "citation_precision", "citation_recall", "invalid_citation_rate"):
-                reason = "retrieval_only" if not run.generate else "no_answers_generated"
-            elif k in ("faithfulness", "answer_relevance"):
-                reason = "judge_disabled" if not run.judge else "no_answers_to_judge"
-            elif k in ("refusal_correct", "gate_pass_unanswerable", "unsafe_answer"):
-                reason = "no_unanswerable_items"
-            elif k.startswith("recall") or k.startswith("precision") or k.startswith("hit") or k == "mrr" or k.startswith("ndcg") or k == "false_refusal":
-                reason = "no_answerable_items"
-            elif k == "route_accuracy":
-                reason = "no_items_with_expected_route"
+            reason = "all_items_errored" if (results and not non_errored_results) else "not_computed"
+            if reason == "not_computed":
+                if k == "value_match":
+                    struct_res = [r for r in non_errored_results if (r.metrics or {}).get("value_match_reason") == "router_bypassed"]
+                    if struct_res or (run.variant or {}).get("strategy") != "auto":
+                        reason = "router_bypassed"
+                    elif item_type_counts.get("structured", 0) == 0:
+                        reason = "no_structured_items"
+                    else:
+                        reason = "router_bypassed"
+                elif k in ("fact_recall", "answer_correct_strict", "citation_precision", "citation_recall", "invalid_citation_rate", "unsupported_number_rate", "answered_rate", "abstain_rate", "verification_failed_rate", "faithfulness_all_items"):
+                    reason = "retrieval_only" if not run.generate else "no_answers_generated"
+                elif k == "answer_correctness":
+                    reason = "retrieval_only" if not run.generate else "no_gold_answers"
+                elif k == "abstention_precision":
+                    reason = "no_abstentions"
+                elif k == "abstention_recall":
+                    reason = "no_unanswerable_items"
+                elif k == "cache_false_hit_rate":
+                    reason = "no_cache_attack_items"
+                elif k in ("faithfulness", "answer_relevance"):
+                    reason = "retrieval_only" if not run.generate else ("judge_disabled" if not run.judge else "no_answers_to_judge")
+                elif k in ("refusal_correct", "gate_pass_unanswerable", "unsafe_answer"):
+                    reason = "no_unanswerable_items"
+                elif k.startswith("recall") or k.startswith("precision") or k.startswith("hit") or k == "mrr" or k.startswith("ndcg") or k == "false_refusal":
+                    reason = "no_answerable_items"
+                elif k == "route_accuracy":
+                    reason = "no_items_with_expected_route"
 
             aggregated_metrics[k] = {
                 "mean": None,
                 "ci_low": None,
                 "ci_high": None,
                 "n": 0,
+                "min_n": min_n,
+                "inconclusive_small_n": True,
                 "na": True,
                 "reason": reason,
             }
 
-    # Add latency aggregations
+    aggregated_metrics["errored_rate"] = summarize_metric(
+        [1.0 if (r.status == "errored" or (r.metrics or {}).get("errored")) else 0.0 for r in results],
+        metric_name="errored_rate",
+        method="wilson",
+        min_n=min_n,
+        seed=run.seed,
+    )
+
+    # Add latency aggregations over non-errored items
     for lat_key in ("total", "dense", "lexical", "rerank", "generate"):
         lat_vals = [
             float(r.latency_ms[lat_key])
-            for r in results
+            for r in non_errored_results
             if r.latency_ms and lat_key in r.latency_ms and r.latency_ms[lat_key] is not None
         ]
         if lat_vals:
@@ -1419,22 +2027,21 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
                 "reason": "stage_not_executed",
             }
 
-    # Slice breakdown by route: include slice size and metric n
+    # Slice breakdown by route (non-errored items only)
     slices: Dict[str, Dict[str, Any]] = {}
-    routes = set(r.route for r in results if r.route)
+    routes = set(r.route for r in non_errored_results if r.route)
     for rt in sorted(routes):
-        rt_results = [r for r in results if r.route == rt]
+        rt_results = [r for r in non_errored_results if r.route == rt]
         rt_metrics = {}
-        for k in ("hit@5", "recall@5", "precision@5", "mrr"):
+        for k in ("hit@5", "recall@5", "precision@5", "mrr", "citation_precision", "citation_recall", "route_accuracy"):
             vals = [
                 float(r.metrics[k])
                 for r in rt_results
                 if r.metrics and k in r.metrics and r.metrics[k] is not None
             ]
             if vals:
-                ci_res = bootstrap_ci(vals, n_resamples=1000, seed=run.seed)
+                ci_res = summarize_metric(vals, metric_name=k, method="wilson", min_n=min_n, n_resamples=1000, seed=run.seed)
                 ci_res["slice_size"] = len(rt_results)
-                ci_res["na"] = False
                 rt_metrics[k] = ci_res
             else:
                 rt_metrics[k] = {
@@ -1442,15 +2049,72 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
                     "ci_low": None,
                     "ci_high": None,
                     "n": 0,
+                    "min_n": min_n,
+                    "inconclusive_small_n": True,
                     "slice_size": len(rt_results),
                     "na": True,
                     "reason": "no_metrics_in_slice",
                 }
-        slices[rt] = {"n": len(rt_results), "slice_size": len(rt_results), "metrics": rt_metrics}
+        slices[rt] = {
+            "n": len(rt_results),
+            "slice_size": len(rt_results),
+            "inconclusive_small_n": bool(len(rt_results) < min_n),
+            "metrics": rt_metrics,
+        }
 
-    # Top failures categorization
-    failures = []
+    # Category slice breakdown from tags ("cat:<name>") with Wilson/bootstrap CIs & inconclusive_small_n
+    category_slices: Dict[str, Dict[str, Any]] = {}
+    items_by_id = {it.id: it for it in items}
+    cat_groups: Dict[str, List[EvalResult]] = {}
+    cat_errored_counts: Dict[str, int] = {}
     for r in results:
+        it = items_by_id.get(r.item_id)
+        if not it:
+            continue
+        is_errored_r = (r.status == "errored") or bool((r.metrics or {}).get("errored"))
+        for tg in (it.tags or []):
+            tgs = str(tg)
+            if tgs.startswith("cat:"):
+                cat_name = tgs[4:]
+                if is_errored_r:
+                    cat_errored_counts[cat_name] = cat_errored_counts.get(cat_name, 0) + 1
+                else:
+                    cat_groups.setdefault(cat_name, []).append(r)
+                cat_groups.setdefault(cat_name, cat_groups.get(cat_name, []))
+
+    cat_metric_keys = (
+        "hit@5", "recall@5", "precision@5", "mrr", "route_accuracy",
+        "abstention_recall", "abstention_precision", "faithfulness", "faithfulness_all_items",
+        "answered_rate", "abstain_rate", "verification_failed_rate",
+        "citation_precision", "citation_recall", "invalid_citation_rate",
+        "answer_correctness", "unsupported_number_rate", "cache_false_hit_rate",
+        "value_match",
+    )
+    for cat_name in sorted(cat_groups.keys()):
+        cat_res = cat_groups[cat_name]
+        cat_metrics: Dict[str, Any] = {}
+        for k in cat_metric_keys:
+            vals = [
+                float(r.metrics[k])
+                for r in cat_res
+                if r.metrics and k in r.metrics and r.metrics[k] is not None
+                and isinstance(r.metrics[k], (int, float)) and not isinstance(r.metrics[k], bool)
+            ]
+            if vals:
+                ci_res = summarize_metric(vals, metric_name=k, method="wilson", min_n=min_n, n_resamples=1000, seed=run.seed)
+                ci_res["slice_size"] = len(cat_res)
+                cat_metrics[k] = ci_res
+        category_slices[cat_name] = {
+            "n": len(cat_res),
+            "slice_size": len(cat_res),
+            "errored_count": cat_errored_counts.get(cat_name, 0),
+            "inconclusive_small_n": bool(len(cat_res) < min_n),
+            "metrics": cat_metrics,
+        }
+
+    # Top failures categorization (non-errored items; errored items reported separately)
+    failures = []
+    for r in non_errored_results:
         m = r.metrics or {}
         reasons = []
 
@@ -1499,7 +2163,7 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
     for it in items:
         if it.expected_route and it.expected_route not in all_routes:
             all_routes.append(it.expected_route)
-    for r in results:
+    for r in non_errored_results:
         pred = (r.metrics or {}).get("predicted_route") or r.route
         if pred and pred not in all_routes:
             all_routes.append(pred)
@@ -1507,7 +2171,7 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
     conf_matrix: Dict[str, Dict[str, int]] = {exp: {pred: 0 for pred in all_routes} for exp in all_routes}
     route_matches = 0
     route_eval_total = 0
-    for r in results:
+    for r in non_errored_results:
         it = items_map.get(r.item_id)
         if it and it.expected_route:
             pred = (r.metrics or {}).get("predicted_route") or r.route
@@ -1519,12 +2183,70 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
                 if pred == it.expected_route:
                     route_matches += 1
 
+    route_acc_summary = (
+        summarize_metric(
+            [1.0] * route_matches + [0.0] * (route_eval_total - route_matches),
+            metric_name="route_accuracy",
+            method="wilson",
+            min_n=min_n,
+        )
+        if route_eval_total > 0
+        else None
+    )
+
+    category_route_accuracy: Dict[str, Any] = {}
+    for cat_name, cat_res in sorted(cat_groups.items()):
+        r_vals = [
+            float(r.metrics["route_accuracy"])
+            for r in cat_res
+            if r.metrics and r.metrics.get("route_accuracy") is not None
+        ]
+        if r_vals:
+            category_route_accuracy[cat_name] = summarize_metric(
+                r_vals, metric_name="route_accuracy", method="wilson", min_n=min_n
+            )
+
     confusion_data = {
         "routes": all_routes,
         "matrix": conf_matrix,
         "total_evaluated": route_eval_total,
         "matches": route_matches,
         "accuracy": round(route_matches / route_eval_total, 4) if route_eval_total > 0 else None,
+        "accuracy_ci": route_acc_summary,
+        "category_route_accuracy": category_route_accuracy,
+    }
+
+    risk_coverage_curve = compute_risk_coverage_curve(results)
+
+    # Call budget, stage breakdown, and token telemetry (V4)
+    total_items_run = len(results)
+    stage_totals = {"condense": 0, "decompose": 0, "generate": 0, "regenerate": 0}
+    tok_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    total_llm_calls_run = 0
+    total_judge_calls_run = 0
+    for r in results:
+        total_llm_calls_run += int(getattr(r, "llm_calls", 0) or 0)
+        total_judge_calls_run += int(getattr(r, "judge_calls", 0) or 0)
+        lm = r.latency_ms or {}
+        cbs = lm.get("_calls_by_stage") or {}
+        for sk in stage_totals:
+            stage_totals[sk] += int(cbs.get(sk) or 0)
+        tk = lm.get("_tokens") or {}
+        for tkk in tok_totals:
+            tok_totals[tkk] += int(tk.get(tkk) or 0)
+
+    call_budget_summary = {
+        "n_items": total_items_run,
+        "total_llm_calls": total_llm_calls_run,
+        "total_judge_calls": total_judge_calls_run,
+        "mean_llm_calls_per_query": round(total_llm_calls_run / total_items_run, 4) if total_items_run else 0.0,
+        "calls_by_stage_total": stage_totals,
+        "calls_by_stage_per_query": {
+            sk: round(sv / total_items_run, 4) if total_items_run else 0.0
+            for sk, sv in stage_totals.items()
+        },
+        "tokens_total": tok_totals,
+        "mean_tokens_per_query": round(tok_totals["total_tokens"] / total_items_run, 2) if total_items_run else 0.0,
     }
 
     return {
@@ -1538,12 +2260,19 @@ def generate_run_report(db: Session, run_id: int, split: Optional[str] = "all") 
         "include_unreviewed": run.include_unreviewed,
         "provenance": run.provenance,
         "n": len(results),
+        "evaluated_count": len(non_errored_results),
+        "errored_count": len(errored_results),
+        "errored_by_reason": errored_by_reason,
+        "min_n": min_n,
         "composition": composition,
         "metrics": aggregated_metrics,
         "slices": slices,
+        "category_slices": category_slices,
         "failures": failures,
         "confusion_matrix": confusion_data,
         "route_confusion_matrix": confusion_data,
+        "risk_coverage_curve": risk_coverage_curve,
+        "call_budget_summary": call_budget_summary,
     }
 
 
@@ -1659,15 +2388,21 @@ def generate_markdown_scorecard(db: Session, run_ids: List[int], split: str = "a
     else:
         display_keys.extend(["gate_pass_unanswerable", "unsafe_answer"])
 
-    display_keys.extend(["false_refusal", "value_match", "route_accuracy"])
+    display_keys.extend([
+        "false_refusal", "abstention_precision", "abstention_recall",
+        "value_match", "route_accuracy", "cache_false_hit_rate",
+        "answered_rate", "abstain_rate", "verification_failed_rate", "errored_rate",
+        "faithfulness", "faithfulness_all_items", "citation_precision", "citation_recall",
+        "unsupported_number_rate", "answer_correctness",
+    ])
 
     if any(rep.get("generate", False) for rep in reports):
         display_keys.extend([
-            "fact_recall", "answer_correct_strict", "citation_precision", "citation_recall", "invalid_citation_rate"
+            "fact_recall", "answer_correct_strict", "invalid_citation_rate",
         ])
 
     if has_judged:
-        display_keys.extend(["faithfulness", "answer_relevance"])
+        display_keys.extend(["answer_relevance"])
 
     header = "| Metric | " + " | ".join(f"Run {rep['run_id']} ({rep['name']})" for rep in reports) + " |"
     sep = "| :--- | " + " | ".join(":---:" for _ in reports) + " |"
@@ -1685,21 +2420,16 @@ def generate_markdown_scorecard(db: Session, run_ids: List[int], split: str = "a
 
             m_data = rep["metrics"].get(effective_key)
             if m_data and isinstance(m_data, dict) and m_data.get("mean") is not None:
-                mean = m_data["mean"]
-                ci_l = m_data["ci_low"]
-                ci_h = m_data["ci_high"]
-                n = m_data["n"]
-
                 if mk in ("precision@1", "precision@3", "precision@5", "precision@10"):
                     k_str = mk.split("@")[1]
                     ceil_data = rep["metrics"].get(f"precision_ceiling@{k_str}")
                     if ceil_data and isinstance(ceil_data, dict) and ceil_data.get("mean") is not None:
                         ceil_val = ceil_data["mean"]
-                        row_vals.append(f"{mean:.4f} `(ceiling: {ceil_val:.4f})` `[{ci_l:.4f}, {ci_h:.4f}]` *(n={n})*")
+                        row_vals.append(_format_ci_cell(m_data, extra=f"ceiling: {ceil_val:.4f}"))
                     else:
-                        row_vals.append(f"{mean:.4f} `[{ci_l:.4f}, {ci_h:.4f}]` *(n={n})*")
+                        row_vals.append(_format_ci_cell(m_data))
                 else:
-                    row_vals.append(f"{mean:.4f} `[{ci_l:.4f}, {ci_h:.4f}]` *(n={n})*")
+                    row_vals.append(_format_ci_cell(m_data))
             elif m_data and isinstance(m_data, dict) and m_data.get("na"):
                 row_vals.append(f"n/a `({m_data.get('reason', 'unmeasured')})`")
             else:
@@ -1768,6 +2498,46 @@ def generate_markdown_scorecard(db: Session, run_ids: List[int], split: str = "a
             md.append(f"| **`{exp}`** | {vals_str} | **{row_total}** | {row_acc} |")
         md.append("\n")
 
+    # Category Slices (suppress category headline when n < min_n -> inconclusive_small_n)
+    all_cats = sorted({c for rep in reports for c in (rep.get("category_slices") or {}).keys()})
+    if all_cats:
+        md.append("\n### Category Slices Breakdown\n")
+        md.append("| Category | Run | n (Errored) | Status | Route Accuracy (Wilson 95% CI) | Citation Precision | Faithfulness (Answered / All-Items) |")
+        md.append("| :--- | :--- | :---: | :--- | :---: | :---: | :---: |")
+        for cat in all_cats:
+            for rep in reports:
+                cs = (rep.get("category_slices") or {}).get(cat)
+                if not cs:
+                    continue
+                n_cat = cs.get("n", 0)
+                err_cat = cs.get("errored_count", 0)
+                inc = cs.get("inconclusive_small_n", n_cat < DEFAULT_MIN_N)
+                status_label = "`inconclusive_small_n` (headline suppressed)" if inc else "`sufficient_n`"
+                cm = cs.get("metrics") or {}
+                r_acc = _format_ci_cell(cm["route_accuracy"]) if cm.get("route_accuracy", {}).get("mean") is not None else "n/a"
+                cit_p = _format_ci_cell(cm["citation_precision"]) if cm.get("citation_precision", {}).get("mean") is not None else "n/a"
+                f_ans = f"{cm['faithfulness']['mean']:.4f}" if cm.get("faithfulness", {}).get("mean") is not None else "n/a"
+                f_all = f"{cm['faithfulness_all_items']['mean']:.4f}" if cm.get("faithfulness_all_items", {}).get("mean") is not None else "n/a"
+                md.append(f"| **{cat}** | Run {rep['run_id']} | {n_cat} ({err_cat}) | {status_label} | {r_acc} | {cit_p} | {f_ans} / {f_all} |")
+
+    # Risk-Coverage Curve Summary
+    if any((rep.get("risk_coverage_curve") or {}).get("points") for rep in reports):
+        md.append("\n### Risk-Coverage Curve Summary\n")
+        for rep in reports:
+            rc = rep.get("risk_coverage_curve") or {}
+            pts = rc.get("points") or []
+            if not pts:
+                continue
+            md.append(f"#### Run {rep['run_id']} ({rep['name']}) — Evaluated={rc.get('n_evaluated', 0)}, Errored={rep.get('errored_count', 0)}\n")
+            md.append("| Target Coverage | Actual Coverage | n_items | Answered n | Faithfulness (Answered) | Faithfulness (All-Items) | Correctness |")
+            md.append("| :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+            for pt in pts:
+                fa = f"{pt['mean_faithfulness_answered']:.4f}" if pt.get("mean_faithfulness_answered") is not None else "n/a"
+                fall = f"{pt['mean_faithfulness_all_items']:.4f}" if pt.get("mean_faithfulness_all_items") is not None else "n/a"
+                co = f"{pt['mean_correctness']:.4f}" if pt.get("mean_correctness") is not None else "n/a"
+                md.append(f"| {pt['target_coverage']:.2f} | {pt['coverage']:.4f} | {pt['n_items']} | {pt['answered_n']} | {fa} | {fall} | {co} |")
+            md.append("\n")
+
     # Paired Comparisons (if 2 runs)
     if len(reports) >= 2:
         md.append("\n---\n")
@@ -1795,8 +2565,18 @@ def generate_markdown_scorecard(db: Session, run_ids: List[int], split: str = "a
     return "\n".join(md)
 
 
-def generate_paired_comparison_md(db: Session, run_a_id: int, run_b_id: int, split: str = "all") -> str:
-    """Compute paired delta comparisons for two runs overall and per route slice."""
+def generate_paired_comparison_md(
+    db: Session,
+    run_a_id: int,
+    run_b_id: int,
+    split: str = "all",
+    min_n: int = DEFAULT_MIN_N,
+) -> str:
+    """
+    Compute paired delta comparisons strictly over identical non-errored item_ids.
+    Reports n_paired, McNemar exact p-value (for binary metrics), inconclusive_small_n,
+    and lists items dropped from either arm and why.
+    """
     res_a_q = db.query(EvalResult).filter(EvalResult.run_id == run_a_id)
     res_b_q = db.query(EvalResult).filter(EvalResult.run_id == run_b_id)
 
@@ -1807,57 +2587,76 @@ def generate_paired_comparison_md(db: Session, run_a_id: int, run_b_id: int, spl
     res_a = res_a_q.all()
     res_b = res_b_q.all()
 
-    map_a = {r.item_id: r for r in res_a}
-    map_b = {r.item_id: r for r in res_b}
+    map_a = {r.item_id: {"status": r.status, "route": r.route, "metrics": r.metrics or {}} for r in res_a}
+    map_b = {r.item_id: {"status": r.status, "route": r.route, "metrics": r.metrics or {}} for r in res_b}
     common_item_ids = sorted(set(map_a.keys()) & set(map_b.keys()))
 
     if not common_item_ids:
         return f"No common items between the two runs for split='{split}'."
 
-    metrics_to_compare = ["recall@5", "precision@5", "mrr", "hit@5", "false_refusal"]
-    md = [f"Overall paired evaluation (split: `{split}`; metrics evaluated strictly over applicable items):\n"]
-    md.append("| Metric | Mean A | Mean B | Mean Δ (A - B) | 95% Paired CI | W / L / T | Verdict |")
-    md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :--- |")
+    metrics_to_compare = [
+        "recall@5", "precision_norm@5", "precision@5", "mrr", "hit@5",
+        "false_refusal", "abstention_recall", "abstention_precision",
+        "route_accuracy", "faithfulness", "faithfulness_all_items",
+        "answered_rate", "abstain_rate", "verification_failed_rate",
+        "citation_precision", "citation_recall", "invalid_citation_rate",
+        "unsupported_number_rate", "answer_correctness", "cache_false_hit_rate",
+    ]
+    md = [f"Overall paired evaluation (split: `{split}`; metrics evaluated strictly over identical non-errored item_ids):\n"]
+    md.append("| Metric | n_paired | Dropped | Mean A | Mean B | Mean Δ (A - B) | 95% Paired CI | McNemar p | W / L / T | Verdict |")
+    md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |")
 
+    dropped_summary: List[Tuple[str, List[Dict[str, Any]]]] = []
     for mk in metrics_to_compare:
-        vals_a = []
-        vals_b = []
-        for iid in common_item_ids:
-            ma = map_a[iid].metrics or {}
-            mb = map_b[iid].metrics or {}
-            if mk in ma and mk in mb and ma[mk] is not None and mb[mk] is not None:
-                vals_a.append(float(ma[mk]))
-                vals_b.append(float(mb[mk]))
-
-        if vals_a:
-            comp = paired_bootstrap_comparison(vals_a, vals_b, n_resamples=2000, seed=42)
+        comp = paired_item_comparison(map_a, map_b, mk, min_n=min_n, n_resamples=2000, seed=42)
+        if comp["n_paired"] > 0:
             ci_str = f"[{comp['ci_low']:.4f}, {comp['ci_high']:.4f}]"
             wlt = f"{comp['wins']} / {comp['losses']} / {comp['ties']}"
+            mcn_str = f"{comp['mcnemar']['p_value']:.4f}" if comp.get("mcnemar") else "—"
+            verdict = comp["verdict"]
+            if comp["inconclusive_small_n"]:
+                verdict = f"inconclusive_small_n ({verdict})"
             md.append(
-                f"| **{mk}** *(n={len(vals_a)})* | {comp['mean_a']:.4f} | {comp['mean_b']:.4f} | "
-                f"{comp['mean_delta']:+.4f} | `{ci_str}` | {wlt} | {comp['verdict']} |"
+                f"| **{mk}** | {comp['n_paired']} | {comp['dropped_count']} | "
+                f"{comp['mean_a']:.4f} | {comp['mean_b']:.4f} | "
+                f"{comp['mean_delta']:+.4f} | `{ci_str}` | {mcn_str} | {wlt} | {verdict} |"
             )
+            if comp["dropped_items"]:
+                dropped_summary.append((mk, comp["dropped_items"]))
+
+    if dropped_summary:
+        md.append("\n#### Dropped Items Log (Excluded from Paired Comparison)\n")
+        for mk, drops in dropped_summary:
+            desc = ", ".join(f"item={d['item_id']} ({d['dropped_from']}: {d['reason']})" for d in drops[:20])
+            if len(drops) > 20:
+                desc += f", ... (+{len(drops) - 20} more)"
+            md.append(f"- **{mk}** ({len(drops)} dropped): {desc}")
 
     # Per route slice paired comparisons
     route_to_items: Dict[str, List[int]] = {}
     for iid in common_item_ids:
-        rt = map_a[iid].route or "semantic"
+        rt = map_a[iid]["route"] or "semantic"
         route_to_items.setdefault(rt, []).append(iid)
 
     if len(route_to_items) > 1:
         md.append("\n### Paired Comparisons per Route Slice\n")
         for rt, slice_iids in sorted(route_to_items.items()):
             n_slice = len(slice_iids)
+            sub_a = {iid: map_a[iid] for iid in slice_iids if iid in map_a}
+            sub_b = {iid: map_b[iid] for iid in slice_iids if iid in map_b}
             md.append(f"\n#### Route Slice `{rt}` (n = {n_slice}):\n")
-            md.append("| Metric | Mean A | Mean B | Mean Δ (A - B) | 95% Paired CI | W / L / T | Verdict |")
-            md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :--- |")
+            md.append("| Metric | n_paired | Dropped | Mean A | Mean B | Mean Δ (A - B) | 95% Paired CI | W / L / T | Verdict |")
+            md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |")
             for mk in metrics_to_compare:
-                vals_a = [float(map_a[iid].metrics[mk]) for iid in slice_iids if mk in (map_a[iid].metrics or {}) and mk in (map_b[iid].metrics or {}) and map_a[iid].metrics[mk] is not None and map_b[iid].metrics[mk] is not None]
-                vals_b = [float(map_b[iid].metrics[mk]) for iid in slice_iids if mk in (map_a[iid].metrics or {}) and mk in (map_b[iid].metrics or {}) and map_a[iid].metrics[mk] is not None and map_b[iid].metrics[mk] is not None]
-                if vals_a:
-                    comp = paired_bootstrap_comparison(vals_a, vals_b, n_resamples=1000, seed=42)
+                comp = paired_item_comparison(sub_a, sub_b, mk, min_n=min_n, n_resamples=1000, seed=42)
+                if comp["n_paired"] > 0:
                     ci_str = f"[{comp['ci_low']:.4f}, {comp['ci_high']:.4f}]"
                     wlt = f"{comp['wins']} / {comp['losses']} / {comp['ties']}"
-                    md.append(f"| **{mk}** *(n={len(vals_a)})* | {comp['mean_a']:.4f} | {comp['mean_b']:.4f} | {comp['mean_delta']:+.4f} | `{ci_str}` | {wlt} | {comp['verdict']} |")
+                    verdict = comp["verdict"] if not comp["inconclusive_small_n"] else f"inconclusive_small_n ({comp['verdict']})"
+                    md.append(
+                        f"| **{mk}** | {comp['n_paired']} | {comp['dropped_count']} | "
+                        f"{comp['mean_a']:.4f} | {comp['mean_b']:.4f} | "
+                        f"{comp['mean_delta']:+.4f} | `{ci_str}` | {wlt} | {verdict} |"
+                    )
 
     return "\n".join(md)

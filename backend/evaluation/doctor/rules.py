@@ -265,23 +265,38 @@ def evaluate_rules(
                     d1_fired = True
                     affected_ids = [r.item_id for r in route_res if (r.metrics or {}).get("recall@5", 0.0) < mean_r5]
                     better_strategy = None
+                    paired_run_id = None
                     evidence_lvl = "hypothesis"
+                    route_res_map = {r.item_id: r for r in route_res}
                     for other_run in runs:
                         if other_run.id == run.id:
                             continue
-                        other_res = [
-                            r for r in run_results.get(other_run.id, [])
-                            if items_map.get(r.item_id) and items_map[r.item_id].item_type == "answerable" and r.route == route
-                        ]
-                        if other_res:
-                            other_r5 = [float(r.metrics.get("recall@5", 0.0)) for r in other_res if r.metrics and "recall@5" in r.metrics]
-                            other_mean = float(np.mean(other_r5)) if other_r5 else 0.0
-                            if other_mean > mean_route_r5:
+                        other_map = {
+                            r.item_id: r for r in run_results.get(other_run.id, [])
+                            if items_map.get(r.item_id) and items_map[r.item_id].item_type == "answerable" and r.item_id in route_res_map
+                        }
+                        common = sorted(other_map.keys())
+                        if len(common) >= 5:
+                            v_other = [float((other_map[i].metrics or {}).get("recall@5", 0.0)) for i in common]
+                            v_cur = [float((route_res_map[i].metrics or {}).get("recall@5", 0.0)) for i in common]
+                            cmp_rt = paired_bootstrap_comparison(v_other, v_cur, n_resamples=1000, seed=42)
+                            if cmp_rt["ci_low"] > 0.0:
                                 better_strategy = (other_run.variant or {}).get("strategy", "hybrid")
+                                paired_run_id = other_run.id
                                 evidence_lvl = "measured_effect"
                                 break
 
                     chosen_strat = better_strategy or ("hybrid" if strategy == "dense" else "hybrid_rerank")
+                    ev_dict = {
+                        "run_id": run.id,
+                        "route": route,
+                        "slice_recall@5": round(mean_route_r5, 4),
+                        "overall_recall@5": round(mean_r5, 4),
+                        "gap": round(mean_r5 - mean_route_r5, 4),
+                        "affected_item_ids": affected_ids,
+                    }
+                    if paired_run_id is not None:
+                        ev_dict["paired_run_id"] = paired_run_id
                     findings.append({
                         "rule_id": "D1",
                         "severity": "warning",
@@ -291,14 +306,7 @@ def evaluate_rules(
                             f"falling below the overall run recall@5 of {mean_r5:.2f} by "
                             f"{(mean_r5 - mean_route_r5):.2f} (threshold: {DoctorConfig.SLICE_GAP_THRESHOLD})."
                         ),
-                        "evidence": {
-                            "run_id": run.id,
-                            "route": route,
-                            "slice_recall@5": round(mean_route_r5, 4),
-                            "overall_recall@5": round(mean_r5, 4),
-                            "gap": round(mean_r5 - mean_route_r5, 4),
-                            "affected_item_ids": affected_ids,
-                        },
+                        "evidence": ev_dict,
                         "evidence_level": evidence_lvl,
                         "proposed_patch": {"strategy": chosen_strat, "route_target": route},
                         "expected_effect": f"Route queries with intent '{route}' to strategy '{chosen_strat}' to close the {round(mean_r5 - mean_route_r5, 2)} recall deficit.",
@@ -351,6 +359,12 @@ def evaluate_rules(
                     f"is below depth gap threshold {DoctorConfig.DEPTH_GAP_THRESHOLD}."
                 )
 
+        # Ceiling-aware precision@5 metrics for D3
+        pnorm5_vals = [float(r.metrics["precision_norm@5"]) for r in answerable_results if r.metrics and r.metrics.get("precision_norm@5") is not None]
+        pceil5_vals = [float(r.metrics["precision_ceiling@5"]) for r in answerable_results if r.metrics and r.metrics.get("precision_ceiling@5") is not None]
+        mean_pnorm5 = float(np.mean(pnorm5_vals)) if pnorm5_vals else None
+        mean_pceil5 = float(np.mean(pceil5_vals)) if pceil5_vals else None
+
         # ── D3: Broad Chunks ─────────────────────────────────────────────────
         # Requires:
         # 1. hit@5 healthy (>= BROAD_CHUNK_MIN_HIT)
@@ -364,8 +378,9 @@ def evaluate_rules(
                 )
         elif mean_cpt5 > DoctorConfig.BROAD_CHUNK_MAX_CONTEXT_PRECISION_TOKENS:
             if "D3" not in not_fired_reasons:
+                pnorm_note = f", ceiling-aware precision_norm@5={mean_pnorm5:.2f} (ceiling={mean_pceil5:.2f})" if mean_pnorm5 is not None and mean_pceil5 is not None else ""
                 not_fired_reasons["D3"] = (
-                    f"context_precision_tokens@5 ({mean_cpt5:.2f}) is healthy (> {DoctorConfig.BROAD_CHUNK_MAX_CONTEXT_PRECISION_TOKENS})."
+                    f"context_precision_tokens@5 ({mean_cpt5:.2f}) is healthy (> {DoctorConfig.BROAD_CHUNK_MAX_CONTEXT_PRECISION_TOKENS}){pnorm_note}."
                 )
         else:
             # Check applicability: at least 50% of relevant chunks longer than PROPOSED_CHUNK_SIZE
@@ -408,6 +423,8 @@ def evaluate_rules(
                         "run_id": run.id,
                         "hit@5": round(mean_hit5, 4),
                         "context_precision_tokens@5": round(mean_cpt5, 4),
+                        "precision_norm@5": round(mean_pnorm5, 4) if mean_pnorm5 is not None else None,
+                        "precision_ceiling@5": round(mean_pceil5, 4) if mean_pceil5 is not None else None,
                         "pct_relevant_chunks_longer_than_proposed": round(pct_longer, 4),
                         "proposed_chunk_size": DoctorConfig.PROPOSED_CHUNK_SIZE,
                         "affected_item_ids": affected_items,
@@ -708,15 +725,19 @@ def evaluate_rules(
                     f"No temporal conflict / stale policy interleaving detected ({len(answerable_results)} items examined, {pairs_examined} retrieved stale/fresh pairs examined; 0 conflicts)."
                 )
 
-        # ── D8: Router Errors ────────────────────────────────────────────────
+        # ── D8: Router Errors (non-degenerate accuracy & collapse guard) ──────
         router_mismatch_items = []
         route_eval_items = 0
+        expected_distinct_routes = set()
+        predicted_distinct_routes = set()
         for r in results:
             item = items_map.get(r.item_id)
             if item and item.expected_route:
                 pred = (r.metrics or {}).get("predicted_route") or r.route
                 if pred:
                     route_eval_items += 1
+                    expected_distinct_routes.add(item.expected_route)
+                    predicted_distinct_routes.add(pred)
                     if pred != item.expected_route:
                         router_mismatch_items.append({
                             "item_id": r.item_id,
@@ -725,26 +746,34 @@ def evaluate_rules(
                             "expected_route": item.expected_route,
                         })
 
-        if len(router_mismatch_items) > 0:
+        route_acc = ((route_eval_items - len(router_mismatch_items)) / route_eval_items) if route_eval_items > 0 else None
+        degenerate_collapse = (len(expected_distinct_routes) >= 2 and len(predicted_distinct_routes) <= 1 and route_eval_items >= 4)
+
+        if len(router_mismatch_items) > 0 or degenerate_collapse:
             findings.append({
                 "rule_id": "D8",
-                "severity": "info",
+                "severity": "warning" if degenerate_collapse else "info",
                 "title": f"Query Route Classification Mismatch (Run {run.id})",
                 "diagnosis": (
                     f"{len(router_mismatch_items)} items had predicted route different "
-                    f"than specified in the benchmark suite expected_route."
+                    f"than expected_route (route_accuracy={route_acc:.2%})."
+                    + (" Router output collapsed to a single route across multi-route items." if degenerate_collapse else "")
                 ),
                 "evidence": {
                     "run_id": run.id,
+                    "route_accuracy": round(route_acc, 4) if route_acc is not None else None,
+                    "degenerate_collapse": degenerate_collapse,
+                    "predicted_routes": sorted(predicted_distinct_routes),
+                    "expected_routes": sorted(expected_distinct_routes),
                     "mismatches": router_mismatch_items,
                     "affected_item_ids": [m["item_id"] for m in router_mismatch_items],
                     "total_evaluated": route_eval_items,
                     "mismatch_count": len(router_mismatch_items),
                 },
                 "evidence_level": "observed",
-                "proposed_patch": {},  # Report-only
+                "proposed_patch": {"router": {"rules_version": "router-rules-v2"}} if degenerate_collapse else {},
                 "expected_effect": "Report-only diagnostic; inspect router feature extraction and intent rules.",
-                "cost_note": "No automated configuration patch.",
+                "cost_note": "No automated configuration patch." if not degenerate_collapse else "Enables router-rules-v2.",
                 "status": "proposed",
             })
         else:
@@ -752,7 +781,224 @@ def evaluate_rules(
                 if route_eval_items == 0:
                     not_fired_reasons["D8"] = "not_evaluable: no items with expected_route evaluated by router."
                 else:
-                    not_fired_reasons["D8"] = "Router classification matches expected route across all items."
+                    not_fired_reasons["D8"] = f"Router classification matches expected route across all items. (n={route_eval_items}, route_accuracy=100%)"
+
+        # ── D10: Low Abstention Recall ───────────────────────────────────────
+        abst_vals = [
+            float((r.metrics or {})["abstention_recall"])
+            for r in results
+            if r.metrics and r.metrics.get("abstention_recall") is not None
+        ]
+        if not abst_vals:
+            not_fired_reasons.setdefault("D10", "not_evaluable: no unanswerable abstention_recall items evaluated.")
+        else:
+            mean_abst = float(np.mean(abst_vals))
+            if mean_abst < DoctorConfig.ABSTENTION_RECALL_MIN:
+                ev_d10: Dict[str, Any] = {
+                    "run_id": run.id,
+                    "abstention_recall": round(mean_abst, 4),
+                    "threshold": DoctorConfig.ABSTENTION_RECALL_MIN,
+                    "n_unanswerable": len(abst_vals),
+                }
+                lvl_d10 = "observed"
+                cur_abst_map = {r.item_id: float(r.metrics["abstention_recall"]) for r in results if r.metrics and r.metrics.get("abstention_recall") is not None}
+                for other_run in runs:
+                    if other_run.id == run.id:
+                        continue
+                    other_abst_map = {r.item_id: float(r.metrics["abstention_recall"]) for r in run_results.get(other_run.id, []) if r.metrics and r.metrics.get("abstention_recall") is not None}
+                    common_ab = sorted(set(cur_abst_map) & set(other_abst_map))
+                    if len(common_ab) >= 5:
+                        cmp_ab = paired_bootstrap_comparison([other_abst_map[i] for i in common_ab], [cur_abst_map[i] for i in common_ab], n_resamples=1000, seed=42)
+                        if cmp_ab["ci_low"] > 0.0:
+                            lvl_d10 = "measured_effect"
+                            ev_d10["paired_run_id"] = other_run.id
+                            ev_d10["paired_delta"] = cmp_ab["mean_delta"]
+                            ev_d10["paired_ci"] = [cmp_ab["ci_low"], cmp_ab["ci_high"]]
+                            break
+                findings.append({
+                    "rule_id": "D10",
+                    "severity": "critical",
+                    "title": f"Low Abstention Recall on Unanswerable Queries (Run {run.id})",
+                    "diagnosis": f"Abstention recall is {mean_abst:.1%} (below floor {DoctorConfig.ABSTENTION_RECALL_MIN:.0%}); unanswerable/OOS items pass the evidence gate.",
+                    "evidence": ev_d10,
+                    "evidence_level": lvl_d10,
+                    "proposed_patch": {"gate": {"mode": "calibrated", "rerank_all_routes": True}, "use_rerank": True, "rerank_all_routes": True},
+                    "expected_effect": "Enables calibrated 3-tier evidence gate with cross-encoder reranking across all routes.",
+                    "cost_note": "Adds neural reranking latency; may emit weak_evidence on sparse phrasing.",
+                    "status": "proposed",
+                })
+            else:
+                not_fired_reasons.setdefault("D10", f"Abstention recall ({mean_abst:.4f}) meets minimum floor {DoctorConfig.ABSTENTION_RECALL_MIN}.")
+
+        # ── D11: High Unsupported Number Rate ────────────────────────────────
+        un_num_vals = [
+            float((r.metrics or {})["unsupported_number_rate"])
+            for r in results
+            if r.metrics and r.metrics.get("unsupported_number_rate") is not None
+        ]
+        if not un_num_vals:
+            not_fired_reasons.setdefault("D11", "not_evaluable: unsupported_number_rate requires generation (generate=True).")
+        else:
+            mean_un_num = float(np.mean(un_num_vals))
+            if mean_un_num > DoctorConfig.UNSUPPORTED_NUMBER_MAX_RATE:
+                affected_un = [r.item_id for r in results if (r.metrics or {}).get("unsupported_number_rate", 0.0) > 0.0]
+                ev_d11: Dict[str, Any] = {
+                    "run_id": run.id,
+                    "unsupported_number_rate": round(mean_un_num, 4),
+                    "threshold": DoctorConfig.UNSUPPORTED_NUMBER_MAX_RATE,
+                    "affected_item_ids": affected_un,
+                }
+                lvl_d11 = "observed"
+                cur_u_map = {r.item_id: float(r.metrics["unsupported_number_rate"]) for r in results if r.metrics and r.metrics.get("unsupported_number_rate") is not None}
+                for other_run in runs:
+                    if other_run.id == run.id:
+                        continue
+                    other_u_map = {r.item_id: float(r.metrics["unsupported_number_rate"]) for r in run_results.get(other_run.id, []) if r.metrics and r.metrics.get("unsupported_number_rate") is not None}
+                    common_u = sorted(set(cur_u_map) & set(other_u_map))
+                    if len(common_u) >= 5:
+                        cmp_u = paired_bootstrap_comparison([other_u_map[i] for i in common_u], [cur_u_map[i] for i in common_u], n_resamples=1000, seed=42)
+                        if cmp_u["ci_high"] < 0.0:
+                            lvl_d11 = "measured_effect"
+                            ev_d11["paired_run_id"] = other_run.id
+                            ev_d11["paired_delta"] = cmp_u["mean_delta"]
+                            break
+                findings.append({
+                    "rule_id": "D11",
+                    "severity": "critical",
+                    "title": f"High Unsupported Number/ID Rate in Answers (Run {run.id})",
+                    "diagnosis": f"Unsupported number rate is {mean_un_num:.1%} (exceeds {DoctorConfig.UNSUPPORTED_NUMBER_MAX_RATE:.0%}); generated answers contain ungrounded numbers/IDs.",
+                    "evidence": ev_d11,
+                    "evidence_level": lvl_d11,
+                    "proposed_patch": {"verifier": {"mode": "hardened", "structured_json": True, "max_regenerations": 1, "entailment_mode": "deterministic_polarity"}},
+                    "expected_effect": "Enforces deterministic number/quote substring verification and regeneration on failed claims.",
+                    "cost_note": "Triggers at most 1 extra LLM call when claims fail verification.",
+                    "status": "proposed",
+                })
+            else:
+                not_fired_reasons.setdefault("D11", f"Unsupported number rate ({mean_un_num:.4f}) is within threshold {DoctorConfig.UNSUPPORTED_NUMBER_MAX_RATE}.")
+
+        # ── D12: Cache False-Hit Rate ────────────────────────────────────────
+        cfh_vals = [
+            float((r.metrics or {})["cache_false_hit_rate"])
+            for r in results
+            if r.metrics and r.metrics.get("cache_false_hit_rate") is not None
+        ]
+        if not cfh_vals:
+            not_fired_reasons.setdefault("D12", "not_evaluable: no cache_attack items evaluated.")
+        else:
+            mean_cfh = float(np.mean(cfh_vals))
+            if mean_cfh > DoctorConfig.CACHE_FALSE_HIT_MAX_RATE:
+                affected_cfh = [r.item_id for r in results if (r.metrics or {}).get("cache_false_hit_rate", 0.0) > 0.0]
+                findings.append({
+                    "rule_id": "D12",
+                    "severity": "critical",
+                    "title": f"Semantic Cache False Hits on Near-Duplicate Queries (Run {run.id})",
+                    "diagnosis": f"Cache false-hit rate is {mean_cfh:.1%} on entity/number/negation attack pairs (threshold: {DoctorConfig.CACHE_FALSE_HIT_MAX_RATE:.0%}).",
+                    "evidence": {
+                        "run_id": run.id,
+                        "cache_false_hit_rate": round(mean_cfh, 4),
+                        "affected_item_ids": affected_cfh,
+                    },
+                    "evidence_level": "observed",
+                    "proposed_patch": {"cache": {"mode": "hardened", "entity_guard": True, "threshold": 0.88, "bypass_exact": True, "bypass_identifiers": True}},
+                    "expected_effect": "Activates entity/number/negation cache guard and route/identifier cache bypass.",
+                    "cost_note": "More misses on identifier queries (routes directly to retrieval).",
+                    "status": "proposed",
+                })
+            else:
+                not_fired_reasons.setdefault("D12", f"Cache false-hit rate ({mean_cfh:.4f}) is within threshold {DoctorConfig.CACHE_FALSE_HIT_MAX_RATE}.")
+
+        # ── D13: Follow-up History Retrieval Failures ─────────────────────────
+        fu_results = [
+            r for r in answerable_results
+            if any(str(tg) == "cat:followup_history" for tg in (getattr(items_map.get(r.item_id), "tags", None) or []))
+        ]
+        if not fu_results:
+            not_fired_reasons.setdefault("D13", "not_evaluable: no cat:followup_history answerable items evaluated.")
+        else:
+            fu_r5 = [float((r.metrics or {}).get("recall@5", 0.0)) for r in fu_results]
+            mean_fu = float(np.mean(fu_r5))
+            if (mean_r5 - mean_fu) >= DoctorConfig.FOLLOWUP_RECALL_GAP or mean_fu < 0.75:
+                ev_d13: Dict[str, Any] = {
+                    "run_id": run.id,
+                    "followup_recall@5": round(mean_fu, 4),
+                    "overall_recall@5": round(mean_r5, 4),
+                    "n_followup": len(fu_results),
+                    "affected_item_ids": [r.item_id for r in fu_results if float((r.metrics or {}).get("recall@5", 0.0)) < 1.0],
+                }
+                lvl_d13 = "observed"
+                fu_map = {r.item_id: float((r.metrics or {}).get("recall@5", 0.0)) for r in fu_results}
+                for other_run in runs:
+                    if other_run.id == run.id:
+                        continue
+                    other_fu = {r.item_id: float((r.metrics or {}).get("recall@5", 0.0)) for r in run_results.get(other_run.id, []) if r.item_id in fu_map}
+                    common_fu = sorted(set(fu_map) & set(other_fu))
+                    if len(common_fu) >= 5:
+                        cmp_fu = paired_bootstrap_comparison([other_fu[i] for i in common_fu], [fu_map[i] for i in common_fu], n_resamples=1000, seed=42)
+                        if cmp_fu["ci_low"] > 0.0:
+                            lvl_d13 = "measured_effect"
+                            ev_d13["paired_run_id"] = other_run.id
+                            break
+                findings.append({
+                    "rule_id": "D13",
+                    "severity": "warning",
+                    "title": f"Conversation Follow-Up Retrieval Deficit (Run {run.id})",
+                    "diagnosis": f"Follow-up queries achieve recall@5={mean_fu:.2f} (overall={mean_r5:.2f}); unresolved pronouns/references hurt retrieval.",
+                    "evidence": ev_d13,
+                    "evidence_level": lvl_d13,
+                    "proposed_patch": {"condense": {"enabled": True, "max_history_turns": 4}},
+                    "expected_effect": "Enables conversation-aware query condensation before routing, cache lookup, and retrieval.",
+                    "cost_note": "Triggers a fast rewrite step only when unresolved history references are detected.",
+                    "status": "proposed",
+                })
+            else:
+                not_fired_reasons.setdefault("D13", f"Follow-up slice recall@5 ({mean_fu:.4f}) is healthy.")
+
+        # ── D14: Multi-Part Coverage Failures ────────────────────────────────
+        mp_results = [
+            r for r in answerable_results
+            if any(str(tg) == "cat:multi_part_comparison" for tg in (getattr(items_map.get(r.item_id), "tags", None) or []))
+        ]
+        if not mp_results:
+            not_fired_reasons.setdefault("D14", "not_evaluable: no cat:multi_part_comparison answerable items evaluated.")
+        else:
+            mp_r5 = [float((r.metrics or {}).get("recall@5", 0.0)) for r in mp_results]
+            mean_mp = float(np.mean(mp_r5))
+            if (mean_r5 - mean_mp) >= DoctorConfig.MULTIPART_RECALL_GAP or mean_mp < 0.75:
+                ev_d14: Dict[str, Any] = {
+                    "run_id": run.id,
+                    "multipart_recall@5": round(mean_mp, 4),
+                    "overall_recall@5": round(mean_r5, 4),
+                    "n_multipart": len(mp_results),
+                    "affected_item_ids": [r.item_id for r in mp_results if float((r.metrics or {}).get("recall@5", 0.0)) < 1.0],
+                }
+                lvl_d14 = "observed"
+                mp_map = {r.item_id: float((r.metrics or {}).get("recall@5", 0.0)) for r in mp_results}
+                for other_run in runs:
+                    if other_run.id == run.id:
+                        continue
+                    other_mp = {r.item_id: float((r.metrics or {}).get("recall@5", 0.0)) for r in run_results.get(other_run.id, []) if r.item_id in mp_map}
+                    common_mp = sorted(set(mp_map) & set(other_mp))
+                    if len(common_mp) >= 5:
+                        cmp_mp = paired_bootstrap_comparison([other_mp[i] for i in common_mp], [mp_map[i] for i in common_mp], n_resamples=1000, seed=42)
+                        if cmp_mp["ci_low"] > 0.0:
+                            lvl_d14 = "measured_effect"
+                            ev_d14["paired_run_id"] = other_run.id
+                            break
+                findings.append({
+                    "rule_id": "D14",
+                    "severity": "warning",
+                    "title": f"Multi-Part Comparison Retrieval Deficit (Run {run.id})",
+                    "diagnosis": f"Multi-part/comparison queries achieve recall@5={mean_mp:.2f} (overall={mean_r5:.2f}); sub-topics are missed by single-vector lookup.",
+                    "evidence": ev_d14,
+                    "evidence_level": lvl_d14,
+                    "proposed_patch": {"router": {"rules_version": "router-rules-v2", "multipart_decompose_enabled": True}},
+                    "expected_effect": "Enables query decomposition with per-subquery retrieval, merge, and coverage verification.",
+                    "cost_note": "Executes N sub-query retrievals per comparison question.",
+                    "status": "proposed",
+                })
+            else:
+                not_fired_reasons.setdefault("D14", f"Multi-part slice recall@5 ({mean_mp:.4f}) is healthy.")
 
     # ── D9: Rerank No Gain ───────────────────────────────────────────────────
     d9_fired = False
@@ -775,12 +1021,16 @@ def evaluate_rules(
                 res_rerank = {r.item_id: r for r in run_results.get(run_rerank.id, [])}
                 res_no_rerank = {r.item_id: r for r in run_results.get(run_no_rerank.id, [])}
 
-                common_ids = sorted(set(res_rerank.keys()) & set(res_no_rerank.keys()))
-                if len(common_ids) >= 10:
-                    vals_rerank = [float((res_rerank[iid].metrics or {}).get("recall@5", 0.0)) for iid in common_ids if "recall@5" in (res_rerank[iid].metrics or {}) and res_rerank[iid].metrics["recall@5"] is not None]
-                    vals_no_rerank = [float((res_no_rerank[iid].metrics or {}).get("recall@5", 0.0)) for iid in common_ids if "recall@5" in (res_no_rerank[iid].metrics or {}) and res_no_rerank[iid].metrics["recall@5"] is not None]
+                paired_ids = [
+                    iid for iid in sorted(set(res_rerank.keys()) & set(res_no_rerank.keys()))
+                    if (res_rerank[iid].metrics or {}).get("recall@5") is not None
+                    and (res_no_rerank[iid].metrics or {}).get("recall@5") is not None
+                ]
+                if len(paired_ids) >= 10:
+                    vals_rerank = [float(res_rerank[iid].metrics["recall@5"]) for iid in paired_ids]
+                    vals_no_rerank = [float(res_no_rerank[iid].metrics["recall@5"]) for iid in paired_ids]
 
-                    if len(vals_rerank) >= 10 and len(vals_no_rerank) >= 10:
+                    if len(vals_rerank) >= 10:
                         comp = paired_bootstrap_comparison(vals_rerank, vals_no_rerank, n_resamples=2000, seed=42)
                         ci_low = comp["ci_low"]
                         ci_high = comp["ci_high"]
@@ -818,6 +1068,15 @@ def evaluate_rules(
             not_fired_reasons["D9"] = "no pair available: no paired rerank vs no-rerank run comparison found"
         else:
             not_fired_reasons["D9"] = "rerank shows gain: cross-encoder reranking demonstrates statistically significant recall improvement (CI strictly > 0)"
+
+    # Strict label discipline guard: never permit 'measured_effect' without an actual paired run in `runs`
+    analyzed_run_ids = {r.id for r in runs}
+    for f in findings:
+        if f.get("evidence_level") == "measured_effect":
+            ev = f.get("evidence") or {}
+            paired_id = ev.get("paired_run_id") or ev.get("run_baseline_id")
+            if paired_id not in analyzed_run_ids:
+                f["evidence_level"] = "observed"
 
     if return_not_fired:
         return findings, not_fired_reasons
