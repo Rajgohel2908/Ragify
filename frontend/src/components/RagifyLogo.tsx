@@ -69,11 +69,11 @@ export function RagifyWordmark({
       </span>
       <span
         style={{
-          fontFamily: 'var(--font-ragify-sans, "Satoshi", sans-serif)',
-          fontWeight: 300,
+          fontFamily: 'var(--font-inter, "Inter", sans-serif)',
+          fontWeight: 400,
           letterSpacing: "0.22em",
         }}
-        className={`${config.restSize} ${config.spacing} uppercase leading-none text-fg/95 font-light`}
+        className={`${config.restSize} ${config.spacing} uppercase leading-none text-fg/95`}
       >
         AGIFY
       </span>
@@ -98,7 +98,7 @@ export function RagifyLogo({
         {tagline && (
           <span
             style={{
-              fontFamily: 'var(--font-ragify-sans, "Satoshi", sans-serif)',
+              fontFamily: 'var(--font-inter, "Inter", sans-serif)',
             }}
             className="text-[9px] uppercase tracking-[0.25em] text-muted mt-1 leading-none"
           >

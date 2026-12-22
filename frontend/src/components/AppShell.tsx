@@ -2,6 +2,7 @@
 
 import React from "react";
 import { usePathname } from "next/navigation";
+import { MotionConfig } from "framer-motion";
 import ConsoleShell from "@/components/ConsoleShell";
 
 const CONSOLE_PREFIXES = [
@@ -29,12 +30,18 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (!isConsoleRoute) {
     return (
-      <div className="min-h-screen bg-obsidian text-fg selection:bg-primary selection:text-primary-foreground overflow-x-hidden">
-        {children}
-      </div>
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-screen bg-obsidian text-fg selection:bg-primary selection:text-primary-foreground overflow-x-hidden">
+          {children}
+        </div>
+      </MotionConfig>
     );
   }
 
   // Known workspace pages render inside the unified Console Shell.
-  return <ConsoleShell>{children}</ConsoleShell>;
+  return (
+    <MotionConfig reducedMotion="user">
+      <ConsoleShell>{children}</ConsoleShell>
+    </MotionConfig>
+  );
 }

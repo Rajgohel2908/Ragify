@@ -110,12 +110,11 @@ const config: Config = {
         body: ["var(--font-inter)", "system-ui", "sans-serif"],
         mono: ["var(--font-mono)", "monospace"],
         "locus-l": ["var(--font-locus-l)", "Niconne", "cursive"],
-        "locus-serif": ["var(--font-locus-serif)", "Instrument Serif", "Georgia", "serif"],
-        "locus-sans": ["var(--font-locus-sans)", "Satoshi", "system-ui", "sans-serif"],
+        "locus-sans": ["var(--font-inter)", "system-ui", "sans-serif"],
       },
       borderRadius: {
         DEFAULT: "10px",
-        card: "16px",
+        card: "14px",
         chip: "9999px",
       },
       boxShadow: {
