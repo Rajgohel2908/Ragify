@@ -260,14 +260,14 @@ export default function HostedChatPage() {
 
       {/* Rate limit banner */}
       {rateLimitBanner && (
-        <div className="bg-amber-950/40 border-b border-amber-800/50 px-4 py-2.5 flex items-center gap-2 text-xs text-amber-300">
-          <AlertCircle className="w-4 h-4 shrink-0 text-amber-400" />
+        <div className="bg-amber/10 border-b border-amber/30 px-4 py-2.5 flex items-center gap-2 text-xs text-amber">
+          <AlertCircle className="w-4 h-4 shrink-0 text-amber" />
           <span>{rateLimitBanner}</span>
         </div>
       )}
 
       {/* Chat Messages */}
-      <main className="flex-1 max-w-3xl w-full mx-auto p-4 sm:p-6 overflow-y-auto space-y-4">
+      <main className="flex-1 max-w-[720px] w-full mx-auto p-4 sm:p-6 overflow-y-auto space-y-6">
         {messages.map((msg, idx) => (
           <div
             key={idx}
@@ -276,11 +276,11 @@ export default function HostedChatPage() {
             }`}
           >
             <div
-              className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+              className={
                 msg.role === "user"
-                  ? "bg-primary text-primary-foreground font-medium rounded-br-sm"
-                  : "bg-carbon border border-graphite text-fg rounded-bl-sm"
-              }`}
+                  ? "max-w-[85%] sm:max-w-[75%] rounded-[14px] px-4 py-2.5 text-[15px] bg-slate border border-graphite text-fg font-medium"
+                  : "w-full text-[15px] leading-relaxed text-fg"
+              }
             >
               {msg.role === "assistant" ? (
                 <div>
@@ -328,13 +328,13 @@ export default function HostedChatPage() {
                     <button
                       type="button"
                       onClick={() => sendFeedback(idx, "down")}
-                      className={`p-1 rounded hover:bg-slate ${msg.feedback === "down" ? "text-red-400" : ""}`}
+                      className={`p-1 rounded hover:bg-slate ${msg.feedback === "down" ? "text-crimson" : ""}`}
                       title="Inaccurate or wrong citation"
                     >
                       <ThumbsDown className="w-3.5 h-3.5" />
                     </button>
                     {msg.claim_grounding && msg.claim_grounding.some((g) => !g.supported) && (
-                      <span className="text-[10px] text-amber-400 ml-1">Partial grounding</span>
+                      <span className="text-[10px] text-amber ml-1">Partial grounding</span>
                     )}
                   </div>
                   {msg.query_id && (

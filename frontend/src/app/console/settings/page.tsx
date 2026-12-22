@@ -20,6 +20,7 @@ import {
   Webhook,
 } from "lucide-react";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
+import Tabs from "@/components/ui/Tabs";
 import {
   authFetch,
   AuthMeResponse,
@@ -616,9 +617,9 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6">
       <div>
-        <h1 className="text-xl font-heading font-bold text-fg tracking-tight">
+        <h1 className="text-xl font-heading font-semibold text-fg tracking-tight">
           Workspace Settings
         </h1>
         <p className="text-xs text-muted mt-1">
@@ -627,27 +628,12 @@ export default function SettingsPage() {
       </div>
 
       {/* Horizontal Tab Bar */}
-      <div className="flex overflow-x-auto gap-1.5 border-b border-graphite pb-3">
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          const active = activeTab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`shrink-0 inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                active
-                  ? "bg-primary/15 text-primary border border-primary/40 font-semibold"
-                  : "bg-carbon text-muted border border-graphite hover:text-fg"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{t.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      <Tabs
+        tabs={tabs}
+        value={activeTab}
+        onChange={setActiveTab}
+        layoutId="settings-tab-line"
+      />
 
       {/* TAB 1: GENERAL & ACCOUNT SECURITY */}
       {activeTab === "general" && (

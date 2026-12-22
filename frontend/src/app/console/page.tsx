@@ -11,6 +11,7 @@ export default function ConsoleDashboard() {
     assistants: 0,
     keys: 0,
     sources: 0,
+    unindexed: 0,
   });
 
   useEffect(() => {
@@ -26,12 +27,14 @@ export default function ConsoleDashboard() {
         const assistants = asstRes.ok ? await asstRes.json() : [];
         const keys = keyRes.ok ? await keyRes.json() : [];
         const sources = srcRes.ok ? await srcRes.json() : [];
+        const sourceList = Array.isArray(sources) ? sources : [];
 
         setStats({
           spaces: Array.isArray(spaces) ? spaces.length : 0,
           assistants: Array.isArray(assistants) ? assistants.length : 0,
           keys: Array.isArray(keys) ? keys.length : 0,
-          sources: Array.isArray(sources) ? sources.length : 0,
+          sources: sourceList.length,
+          unindexed: sourceList.filter((s: any) => !s.is_indexed).length,
         });
       } catch {
         // Fallback to zeros
@@ -106,6 +109,31 @@ export default function ConsoleDashboard() {
         </div>
       </div>
 
+      {/* Next Action Banner */}
+      {(stats.sources === 0 || stats.unindexed > 0) && (
+        <div className="p-4 rounded-[14px] bg-card border border-primary/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-sm font-medium text-fg">
+              {stats.sources === 0
+                ? "Upload your first file to begin"
+                : `${stats.unindexed} ${stats.unindexed === 1 ? "file is" : "files are"} unindexed`}
+            </div>
+            <p className="text-xs text-muted">
+              {stats.sources === 0
+                ? "Add a PDF, Word doc, spreadsheet, or link to start asking grounded questions."
+                : "Index uploaded sources so your assistants can retrieve and cite them."}
+            </p>
+          </div>
+          <Link
+            href="/sources"
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-[10px] bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary-hover transition-colors shrink-0"
+          >
+            {stats.sources === 0 ? "Upload your first file" : "Go to Sources"}
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
+
       {/* Metric Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {cards.map((c) => {
@@ -113,7 +141,7 @@ export default function ConsoleDashboard() {
           return (
             <div
               key={c.title}
-              className="p-5 rounded-card bg-carbon border border-graphite flex flex-col justify-between hover:border-primary/30 transition-colors shadow-card"
+              className="p-5 rounded-[14px] bg-card border border-graphite flex flex-col justify-between hover:border-primary/30 transition-colors"
             >
               <div>
                 <div className="flex items-center justify-between mb-3">

@@ -104,21 +104,22 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen text-fg flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        <Link href="/" className="inline-flex items-center group mb-4">
-          <RagifyLogo size="lg" iconSize={38} />
-        </Link>
-        <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
-          Sign in to your account
-        </h2>
-        <p className="mt-1 text-xs text-muted">
-          Grounded knowledge retrieval and structured verification
-        </p>
-      </div>
+    <div className="min-h-screen bg-obsidian text-fg flex items-center justify-center py-10 px-4 sm:px-6 lg:px-8">
+      <div className="w-full max-w-5xl grid lg:grid-cols-12 gap-10 items-center">
+        <div className="lg:col-span-6 w-full max-w-md mx-auto">
+          <div className="mb-6">
+            <Link href="/" className="inline-flex items-center group mb-4">
+              <RagifyLogo size="lg" iconSize={38} />
+            </Link>
+            <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
+              Sign in to your account
+            </h2>
+            <p className="mt-1 text-xs text-muted">
+              Grounded knowledge retrieval and structured verification
+            </p>
+          </div>
 
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
-        <div className="bg-carbon py-8 px-6 border border-graphite rounded-card shadow-card sm:px-10">
+          <div className="bg-card py-7 px-6 border border-graphite rounded-[14px] sm:px-8">
           {error && (
             <div className="mb-6 p-3 rounded-lg bg-crimson/10 border border-crimson/30 flex items-start gap-2.5 text-xs text-crimson">
               <AlertCircle className="w-4 h-4 text-crimson shrink-0 mt-0.5" />
@@ -137,7 +138,7 @@ export default function LoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full h-10 px-3.5 bg-input border border-graphite rounded-lg text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
+                className="w-full h-10 px-3.5 bg-input border border-graphite rounded-[10px] text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
               />
             </div>
 
@@ -160,7 +161,7 @@ export default function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
-                  className="w-full h-10 px-3.5 bg-input border border-graphite rounded-lg text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors pr-10"
+                  className="w-full h-10 px-3.5 bg-input border border-graphite rounded-[10px] text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors pr-10"
                 />
                 <button
                   type="button"
@@ -206,6 +207,28 @@ export default function LoginPage() {
                 Create a workspace
               </Link>
             </p>
+          </div>
+        </div>
+        </div>
+
+        {/* Desktop Evidence Preview Panel */}
+        <div className="hidden lg:block lg:col-span-6">
+          <div className="rounded-[14px] border border-graphite bg-card p-6 space-y-4">
+            <p className="text-xs font-mono text-primary">Evidence Trace</p>
+            <p className="text-sm text-subtle">How many days of annual leave do full-time staff receive?</p>
+            <p className="text-sm text-fg">
+              Full-time staff receive 24 days of paid annual leave per calendar year.
+              <sup className="ml-1 rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[11px] text-primary">1</sup>
+            </p>
+            <div className="ml-5 h-6 w-px bg-primary" />
+            <div className="rounded-[10px] border border-graphite bg-slate p-4 text-xs text-muted space-y-1.5">
+              <div className="font-mono text-subtle">handbook.pdf, page 3</div>
+              <p>
+                Full-time employees are entitled to{" "}
+                <mark className="rounded bg-primary/20 px-1 text-fg">24 days of paid annual leave</mark>{" "}
+                each year.
+              </p>
+            </div>
           </div>
         </div>
       </div>
