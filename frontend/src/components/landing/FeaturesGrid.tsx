@@ -325,6 +325,15 @@ const features: Feature[] = [
   },
 ];
 
+const BENTO_SPANS = [
+  "lg:col-span-4",
+  "lg:col-span-2",
+  "lg:col-span-2",
+  "lg:col-span-4",
+  "lg:col-span-3",
+  "lg:col-span-3",
+];
+
 function FeatureCard({
   feature,
   index,
@@ -339,18 +348,17 @@ function FeatureCard({
   return (
     <motion.div
       ref={ref}
-      initial={{ opacity: 0, y: 24 }}
-      animate={inView ? { opacity: 1, y: 0 } : { opacity: 0, y: 24 }}
+      initial={{ opacity: 0, y: 20 }}
+      animate={inView ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
       transition={{
-        duration: 0.45,
+        duration: 0.4,
         ease: [0.16, 1, 0.3, 1],
-        delay: index * 0.06,
+        delay: index * 0.05,
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      whileHover={{ y: -5 }}
-      whileTap={{ scaleX: 1.02, scaleY: 0.97 }} // Principle 1: Squash & Stretch
-      className="group relative bg-carbon/90 border border-fg/10 rounded-2xl p-6 md:p-7 transition-all duration-200 cursor-pointer overflow-hidden shadow-[0_8px_30px_rgb(var(--shadow-color)/calc(0.6*var(--shadow-strength)))] before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-fg/20 before:to-transparent"
+      whileHover={{ y: -4 }}
+      className={`${BENTO_SPANS[index] || "lg:col-span-2"} group relative bg-card border border-graphite hover:border-primary/40 rounded-card p-6 md:p-7 transition-colors duration-200 overflow-hidden shadow-card`}
     >
       {/* Principle 11: Solid Drawing in 3D & Radial Aura */}
       <motion.div
@@ -438,21 +446,21 @@ export default function FeaturesGrid() {
           }
           transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
         >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-fg/[0.05] border border-fg/10 text-primary text-xs font-mono mb-4">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate border border-graphite text-primary text-xs font-mono mb-4">
             <Cpu className="w-3.5 h-3.5" />
-            <span>BUILT FOR TRUST</span>
+            <span>Built for trust</span>
           </div>
 
           <h2 className="font-heading text-3xl md:text-4xl font-bold text-fg tracking-tight mb-4">
             Everything you need for trusted AI answers
           </h2>
-          <p className="font-body text-fg/50 text-sm md:text-base leading-relaxed">
+          <p className="font-body text-muted text-sm md:text-base leading-relaxed">
             From seamless document uploads to instant, cited answers your team and customers can trust.
           </p>
         </motion.div>
 
-        {/* Grid (Principle 16: Miller's Law - 6 chunked cards) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        {/* Asymmetric Bento Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-5">
           {features.map((feature, i) => (
             <FeatureCard key={feature.id} feature={feature} index={i} />
           ))}

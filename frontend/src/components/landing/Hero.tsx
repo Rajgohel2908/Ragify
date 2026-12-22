@@ -1,46 +1,82 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import Link from "next/link";
-import { motion } from "framer-motion";
-import { FileText, Sparkles, ArrowRight, Play, ChevronDown } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  FileText,
+  Table2,
+  GitBranch,
+  ArrowRight,
+  Play,
+  ChevronDown,
+  CheckCircle2,
+  Quote,
+} from "lucide-react";
 
-// Deterministic dot coordinates for the vector field
-const DOT_COORDS = [
-  { left: "32%", top: "18%", delay: 0.1, dur: 2.4 },
-  { left: "44%", top: "12%", delay: 0.3, dur: 3.1 },
-  { left: "56%", top: "22%", delay: 0.2, dur: 2.7 },
-  { left: "70%", top: "15%", delay: 0.4, dur: 3.3 },
-  { left: "82%", top: "25%", delay: 0.6, dur: 2.5 },
-  { left: "38%", top: "35%", delay: 0.2, dur: 3.0 },
-  { left: "50%", top: "30%", delay: 0.5, dur: 2.2 },
-  { left: "68%", top: "36%", delay: 0.3, dur: 2.8 },
-  { left: "85%", top: "42%", delay: 0.7, dur: 3.4 },
-  { left: "35%", top: "52%", delay: 0.4, dur: 2.6 },
-  { left: "48%", top: "48%", delay: 0.1, dur: 3.2 },
-  { left: "72%", top: "54%", delay: 0.5, dur: 2.9 },
-  { left: "88%", top: "60%", delay: 0.3, dur: 3.5 },
-  { left: "40%", top: "68%", delay: 0.6, dur: 2.3 },
-  { left: "54%", top: "65%", delay: 0.2, dur: 3.1 },
-  { left: "65%", top: "72%", delay: 0.4, dur: 2.7 },
-  { left: "78%", top: "78%", delay: 0.7, dur: 3.3 },
-  { left: "30%", top: "82%", delay: 0.3, dur: 2.5 },
-  { left: "46%", top: "80%", delay: 0.5, dur: 3.0 },
-  { left: "62%", top: "86%", delay: 0.1, dur: 2.8 },
-  { left: "84%", top: "85%", delay: 0.4, dur: 3.2 },
-  { left: "58%", top: "40%", delay: 0.2, dur: 2.4 },
-  { left: "76%", top: "28%", delay: 0.6, dur: 3.6 },
-  { left: "90%", top: "32%", delay: 0.3, dur: 2.9 },
+const HERO_DEMOS = [
+  {
+    id: "policy",
+    label: "PDF Policy",
+    icon: FileText,
+    source: "handbook.pdf",
+    meta: "Page 3 • Verified",
+    question: "How many days of annual leave do full-time staff receive?",
+    answer:
+      "Full-time staff receive 24 days of paid annual leave per calendar year, accrued monthly from the start date.",
+    excerpt:
+      "Section 4.2 — Leave Entitlement: Full-time employees are entitled to 24 days of paid annual leave each year...",
+    score: "96% grounded",
+  },
+  {
+    id: "csv",
+    label: "CSV Data",
+    icon: Table2,
+    source: "enrollments_2026.csv",
+    meta: "SQL fast-path • 1,240 rows",
+    question: "Which department has the highest average score?",
+    answer:
+      "Computer Science leads with an average score of 88.4 across 312 active records, followed by Data Engineering at 85.1.",
+    excerpt:
+      "Computed directly via read-only SQL aggregation over 1,240 rows (0 hallucinated figures).",
+    score: "100% exact",
+  },
+  {
+    id: "diagram",
+    label: "Architecture",
+    icon: GitBranch,
+    source: "system_design.docx",
+    meta: "Page 7 • Diagram",
+    question: "Explain the ingestion pipeline with a flow",
+    answer:
+      "Files pass through text extraction, adaptive paragraph chunking, and hybrid vector + keyword indexing before verification.",
+    excerpt:
+      "Upload -> Parse & Clean -> Adaptive Chunks -> pgvector + BM25 -> Evidence Gate -> Cited Answer",
+    score: "94% grounded",
+  },
 ];
 
 export default function Hero() {
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setActiveIdx((prev) => (prev + 1) % HERO_DEMOS.length);
+    }, 5200);
+    return () => clearInterval(timer);
+  }, []);
+
+  const demo = HERO_DEMOS[activeIdx];
+  const DemoIcon = demo.icon;
+
   const scrollToHowItWorks = () => {
     const el = document.getElementById("how-it-works");
     if (el) el.scrollIntoView({ behavior: "smooth" });
   };
 
   return (
-    <section className="relative min-h-[90vh] bg-obsidian overflow-hidden flex items-center pt-24 pb-16">
-      {/* 1. Subtle grid background - full hero, not boxed */}
+    <section className="relative min-h-[88vh] overflow-hidden flex items-center pt-28 pb-16">
+      {/* Subtle architectural grid */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
@@ -52,209 +88,171 @@ export default function Hero() {
         }}
       />
 
-      {/* Principle 3: Staging the Focus — Ambient glow centers the eye on hero centerpiece */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[850px] h-[850px] bg-[radial-gradient(circle_at_center,rgb(var(--primary)/0.11)_0%,transparent_60%)] blur-3xl pointer-events-none" />
-
-      {/* Bottom gradient fade so the hero seamlessly melts into the Social Proof strip */}
-      <div className="absolute bottom-0 left-0 right-0 h-36 bg-gradient-to-t from-obsidian to-transparent z-10 pointer-events-none" />
-
-      <div className="relative z-20 max-w-7xl mx-auto w-full px-6 grid md:grid-cols-2 gap-12 lg:gap-16 items-center">
-        {/* ---- LEFT: Copy ---- */}
-        <div>
-          {/* Heading with Principle 16: Miller's Law (Chunked structure) */}
-          <motion.h1
-            initial={{ opacity: 0, y: 20 }}
+      <div className="relative z-10 max-w-7xl mx-auto w-full px-6 grid lg:grid-cols-12 gap-12 items-center">
+        {/* Left: Copy & Primary Actions */}
+        <div className="lg:col-span-6">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.08, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-            className="text-5xl md:text-6xl lg:text-7xl font-bold tracking-tight text-fg font-heading leading-[1.05]"
+            transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+            className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate border border-graphite text-xs font-medium text-muted mb-6"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+            <span>Citation-verified AI workspace</span>
+          </motion.div>
+
+          <motion.h1
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.06, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-fg font-heading leading-[1.06]"
           >
             Turn your files
             <br />
             into an AI
             <br />
-            <span className="text-fg/40">that answers.</span>
+            <span className="text-muted">that proves every answer.</span>
           </motion.h1>
 
-          {/* Subtext */}
           <motion.p
-            initial={{ opacity: 0, y: 16 }}
+            initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.16, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-6 text-fg/60 text-base md:text-lg max-w-md font-body leading-relaxed"
+            transition={{ delay: 0.14, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className="mt-5 text-muted text-base md:text-lg max-w-lg font-body leading-relaxed"
           >
-            Upload PDFs, spreadsheets, Word files, or website links. Build a custom assistant that answers using only your data.
+            Upload PDFs, spreadsheets, Word files, or website links. Build a custom assistant that answers strictly from your data with exact page citations.
           </motion.p>
 
-          {/* CTA Buttons — Principle 13: Fitts's Law + Principle 15: Hick's Law (Clear choice) */}
           <motion.div
-            initial={{ opacity: 0, y: 12 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.24, duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-8 flex flex-wrap items-center gap-3.5"
+            transition={{ delay: 0.22, duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+            className="mt-8 flex flex-wrap items-center gap-3"
           >
-            {/* Primary CTA with Principle 1: Squash & stretch + Principle 2: Anticipation */}
             <Link href="/signup">
-              <motion.button
-                whileHover={{ scale: 1.025 }}
-                whileTap={{ scaleX: 1.06, scaleY: 0.92 }}
-                transition={{ type: "spring", stiffness: 500, damping: 22 }}
-                className="group relative bg-primary text-primary-foreground px-7 py-3.5 rounded-full font-semibold font-body text-sm hover:brightness-105 active:brightness-95 transition-all shadow-[0_0_24px_rgb(var(--primary)/0.35)] flex items-center gap-2 cursor-pointer overflow-hidden"
+              <button
+                type="button"
+                className="group bg-primary text-primary-foreground px-6 h-11 rounded-full font-semibold font-body text-sm hover:bg-primary-hover transition-colors flex items-center gap-2 cursor-pointer"
               >
                 <span>Get Started — Free</span>
-                {/* Principle 2: Anticipation wind-up on arrow */}
-                <motion.div
-                  className="flex items-center"
-                  initial={{ x: 0 }}
-                  whileHover={{ x: [0, -2, 4] }}
-                  transition={{ duration: 0.22, ease: "easeInOut" }}
-                >
-                  <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" strokeWidth={1.8} />
-                </motion.div>
-              </motion.button>
+                <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" strokeWidth={1.8} />
+              </button>
             </Link>
 
-            {/* Secondary CTA — Principle 14: Bigger Hit Area */}
-            <motion.button
+            <button
+              type="button"
               onClick={scrollToHowItWorks}
-              whileHover={{ scale: 1.02, backgroundColor: "rgb(var(--foreground) / 0.14)" }}
-              whileTap={{ scaleX: 1.04, scaleY: 0.94 }}
-              transition={{ type: "spring", stiffness: 500, damping: 25 }}
-              className="relative bg-fg/10 border border-fg/15 text-fg px-6 py-3.5 rounded-full text-sm font-medium font-body backdrop-blur-md transition-colors flex items-center gap-2 cursor-pointer"
+              className="bg-card border border-graphite text-fg px-5 h-11 rounded-full text-sm font-medium font-body hover:bg-slate transition-colors flex items-center gap-2 cursor-pointer"
             >
-              <Play className="w-3.5 h-3.5 text-fg/70" strokeWidth={1.5} />
+              <Play className="w-3.5 h-3.5 text-primary" strokeWidth={1.75} />
               <span>How it Works</span>
-            </motion.button>
+            </button>
           </motion.div>
         </div>
 
-        {/* ---- RIGHT: Blended Animation Canvas ---- */}
-        <div className="relative h-[420px] md:h-[500px] w-full flex items-center justify-center select-none">
-          {/* Principle 7: Moving in arcs + Principle 11: Solid drawing in 3D (Floating file card) */}
-          <motion.div
-            animate={{
-              y: [-8, 8, -8],
-              x: [-4, 4, -4],
-              rotate: [-2.5, 2.5, -2.5],
-            }}
-            transition={{ repeat: Infinity, duration: 5.5, ease: "easeInOut" }}
-            className="absolute top-8 left-4 md:left-12 w-24 h-28 bg-white rounded-xl p-3.5 shadow-[0_20px_50px_rgb(var(--shadow-color)/calc(0.8*var(--shadow-strength))),0_0_0_1px_rgba(255,255,255,0.15)] flex flex-col justify-between z-10 border border-fg/20"
-          >
-            <FileText className="w-5 h-5 text-black/70" strokeWidth={1.5} />
-            <div className="space-y-1.5">
-              <div className="w-full h-1.5 bg-black/20 rounded-full" />
-              <div className="w-4/5 h-1.5 bg-black/15 rounded-full" />
-              <div className="w-3/5 h-1.5 bg-black/10 rounded-full" />
-            </div>
-          </motion.div>
-
-          {/* Dots field - living directly in the hero background */}
-          {DOT_COORDS.map((dot, i) => (
-            <motion.div
-              key={i}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: [0.12, 0.65, 0.12] }}
-              transition={{
-                delay: dot.delay,
-                repeat: Infinity,
-                duration: dot.dur,
-                ease: "easeInOut",
-              }}
-              className="absolute w-1.5 h-1.5 bg-fg rounded-full pointer-events-none"
-              style={{
-                left: dot.left,
-                top: dot.top,
-              }}
-            />
-          ))}
-
-          {/* Principle 3: Staging the Focus + Principle 10: Exaggerated feedback (The ONE vibrant burgundy node) */}
-          <motion.div
-            animate={{
-              scale: [1, 1.15, 1],
-              boxShadow: [
-                "0 0 10px rgb(var(--primary)/0.4)",
-                "0 0 35px rgb(var(--primary)/0.85)",
-                "0 0 10px rgb(var(--primary)/0.4)",
-              ],
-            }}
-            whileHover={{ scale: 1.25 }}
-            whileTap={{ scale: 0.9 }}
-            transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
-            className="absolute top-[48%] left-[58%] w-9 h-9 bg-primary rounded-full flex items-center justify-center z-10 cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4 text-primary-foreground" strokeWidth={1.8} />
-          </motion.div>
-
-          {/* Principle 7: Moving in arcs — Curved connecting SVG lines between file, vectors, and chat */}
-          <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
-            <motion.path
-              initial={{ pathLength: 0, opacity: 0 }}
-              animate={{ pathLength: 1, opacity: 0.25 }}
-              transition={{ duration: 1.6, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
-              d="M 120 120 Q 220 180 320 250"
-              style={{ stroke: "rgb(var(--foreground))" }}
-              strokeWidth="1"
-              strokeDasharray="4 4"
-              fill="none"
-            />
-            <motion.path
-              initial={{ pathLength: 0, opacity: 0 }}
-              animate={{ pathLength: 1, opacity: 0.45 }}
-              transition={{ duration: 1.6, delay: 0.6, ease: [0.16, 1, 0.3, 1] }}
-              d="M 320 250 Q 380 300 420 370"
-              style={{ stroke: "rgb(var(--primary))" }}
-              strokeWidth="1.2"
-              fill="none"
-            />
-          </svg>
-
-          {/* Principle 5: Follow Through & Overlapping Action (Chat bubble + delayed badge spring) */}
-          <motion.div
-            initial={{ opacity: 0, y: 24, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ delay: 0.65, duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute bottom-6 right-0 md:right-4 bg-white/[0.94] backdrop-blur-xl border border-white/40 rounded-2xl p-4 w-[280px] shadow-[0_25px_60px_rgb(var(--shadow-color)/calc(0.7*var(--shadow-strength))),0_0_0_1px_rgba(255,255,255,0.2)] z-20"
-          >
-            <div className="flex items-center gap-1.5 mb-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-black/30" />
-              <span className="w-1.5 h-1.5 rounded-full bg-black/30" />
-              <span className="w-1.5 h-1.5 rounded-full bg-black/30" />
-              <motion.span
-                initial={{ opacity: 0, scale: 0.8 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: 0.9, type: "spring", stiffness: 400, damping: 18 }}
-                className="ml-auto text-[9px] font-mono text-black/60 font-semibold bg-black/5 px-2 py-0.5 rounded-full"
-              >
-                94% match
-              </motion.span>
-            </div>
-            <div className="text-[12px] text-black font-medium leading-snug font-body">
-              Based on your file, full-time staff receive 24 days of annual leave (page 3).
-            </div>
-            {/* Principle 5: Follow-through settlement */}
-            <motion.div
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 1.05, duration: 0.3 }}
-              className="mt-3 text-[10px] text-black/60 flex items-center gap-2 font-mono"
-            >
-              <span className="bg-primary text-primary-foreground px-2 py-0.5 rounded-full font-medium shadow-sm">
-                handbook.pdf
+        {/* Right: Interactive Live Product Preview */}
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.18, duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+          className="lg:col-span-6 w-full"
+        >
+          <div className="rounded-card border border-graphite bg-card shadow-card overflow-hidden">
+            {/* Preview Top Bar + Sample Switcher */}
+            <div className="px-4 py-3 border-b border-graphite bg-slate/70 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {HERO_DEMOS.map((item, idx) => {
+                  const Icon = item.icon;
+                  const active = idx === activeIdx;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveIdx(idx)}
+                      className={`relative px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        active ? "text-primary-foreground" : "text-muted hover:text-fg"
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="hero-demo-pill"
+                          transition={{ type: "spring", stiffness: 380, damping: 28 }}
+                          className="absolute inset-0 rounded-full bg-primary"
+                        />
+                      )}
+                      <Icon className="w-3.5 h-3.5 relative z-10" />
+                      <span className="relative z-10">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-[11px] font-mono text-primary font-medium tabular-nums">
+                {demo.score}
               </span>
-              <span>Page 3</span>
-            </motion.div>
-          </motion.div>
-        </div>
+            </div>
+
+            {/* Animated Conversation & Citation Card */}
+            <div className="p-5 sm:p-6 min-h-[290px] flex flex-col justify-between">
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={demo.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                  className="space-y-4"
+                >
+                  {/* User Question */}
+                  <div className="flex justify-end">
+                    <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-primary/10 border border-primary/20 px-4 py-2.5 text-sm text-fg font-medium">
+                      {demo.question}
+                    </div>
+                  </div>
+
+                  {/* Grounded Assistant Response */}
+                  <div className="rounded-2xl bg-slate border border-graphite p-4 space-y-3">
+                    <div className="flex items-center justify-between text-xs text-muted">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-fg">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald" />
+                        Verified Answer
+                      </span>
+                      <span className="font-mono text-[11px]">{demo.meta}</span>
+                    </div>
+                    <p className="text-sm text-fg leading-relaxed">
+                      {demo.answer}
+                    </p>
+                    <div className="pt-2.5 border-t border-graphite flex items-start gap-2 text-xs text-muted">
+                      <Quote className="w-3.5 h-3.5 text-primary shrink-0 mt-0.5" />
+                      <span className="font-mono text-[11px] leading-relaxed">
+                        {demo.excerpt}
+                      </span>
+                    </div>
+                  </div>
+                </motion.div>
+              </AnimatePresence>
+
+              {/* Source Pill Footer */}
+              <div className="mt-4 pt-3 border-t border-graphite flex items-center justify-between text-xs text-muted">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-soft text-primary font-mono text-[11px] font-medium">
+                  <DemoIcon className="w-3 h-3" />
+                  {demo.source}
+                </span>
+                <span className="font-mono text-[11px]">Zero unverified claims</span>
+              </div>
+            </div>
+          </div>
+        </motion.div>
       </div>
 
-      {/* Subtle Scroll Down Indicator — Principle 14: Bigger hit area */}
-      <div
-        className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 hidden md:flex flex-col items-center gap-1 opacity-40 hover:opacity-100 transition-opacity p-2 -m-2 cursor-pointer"
+      {/* Scroll Down Indicator */}
+      <button
+        type="button"
         onClick={scrollToHowItWorks}
+        className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 hidden md:flex flex-col items-center gap-1 text-muted hover:text-fg transition-colors p-2 cursor-pointer"
       >
-        <span className="text-[10px] font-mono text-fg tracking-widest uppercase">Scroll</span>
-        <ChevronDown className="w-3.5 h-3.5 text-fg animate-bounce" strokeWidth={1.5} />
-      </div>
+        <span className="text-[11px] font-mono">Scroll</span>
+        <ChevronDown className="w-4 h-4 animate-bounce" strokeWidth={1.5} />
+      </button>
     </section>
   );
 }

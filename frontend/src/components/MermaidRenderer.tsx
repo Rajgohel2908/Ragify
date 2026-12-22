@@ -80,23 +80,23 @@ export default function MermaidRenderer({
           themeVariables: isDark
             ? {
                 darkMode: true,
-                background: "#090909",
-                primaryColor: "#141414",
-                primaryTextColor: "#F5F5F5",
-                primaryBorderColor: "#A83E5D",
-                lineColor: "#A3A3A3",
-                secondaryColor: "#1B1719",
-                tertiaryColor: "#292326",
+                background: "#131313",
+                primaryColor: "#171717",
+                primaryTextColor: "#e2e8f0",
+                primaryBorderColor: "#008ff5",
+                lineColor: "#a2a2a2",
+                secondaryColor: "#1c1c1c",
+                tertiaryColor: "#242424",
               }
             : {
                 darkMode: false,
-                background: "#FFFFFF",
-                primaryColor: "#F5E8ED",
-                primaryTextColor: "#21191C",
-                primaryBorderColor: "#8F2948",
-                lineColor: "#71666B",
-                secondaryColor: "#F3ECEF",
-                tertiaryColor: "#F8F6F6",
+                background: "#fcfcfc",
+                primaryColor: "#e0f2fe",
+                primaryTextColor: "#171717",
+                primaryBorderColor: "#0095ff",
+                lineColor: "#525252",
+                secondaryColor: "#f6f6f6",
+                tertiaryColor: "#ededed",
               },
         });
 

@@ -45,8 +45,8 @@ export default function SocialProof() {
         className="marquee-container relative w-full bg-obsidian border-y border-fg/[0.08] py-8 overflow-hidden group select-none"
       >
         <div className="max-w-7xl mx-auto px-6 mb-4 text-center">
-          <p className="text-[11px] font-mono uppercase tracking-[0.25em] text-fg/35">
-            Upload &bull; Organize &bull; Share With Your Customers &amp; Team
+          <p className="text-xs font-mono text-muted">
+            Upload, organize, and share with your customers and team
           </p>
         </div>
 

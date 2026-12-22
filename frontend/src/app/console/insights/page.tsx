@@ -94,27 +94,27 @@ export default function InsightsPage() {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-1">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-muted flex items-center gap-1.5">
+        <div className="p-5 rounded-card bg-carbon border border-graphite space-y-1">
+          <span className="text-xs font-medium text-muted flex items-center gap-1.5">
             <MessageSquare className="w-3.5 h-3.5 text-primary" /> Total Questions
           </span>
-          <div className="text-2xl font-heading font-bold text-fg">{stats.total_queries}</div>
+          <div className="text-2xl font-heading font-semibold text-fg tabular-nums">{stats.total_queries}</div>
           <span className="text-[11px] text-subtle">{stats.thread_count} saved chat threads</span>
         </div>
 
-        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-1">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-muted flex items-center gap-1.5">
+        <div className="p-5 rounded-card bg-carbon border border-graphite space-y-1">
+          <span className="text-xs font-medium text-muted flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-emerald" /> Answer Rate
           </span>
-          <div className="text-2xl font-heading font-bold text-emerald">{stats.answer_rate}%</div>
+          <div className="text-2xl font-heading font-semibold text-emerald tabular-nums">{stats.answer_rate}%</div>
           <span className="text-[11px] text-subtle">Grounded with citations</span>
         </div>
 
-        <div className="p-5 rounded-2xl bg-carbon border border-graphite space-y-1">
-          <span className="text-[11px] font-mono uppercase tracking-wider text-muted flex items-center gap-1.5">
+        <div className="p-5 rounded-card bg-carbon border border-graphite space-y-1">
+          <span className="text-xs font-medium text-muted flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-primary" /> Answered
           </span>
-          <div className="text-2xl font-heading font-bold text-fg">{stats.answered_count}</div>
+          <div className="text-2xl font-heading font-semibold text-fg tabular-nums">{stats.answered_count}</div>
           <span className="text-[11px] text-subtle">Passed evidence gate</span>
         </div>
 

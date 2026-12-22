@@ -2,8 +2,8 @@ export type ThemePreference = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "ragify-theme";
-/** Ragify is dark-first: users who never chose a theme keep the dark UI. */
-export const DEFAULT_THEME_PREFERENCE: ThemePreference = "dark";
+/** Default to the user's OS/system theme preference. */
+export const DEFAULT_THEME_PREFERENCE: ThemePreference = "system";
 
 const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
 

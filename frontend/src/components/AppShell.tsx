@@ -22,9 +22,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // Unknown paths (404), landing (/), auth pages, docs, and hosted chats render full-screen standalone.
   const isConsoleRoute = Boolean(
     pathname &&
-      CONSOLE_PREFIXES.some(
-        (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-      )
+    CONSOLE_PREFIXES.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+    )
   );
 
   if (!isConsoleRoute) {

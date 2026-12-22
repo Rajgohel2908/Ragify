@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { Layers, Bot, Key, FileText, ArrowRight, Plus, Upload, FolderPlus, Sparkles } from "lucide-react";
+import { Layers, Bot, Key, FileText, ArrowRight, Upload, FolderPlus, ArrowUpRight } from "lucide-react";
 import { authFetch } from "@/lib/auth";
 
 export default function ConsoleDashboard() {
@@ -91,14 +91,14 @@ export default function ConsoleDashboard() {
         <div className="flex items-center gap-2.5">
           <Link
             href="/sources"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate border border-graphite rounded-xl text-xs font-medium text-fg hover:border-primary/40 transition-colors"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 bg-slate border border-graphite rounded-lg text-xs font-medium text-fg hover:border-primary/40 transition-colors"
           >
             <Upload className="w-3.5 h-3.5 text-primary" />
             Upload File
           </Link>
           <Link
             href="/console/assistants"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-primary-foreground font-semibold rounded-xl text-xs hover:bg-primary-hover transition-colors"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 bg-primary text-primary-foreground font-semibold rounded-lg text-xs hover:bg-primary-hover transition-colors"
           >
             <Bot className="w-3.5 h-3.5" />
             Build Assistant
@@ -113,7 +113,7 @@ export default function ConsoleDashboard() {
           return (
             <div
               key={c.title}
-              className="p-5 rounded-2xl bg-carbon border border-graphite flex flex-col justify-between hover:border-graphite/80 transition-all shadow-card"
+              className="p-5 rounded-card bg-carbon border border-graphite flex flex-col justify-between hover:border-primary/30 transition-colors shadow-card"
             >
               <div>
                 <div className="flex items-center justify-between mb-3">
@@ -122,7 +122,7 @@ export default function ConsoleDashboard() {
                     <Icon className="w-4 h-4" />
                   </div>
                 </div>
-                <div className="text-3xl font-heading font-bold text-fg mb-2">
+                <div className="text-3xl font-heading font-semibold text-fg tabular-nums mb-2">
                   {c.count}
                 </div>
                 <p className="text-[11px] text-subtle leading-relaxed">
@@ -145,10 +145,10 @@ export default function ConsoleDashboard() {
       </div>
 
       {/* Getting Started Guide */}
-      <div className="p-6 rounded-2xl bg-carbon border border-graphite space-y-4">
+      <div className="p-6 rounded-card bg-carbon border border-graphite space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-heading font-semibold text-fg tracking-tight flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-primary" />
+            <ArrowUpRight className="w-4 h-4 text-primary" />
             Getting Started in 3 Simple Steps
           </h2>
           <span className="text-[11px] text-subtle">No coding required</span>

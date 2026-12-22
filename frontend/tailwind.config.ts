@@ -79,19 +79,20 @@ const config: Config = {
         muted: token("secondary-foreground"),
         subtle: token("muted-foreground"),
         faint: token("faint-foreground"),
-        // Brand — Wine Burgundy
+        // Brand — Classic Blue
         primary: {
           DEFAULT: token("primary"),
           hover: token("primary-hover"),
           soft: token("primary-soft"),
           foreground: token("primary-foreground"),
         },
+        highlight: token("highlight"),
         chart: {
-          1: "#541B30",
-          2: "#8F2948",
-          3: "#A83E5D",
-          4: "#C05272",
-          5: "#D98BA1",
+          1: "#3b82f6",
+          2: "#008ff5",
+          3: "#72e3ad",
+          4: "#f59e0b",
+          5: "#8b5cf6",
         },
         // Semantic status
         emerald: token("success"),
@@ -100,24 +101,22 @@ const config: Config = {
         ...statusColors,
       },
       textColor: {
-        // `text-primary` uses the readable accent shade (Dusty Rose on dark,
-        // Burgundy on light) so small text and icons keep AA contrast.
         primary: {
           DEFAULT: token("primary-text"),
         },
       },
       fontFamily: {
-        heading: ["var(--font-sora)", "sans-serif"],
-        body: ["var(--font-inter)", "sans-serif"],
+        heading: ["var(--font-sora)", "system-ui", "sans-serif"],
+        body: ["var(--font-inter)", "system-ui", "sans-serif"],
         mono: ["var(--font-mono)", "monospace"],
         "locus-l": ["var(--font-locus-l)", "Niconne", "cursive"],
         "locus-serif": ["var(--font-locus-serif)", "Instrument Serif", "Georgia", "serif"],
-        "locus-sans": ["var(--font-locus-sans)", "Satoshi", "sans-serif"],
+        "locus-sans": ["var(--font-locus-sans)", "Satoshi", "system-ui", "sans-serif"],
       },
       borderRadius: {
         DEFAULT: "10px",
-        card: "12px",
-        chip: "8px",
+        card: "16px",
+        chip: "9999px",
       },
       boxShadow: {
         subtle: "var(--shadow-subtle)",

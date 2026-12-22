@@ -89,8 +89,8 @@ export default function Footer() {
           <p className="text-[11px] text-fg/30 font-mono text-center sm:text-left">
             &copy; 2026 Ragify &bull; Place where knowledge lives.
           </p>
-          <div className="flex items-center gap-2 text-[11px] font-mono text-fg/40">
-            <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+          <div className="flex items-center gap-2 text-[11px] font-mono text-muted">
+            <span className="w-1.5 h-1.5 rounded-full bg-primary" />
             <span>Powered by Google Gemini</span>
           </div>
         </div>

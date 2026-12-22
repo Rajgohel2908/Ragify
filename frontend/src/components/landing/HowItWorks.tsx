@@ -18,7 +18,7 @@ function IngestionProgress() {
     <div className="mt-4 space-y-2">
       <div className="flex items-center justify-between text-[11px] font-mono text-fg/50">
         <span className="flex items-center gap-1.5 text-primary">
-          <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+          <span className="w-1.5 h-1.5 rounded-full bg-primary" />
           Content Extraction
         </span>
         <span>100% Processed</span>
@@ -170,18 +170,16 @@ function StepNode({
         animate={
           active
             ? {
-                scale: 1.05,
+                scale: 1.04,
                 backgroundColor: "var(--color-primary)",
                 color: "#FFFFFF",
                 borderColor: "var(--color-primary)",
-                boxShadow: "0 0 20px rgb(var(--primary) / 0.5)",
               }
             : {
-                scale: 0.92,
+                scale: 0.94,
                 backgroundColor: "rgb(var(--foreground) / 0.06)",
                 color: "rgb(var(--foreground) / 0.4)",
                 borderColor: "rgb(var(--foreground) / 0.1)",
-                boxShadow: "none",
               }
         }
         transition={{ type: "spring", stiffness: 450, damping: 16 }}
@@ -233,19 +231,15 @@ function StepCard({
 
   return (
     <motion.div
-      className={`group relative bg-carbon/95 border rounded-2xl p-6 md:p-7 max-w-md w-full transition-all duration-300 shadow-[0_12px_40px_rgb(var(--shadow-color)/calc(0.6*var(--shadow-strength)))] before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-fg/20 before:to-transparent ${
-        active
-          ? "border-primary/40 shadow-[0_0_30px_rgb(var(--primary)/0.1)]"
-          : "border-fg/10 opacity-60"
+      className={`group relative bg-card border rounded-card p-6 md:p-7 max-w-md w-full transition-colors duration-200 shadow-card ${
+        active ? "border-primary/40" : "border-graphite opacity-70"
       }`}
       whileHover={{
-        y: -5,
-        scale: 1.01,
+        y: -4,
         borderColor: "rgb(var(--primary)/0.5)",
         opacity: 1,
       }}
-      whileTap={{ scale: 0.98 }} // Squash & Stretch
-      transition={{ type: "spring", stiffness: 350, damping: 22 }}
+      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
     >
       {/* Icon + Step Title + Number */}
       <div className="flex items-center justify-between mb-3">
@@ -369,9 +363,9 @@ export default function HowItWorks() {
           viewport={{ once: true, margin: "-80px" }}
           transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
         >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-fg/[0.05] border border-fg/10 text-fg/70 text-xs font-mono mb-4">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate border border-graphite text-muted text-xs font-mono mb-4">
             <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-            STEP-BY-STEP PIPELINE
+            Step-by-step pipeline
           </div>
           <h2 className="text-3xl md:text-4xl font-heading font-bold text-fg tracking-tight">
             How Ragify indexes knowledge
@@ -388,12 +382,11 @@ export default function HowItWorks() {
             {/* Background track */}
             <div className="absolute inset-0 bg-fg/10 rounded-full" />
 
-            {/* Active burgundy line with glow */}
+            {/* Active timeline line */}
             <motion.div
               className="absolute top-0 left-0 w-full rounded-full bg-primary"
               style={{
                 height: lineHeight,
-                boxShadow: "0 0 12px rgb(var(--primary))",
               }}
             />
           </div>

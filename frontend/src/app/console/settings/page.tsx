@@ -627,7 +627,7 @@ export default function SettingsPage() {
       </div>
 
       {/* Horizontal Tab Bar */}
-      <div className="flex flex-wrap gap-1.5 border-b border-graphite pb-3">
+      <div className="flex overflow-x-auto gap-1.5 border-b border-graphite pb-3">
         {tabs.map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -636,9 +636,9 @@ export default function SettingsPage() {
               key={t.id}
               type="button"
               onClick={() => setActiveTab(t.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+              className={`shrink-0 inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 active
-                  ? "bg-primary/15 text-primary border border-primary/40"
+                  ? "bg-primary/15 text-primary border border-primary/40 font-semibold"
                   : "bg-carbon text-muted border border-graphite hover:text-fg"
               }`}
             >

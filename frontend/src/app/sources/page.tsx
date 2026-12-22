@@ -450,7 +450,7 @@ export default function SourcesPage() {
                     e.stopPropagation();
                     if (!uploading) docInputRef.current?.click();
                   }}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-all shadow-[0_0_15px_rgb(var(--primary)/0.2)] active:scale-95 cursor-pointer"
+                  className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-primary text-primary-foreground font-semibold text-xs hover:bg-primary-hover transition-colors cursor-pointer"
                 >
                   <FileText className="w-4 h-4" />
                   Choose Documents (PDF / Word / TXT)
@@ -462,7 +462,7 @@ export default function SourcesPage() {
                     e.stopPropagation();
                     if (!uploading) imgInputRef.current?.click();
                   }}
-                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-elevated hover:bg-steel border border-steel text-fg font-medium text-xs transition-all active:scale-95 cursor-pointer"
+                  className="inline-flex items-center gap-2 h-9 px-3 rounded-lg bg-elevated hover:bg-steel border border-graphite text-fg font-medium text-xs transition-colors cursor-pointer"
                 >
                   <ImageIcon className="w-3.5 h-3.5 text-muted" />
                   Choose Images / Photos
@@ -505,7 +505,7 @@ export default function SourcesPage() {
               />
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex items-end gap-3">
               <div className="flex-1">
                 <label className="block text-xs font-medium text-muted mb-1">
                   Max Pages (Cap: 50)
@@ -516,19 +516,17 @@ export default function SourcesPage() {
                   max="50"
                   value={maxPages}
                   onChange={(e) => setMaxPages(Math.min(50, Math.max(1, parseInt(e.target.value) || 1)))}
-                  className="w-full px-3 py-2 rounded-lg bg-obsidian border border-graphite text-sm text-fg focus:border-primary focus:outline-none font-mono"
+                  className="w-full h-10 px-3 rounded-lg bg-input border border-graphite text-sm text-fg focus:border-primary focus:outline-none font-mono tabular-nums"
                 />
               </div>
 
-              <div className="pt-5">
-                <button
-                  type="submit"
-                  disabled={ingesting || !urlInput.trim()}
-                  className="px-5 py-2 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground font-semibold text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer shadow-[0_0_12px_rgb(var(--primary)/0.15)]"
-                >
-                  {ingesting ? "Crawling..." : "Start Ingest"}
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={ingesting || !urlInput.trim()}
+                className="h-10 px-5 rounded-lg bg-primary hover:bg-primary-hover text-primary-foreground font-semibold text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer shrink-0"
+              >
+                {ingesting ? "Crawling..." : "Start Ingest"}
+              </button>
             </div>
           </form>
         </div>
@@ -544,12 +542,13 @@ export default function SourcesPage() {
             </h3>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             {sources.filter((s) => !s.is_indexed).length > 0 && (
               <button
+                type="button"
                 onClick={handleIndexUnindexed}
                 disabled={batchIndexing}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:brightness-110 active:brightness-95 text-primary-foreground text-xs font-bold transition-all shadow-[0_0_12px_rgb(var(--primary)/0.2)] disabled:opacity-50 disabled:cursor-wait cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary hover:bg-primary-hover text-primary-foreground text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-wait cursor-pointer"
               >
                 {batchIndexing ? (
                   <>
@@ -568,8 +567,9 @@ export default function SourcesPage() {
             )}
 
             <button
+              type="button"
               onClick={loadSources}
-              className="text-xs text-muted hover:text-fg font-mono px-2 py-1 rounded hover:bg-slate transition-colors"
+              className="h-8 px-3 text-xs text-muted hover:text-fg font-medium rounded-lg border border-graphite bg-slate hover:border-steel transition-colors cursor-pointer"
             >
               Refresh
             </button>
@@ -597,7 +597,7 @@ export default function SourcesPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="bg-slate border-b border-graphite text-xs text-muted font-mono uppercase tracking-wider">
+              <thead className="bg-slate border-b border-graphite text-xs text-muted font-medium">
                 <tr>
                   <th className="py-3 px-6">Source Name</th>
                   <th className="py-3 px-6">Type</th>

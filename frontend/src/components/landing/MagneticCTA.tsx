@@ -86,11 +86,8 @@ export default function MagneticCTA() {
   }, []);
 
   return (
-    <section id="get-started" className="relative w-full py-32 overflow-hidden bg-obsidian">
+    <section id="get-started" className="relative w-full py-28 overflow-hidden border-t border-graphite">
       <DotGrid />
-
-      {/* Atmospheric Focus Glow */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[350px] bg-[radial-gradient(circle_at_center,rgb(var(--primary)/0.12)_0%,transparent_65%)] blur-3xl pointer-events-none" />
 
       <div className="relative z-10 flex flex-col items-center text-center px-6">
         <motion.h2
@@ -140,7 +137,7 @@ export default function MagneticCTA() {
               stiffness: 350,
               damping: 18,
             }}
-            className="group relative bg-primary text-primary-foreground px-9 py-4.5 rounded-full text-base md:text-lg font-semibold font-body cursor-pointer select-none shadow-[0_0_35px_rgb(var(--primary)/0.4)] hover:brightness-105 active:brightness-95 transition-all flex items-center gap-2.5 overflow-hidden"
+            className="group relative bg-primary hover:bg-primary-hover text-primary-foreground px-8 py-4 rounded-full text-base font-semibold font-body cursor-pointer select-none shadow-card transition-colors flex items-center gap-2.5 overflow-hidden"
           >
             <span>Start Building — Free</span>
             {/* Principle 2: Anticipation arrow recoil & jump */}

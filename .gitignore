@@ -80,3 +80,6 @@ backend/uploads/
 sift-hallucination-fix-prompt.md
 local_data/
 .pytest-tmp/
+.agents/
+.claude/
+.skill-lock.json

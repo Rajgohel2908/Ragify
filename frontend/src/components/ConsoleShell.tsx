@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import RagifyLogo from "@/components/RagifyLogo";
@@ -42,6 +42,27 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [devToolsOpen, setDevToolsOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setUserMenuOpen(false);
+        setIsMobileMenuOpen(false);
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onMouseDown);
+    };
+  }, []);
 
   useEffect(() => {
     if (
@@ -196,10 +217,10 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
 
         {/* Primary Nav */}
         <div className="space-y-1 pt-1">
-          <div className="px-3 mb-1 text-[10px] font-mono font-medium text-subtle uppercase tracking-wider">
+          <div className="px-3 mb-1.5 text-[11px] font-medium text-subtle">
             Workspace
           </div>
-          <nav className="space-y-0.5">
+          <nav className="space-y-1">
             {primaryNavItems.map((item) => {
               const Icon = item.icon;
               const active =
@@ -209,11 +230,10 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-                    active
-                      ? "bg-primary/10 text-primary border border-primary/20 font-semibold"
-                      : "text-muted hover:text-fg hover:bg-slate"
-                  }`}
+                  className={`h-9 flex items-center gap-2.5 px-3 rounded-lg text-xs font-medium transition-colors ${active
+                    ? "bg-primary/10 text-primary border border-primary/20 font-semibold"
+                    : "text-muted hover:text-fg hover:bg-slate"
+                    }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
                   <span className="truncate">{item.label}</span>
@@ -225,12 +245,13 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
           {/* Collapsible Developer Tools */}
           <div className="pt-3 mt-3 border-t border-graphite">
             <button
+              type="button"
               onClick={() => setDevToolsOpen(!devToolsOpen)}
-              className="w-full flex items-center justify-between px-3 py-1.5 text-[10px] font-mono font-medium text-subtle hover:text-muted uppercase tracking-wider transition-colors rounded-lg hover:bg-slate"
+              className="w-full h-8 flex items-center justify-between px-3 text-[11px] font-medium text-subtle hover:text-muted transition-colors rounded-lg hover:bg-slate cursor-pointer"
             >
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-center gap-2">
                 <Code2 className="w-3.5 h-3.5 text-muted" />
-                Developer Tools
+                Developer tools
               </span>
               {devToolsOpen ? (
                 <ChevronDown className="w-3.5 h-3.5 text-subtle" />
@@ -239,7 +260,7 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
               )}
             </button>
             {devToolsOpen && (
-              <nav className="space-y-0.5 mt-1.5 pl-1">
+              <nav className="space-y-1 mt-1.5 pl-1">
                 {devNavItems.map((item) => {
                   const Icon = item.icon;
                   const active =
@@ -250,11 +271,10 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
                     <Link
                       key={item.href}
                       href={item.href}
-                      className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-                        active
-                          ? "bg-primary/10 text-primary border border-primary/20 font-semibold"
-                          : "text-muted hover:text-fg hover:bg-slate"
-                      }`}
+                      className={`h-9 flex items-center gap-2.5 px-3 rounded-lg text-xs font-medium transition-colors ${active
+                        ? "bg-primary/10 text-primary border border-primary/20 font-semibold"
+                        : "text-muted hover:text-fg hover:bg-slate"
+                        }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
                       <span className="truncate">{item.label}</span>
@@ -268,19 +288,20 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
       </div>
 
       {/* User Profile Card */}
-      <div className="p-4 border-t border-graphite shrink-0">
+      <div className="p-4 border-t border-graphite shrink-0" ref={userMenuRef}>
         <div className="relative">
           <button
             type="button"
+            aria-expanded={userMenuOpen}
             onClick={() => setUserMenuOpen(!userMenuOpen)}
-            className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-slate transition-colors text-left"
+            className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-slate transition-colors text-left cursor-pointer"
           >
             <div className="truncate">
               <div className="text-xs font-semibold text-fg truncate">
                 {authData?.user?.display_name || authData?.user?.email}
               </div>
               <div className="text-[10px] text-muted truncate flex items-center gap-1.5">
-                <span className="capitalize font-mono text-primary/80">{authData?.role}</span>
+                <span className="capitalize font-mono text-primary">{authData?.role}</span>
                 <span>•</span>
                 <span className="text-subtle truncate">{authData?.user?.email}</span>
               </div>
@@ -291,23 +312,25 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
           {userMenuOpen && (
             <div className="absolute left-0 right-0 bottom-full mb-1.5 bg-carbon border border-graphite rounded-xl shadow-card z-50 py-1 text-xs">
               <div className="px-3 pt-1.5 pb-2 mb-1 border-b border-graphite">
-                <div className="mb-1.5 text-[10px] font-mono font-medium text-subtle uppercase tracking-wider">
+                <div className="mb-1.5 text-[11px] font-medium text-subtle">
                   Theme
                 </div>
                 <ThemeSwitcher />
               </div>
               <button
+                type="button"
                 onClick={handleLogout}
-                className="w-full px-3 py-2 text-left text-fg hover:bg-slate flex items-center gap-2 text-xs"
+                className="w-full h-9 px-3 text-left text-fg hover:bg-slate flex items-center gap-2 text-xs cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5 text-subtle" />
                 <span>Sign Out</span>
               </button>
               <button
+                type="button"
                 onClick={handleLogoutAll}
-                className="w-full px-3 py-2 text-left text-red-400 hover:bg-slate flex items-center gap-2 text-xs"
+                className="w-full h-9 px-3 text-left text-crimson hover:bg-slate flex items-center gap-2 text-xs cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5 text-red-400" />
+                <LogOut className="w-3.5 h-3.5 text-crimson" />
                 <span>Sign Out Other Sessions</span>
               </button>
             </div>
@@ -333,16 +356,23 @@ export default function ConsoleShell({ children }: { children: React.ReactNode }
       )}
 
       {/* Mobile Top Header */}
-      <div className="md:hidden flex items-center justify-between px-4 py-3 bg-carbon border-b border-graphite shrink-0">
+      <div className="md:hidden flex items-center justify-between px-4 py-2.5 bg-carbon border-b border-graphite shrink-0">
         <Link href="/" className="flex items-center">
           <RagifyLogo size="sm" iconSize={26} />
         </Link>
-        <button
-          onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-          className="p-2 rounded-xl text-fg/70 hover:text-fg hover:bg-fg/10"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="w-24">
+            <ThemeSwitcher />
+          </div>
+          <button
+            type="button"
+            aria-label="Open navigation menu"
+            onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+            className="p-2 rounded-lg text-muted hover:text-fg hover:bg-slate cursor-pointer"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-1 overflow-hidden relative">

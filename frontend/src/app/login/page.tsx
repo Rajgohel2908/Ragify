@@ -104,7 +104,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-obsidian text-fg flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+    <div className="min-h-screen text-fg flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
         <Link href="/" className="inline-flex items-center group mb-4">
           <RagifyLogo size="lg" iconSize={38} />
@@ -118,10 +118,10 @@ export default function LoginPage() {
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
-        <div className="bg-carbon py-8 px-6 border border-graphite rounded-2xl shadow-card sm:px-10">
+        <div className="bg-carbon py-8 px-6 border border-graphite rounded-card shadow-card sm:px-10">
           {error && (
-            <div className="mb-6 p-3 rounded-lg bg-red-950/40 border border-red-800/50 flex items-start gap-2.5 text-xs text-red-300">
-              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <div className="mb-6 p-3 rounded-lg bg-crimson/10 border border-crimson/30 flex items-start gap-2.5 text-xs text-crimson">
+              <AlertCircle className="w-4 h-4 text-crimson shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
@@ -137,7 +137,7 @@ export default function LoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
+                className="w-full h-10 px-3.5 bg-input border border-graphite rounded-lg text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
               />
             </div>
 
@@ -160,12 +160,13 @@ export default function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
-                  className="w-full px-3.5 py-2.5 bg-input border border-graphite rounded-xl text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors pr-10"
+                  className="w-full h-10 px-3.5 bg-input border border-graphite rounded-lg text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors pr-10"
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-subtle hover:text-fg transition-colors"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-subtle hover:text-fg transition-colors cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -183,7 +184,7 @@ export default function LoginPage() {
                   value={totpCode}
                   onChange={(e) => setTotpCode(e.target.value.trim())}
                   placeholder="6-digit code or recovery key"
-                  className="w-full px-3.5 py-2.5 bg-input border border-primary/50 rounded-xl text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
+                  className="w-full h-10 px-3.5 bg-input border border-primary/50 rounded-lg text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
                 />
               </div>
             )}
@@ -191,7 +192,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 px-4 bg-primary text-primary-foreground font-semibold rounded-xl text-sm hover:bg-primary-hover transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full h-10 px-4 bg-primary text-primary-foreground font-semibold rounded-lg text-sm hover:bg-primary-hover transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
               {needsMfa ? "Verify & Continue" : "Sign In"}

@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import { RagifyMark } from "@/components/RagifyLogo";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Menu, X } from "lucide-react";
 
 const navLinks = [
   { label: "How it Works", href: "#how-it-works" },
@@ -16,6 +16,7 @@ const navLinks = [
 
 export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 32);
@@ -24,6 +25,7 @@ export default function Navbar() {
   }, []);
 
   const handleClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    setMobileOpen(false);
     if (href.startsWith("#")) {
       e.preventDefault();
       const id = href.replace("#", "");
@@ -37,98 +39,125 @@ export default function Navbar() {
 
   return (
     <motion.header
-      className="fixed top-0 left-0 right-0 z-50 flex justify-center px-4 pt-4 pointer-events-none"
-      initial={{ y: -60, opacity: 0 }}
+      className="fixed top-0 left-0 right-0 z-50 flex flex-col items-center px-4 pt-4 pointer-events-none"
+      initial={{ y: -40, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
-      /* Principle 6: Slow in & slow out with spring settle */
-      transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
     >
       <nav
         className={[
-          "pointer-events-auto flex items-center justify-between w-full max-w-5xl h-16 pl-6 pr-4 rounded-full border border-fg/10 backdrop-blur-xl transition-all duration-300 shadow-[0_20px_50px_rgb(var(--shadow-color)/calc(0.8*var(--shadow-strength)))]",
-          scrolled ? "bg-obsidian/95 border-fg/15" : "bg-obsidian/80",
+          "pointer-events-auto flex items-center justify-between w-full max-w-5xl h-14 pl-5 pr-3 rounded-full border border-graphite backdrop-blur-xl transition-colors duration-200 shadow-card",
+          scrolled ? "bg-carbon/95" : "bg-carbon/85",
         ].join(" ")}
       >
-        {/* Brand Logo with Principle 1: Squash & Stretch + Principle 2: Anticipation */}
-        <Link href="/" className="flex items-center gap-[10px] shrink-0 group select-none relative py-2">
-          <motion.div
-            className="w-8 h-8"
-            whileHover={{ scale: 1.08, rotate: 4 }}
-            whileTap={{ scaleX: 1.1, scaleY: 0.88 }}
-            transition={{ type: "spring", stiffness: 450, damping: 20 }}
-          >
-            <RagifyMark size={32} />
-          </motion.div>
+        <Link href="/" className="flex items-center gap-2.5 shrink-0 group select-none py-1">
+          <div className="w-7 h-7 transition-transform duration-200 group-hover:scale-105">
+            <RagifyMark size={28} />
+          </div>
           <span className="inline-flex items-baseline leading-none">
             <span
               style={{ fontFamily: 'var(--font-ragify-l, "Niconne", cursive)' }}
-              className="text-[29px] font-normal text-fg -translate-y-[1px]"
+              className="text-[26px] font-normal text-fg -translate-y-[1px]"
             >
               R
             </span>
             <span
               style={{
-                fontFamily: 'var(--font-ragify-sans, "Satoshi", sans-serif)',
-                fontWeight: 300,
+                fontFamily: 'var(--font-ragify-sans, "Plus Jakarta Sans", sans-serif)',
+                fontWeight: 400,
                 letterSpacing: "0.22em",
               }}
-              className="text-[18px] ml-[3px] uppercase text-fg/95 font-light"
+              className="text-[16px] ml-[3px] uppercase text-fg/95"
             >
               AGIFY
             </span>
           </span>
         </Link>
 
-        {/* Nav links + CTA */}
-        <div className="flex items-center gap-6">
-          {/* Principle 14: Bigger Hit Areas & Principle 15: Hick's Law */}
-          <div className="hidden lg:flex items-center gap-2">
-            {navLinks.map((link) => (
-              <a
-                key={link.href}
-                href={link.href}
-                onClick={(e) => handleClick(e, link.href)}
-                /* Hit area expanded with px-3 py-2 -my-2 relative for effortless clicking */
-                className="relative px-3 py-2 text-xs font-mono text-fg/60 hover:text-fg rounded-lg transition-colors duration-150 hover:bg-fg/[0.04] before:absolute before:-inset-1 before:content-['']"
-              >
-                {link.label}
-              </a>
-            ))}
-          </div>
-
-          {/* Action buttons */}
-          <div className="flex items-center gap-2">
-            <div className="hidden sm:block w-[84px]">
-              <ThemeSwitcher />
-            </div>
-            <Link
-              href="/login"
-              className="px-3.5 py-2 text-xs font-medium text-fg/75 hover:text-fg transition-colors"
+        {/* Desktop Links */}
+        <div className="hidden lg:flex items-center gap-1">
+          {navLinks.map((link) => (
+            <a
+              key={link.href}
+              href={link.href}
+              onClick={(e) => handleClick(e, link.href)}
+              className="px-3 py-1.5 text-xs font-medium text-muted hover:text-fg rounded-full transition-colors duration-150 hover:bg-slate"
             >
-              Sign In
-            </Link>
-            <Link href="/signup">
-              <motion.button
-                whileHover={{ scale: 1.03 }}
-                whileTap={{ scaleX: 1.05, scaleY: 0.92 }}
-                transition={{ type: "spring", stiffness: 500, damping: 22 }}
-                className="group relative bg-primary text-primary-foreground text-xs font-semibold px-4 py-2.5 rounded-full font-body hover:brightness-110 active:brightness-95 transition-all shadow-[0_0_20px_rgb(var(--primary)/0.3)] flex items-center gap-1.5 cursor-pointer overflow-hidden"
-              >
-                <span>Get Started</span>
-                {/* Principle 2: Anticipation windup — arrow pulls back slightly then drives forward */}
-                <motion.div
-                  className="flex items-center"
-                  initial={{ x: 0 }}
-                  whileHover={{ x: [0, -2, 3] }}
-                  transition={{ duration: 0.25, ease: "easeInOut" }}
-                >
-                  <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                </motion.div>
-              </motion.button>
-            </Link>
+              {link.label}
+            </a>
+          ))}
+        </div>
+
+        {/* Action buttons */}
+        <div className="flex items-center gap-2">
+          <div className="hidden sm:block w-[88px]">
+            <ThemeSwitcher />
           </div>
+          <Link
+            href="/login"
+            className="hidden sm:inline-flex px-3 py-1.5 text-xs font-medium text-muted hover:text-fg transition-colors"
+          >
+            Sign In
+          </Link>
+          <Link href="/signup">
+            <button
+              type="button"
+              className="group bg-primary text-primary-foreground text-xs font-semibold h-9 px-4 rounded-full hover:bg-primary-hover transition-colors flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>Get Started</span>
+              <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            </button>
+          </Link>
+          <button
+            type="button"
+            aria-label={mobileOpen ? "Close menu" : "Open menu"}
+            aria-expanded={mobileOpen}
+            onClick={() => setMobileOpen((v) => !v)}
+            className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full text-muted hover:text-fg hover:bg-slate transition-colors cursor-pointer"
+          >
+            {mobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
         </div>
       </nav>
+
+      {/* Mobile Dropdown */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.98 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="pointer-events-auto lg:hidden mt-2 w-full max-w-5xl rounded-card border border-graphite bg-carbon/95 backdrop-blur-xl p-4 shadow-card space-y-3"
+          >
+            <div className="flex flex-col gap-1">
+              {navLinks.map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  onClick={(e) => handleClick(e, link.href)}
+                  className="px-3 py-2 text-sm font-medium text-muted hover:text-fg hover:bg-slate rounded-lg transition-colors"
+                >
+                  {link.label}
+                </a>
+              ))}
+              <Link
+                href="/login"
+                onClick={() => setMobileOpen(false)}
+                className="sm:hidden px-3 py-2 text-sm font-medium text-muted hover:text-fg hover:bg-slate rounded-lg transition-colors"
+              >
+                Sign In
+              </Link>
+            </div>
+            <div className="pt-2 border-t border-graphite flex items-center justify-between sm:hidden">
+              <span className="text-xs text-muted">Theme</span>
+              <div className="w-28">
+                <ThemeSwitcher />
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.header>
   );
 }

@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Sora:wght@600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Montserrat:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap');
 @import url('https://api.fontshare.com/v2/css?f[]=satoshi@300,400,500&display=swap');
 @import url('https://fonts.googleapis.com/css2?family=Niconne&display=swap');
 @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&display=swap');
@@ -8,106 +8,110 @@
 @tailwind utilities;
 
 :root {
-  --font-sora: 'Sora', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sora: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-inter: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-ragify-l: 'Niconne', cursive;
   --font-ragify-serif: 'Instrument Serif', Georgia, serif;
-  --font-ragify-sans: 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-ragify-sans: 'Outfit', 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-locus-l: var(--font-ragify-l);
   --font-locus-serif: var(--font-ragify-serif);
   --font-locus-sans: var(--font-ragify-sans);
 }
 
 /*
- * Ragify — Wine Burgundy theme tokens.
+ * Ragify — Classic Blue and Dark theme (21st.dev @eliaszaki).
  * Values are space-separated RGB channels so Tailwind opacity modifiers
  * (e.g. bg-primary/10) work: rgb(var(--primary) / <alpha>).
- * Dark is the default, also used before the theme script runs.
  */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
+  --font-sora: 'Montserrat', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-inter: 'Montserrat', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
-  --background: 9 9 9;               /* #090909 */
-  --sidebar: 16 16 16;               /* #101010 */
-  --card: 20 20 20;                  /* #141414 */
-  --surface: 20 20 20;               /* #141414 — nested chips, inputs, hovers */
-  --surface-elevated: 27 23 25;      /* #1B1719 */
+  --background: 19 19 19;            /* #131313 */
+  --sidebar: 18 18 18;               /* #121212 */
+  --card: 23 23 23;                  /* #171717 */
+  --surface: 28 28 28;               /* #1c1c1c */
+  --surface-elevated: 36 36 36;      /* #242424 */
 
-  --primary: 168 62 93;              /* #A83E5D */
-  --primary-hover: 192 82 114;       /* #C05272 */
-  --primary-soft: 53 25 35;          /* #351923 */
+  --primary: 0 143 245;              /* #008ff5 */
+  --primary-hover: 28 160 255;       /* #1ca0ff */
+  --primary-soft: 12 38 61;          /* #0c263d */
   --primary-foreground: 255 255 255;
-  --primary-text: 217 139 161;       /* #D98BA1 — burgundy accent for text/icons, AA on dark surfaces */
+  --primary-text: 56 171 255;        /* #38abff — AA contrast on dark surfaces */
+  --highlight: 157 126 48;           /* #9d7e30 */
 
-  --border: 41 35 38;                /* #292326 */
-  --border-strong: 58 50 54;         /* #3A3236 */
+  --border: 32 32 32;                /* #202020 */
+  --border-strong: 49 49 49;         /* #313131 */
 
-  --foreground: 245 245 245;         /* #F5F5F5 */
-  --secondary-foreground: 163 163 163; /* #A3A3A3 */
-  --muted-foreground: 115 115 115;   /* #737373 */
-  --faint-foreground: 82 82 82;      /* #525252 — placeholders */
+  --foreground: 226 232 240;         /* #e2e8f0 */
+  --secondary-foreground: 162 162 162; /* #a2a2a2 */
+  --muted-foreground: 137 137 137;   /* #898989 */
+  --faint-foreground: 105 105 105;   /* #696969 */
 
-  --input: 17 17 17;                 /* #111111 */
-  --ring: 192 82 114;                /* #C05272 */
+  --input: 44 44 44;                 /* #2c2c2c */
+  --ring: 0 149 255;                 /* #0095ff */
 
-  /* Semantic status colors (unchanged in dark) */
-  --success: 34 197 94;              /* #22C55E */
+  /* Semantic status colors */
+  --success: 74 222 128;             /* #4ade80 */
   --warning: 245 158 11;             /* #F59E0B */
   --danger: 239 68 68;               /* #EF4444 */
 
-  /* Tint + multiplier for decorative arbitrary shadows (landing) */
   --shadow-color: 0 0 0;
   --shadow-strength: 1;
-  --shadow-subtle: 0 1px 2px 0 rgb(0 0 0 / 0.4);
-  --shadow-card: 0 4px 12px 0 rgb(0 0 0 / 0.5);
+  --shadow-subtle: 0 1px 2px 0 rgb(0 0 0 / 0.35);
+  --shadow-card: 0 4px 12px -1px rgb(0 0 0 / 0.45);
 
-  /* Full color values for inline styles / SVG / JS-driven animation */
-  --color-primary: #A83E5D;
-  --color-primary-text: #D98BA1;
-  --color-foreground: #F5F5F5;
+  --color-primary: #008ff5;
+  --color-primary-text: #38abff;
+  --color-foreground: #e2e8f0;
+  --color-highlight: #9d7e30;
 }
 
 [data-theme="light"] {
   color-scheme: light;
+  --font-sora: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-inter: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
-  --background: 248 246 246;         /* #F8F6F6 */
-  --sidebar: 255 255 255;            /* #FFFFFF */
-  --card: 255 255 255;               /* #FFFFFF */
-  --surface: 247 243 245;            /* #F7F3F5 */
-  --surface-elevated: 243 236 239;   /* #F3ECEF */
+  --background: 252 252 252;         /* #fcfcfc */
+  --sidebar: 252 252 252;            /* #fcfcfc */
+  --card: 252 252 252;               /* #fcfcfc */
+  --surface: 246 246 246;            /* #f6f6f6 */
+  --surface-elevated: 237 237 237;   /* #ededed */
 
-  --primary: 143 41 72;              /* #8F2948 */
-  --primary-hover: 168 62 93;        /* #A83E5D */
-  --primary-soft: 245 232 237;       /* #F5E8ED */
+  --primary: 0 149 255;              /* #0095ff */
+  --primary-hover: 0 124 214;        /* #007cd6 */
+  --primary-soft: 224 242 254;       /* #e0f2fe */
   --primary-foreground: 255 255 255;
-  --primary-text: 143 41 72;         /* #8F2948 */
+  --primary-text: 0 119 204;         /* #0077cc — AA contrast on light surfaces */
+  --highlight: 245 158 11;           /* #f59e0b */
 
-  --border: 232 221 225;             /* #E8DDE1 */
-  --border-strong: 216 203 209;      /* #D8CBD1 */
+  --border: 223 223 223;             /* #dfdfdf */
+  --border-strong: 204 204 204;      /* #cccccc */
 
-  --foreground: 33 25 28;            /* #21191C */
-  --secondary-foreground: 113 102 107; /* #71666B */
-  --muted-foreground: 149 138 143;   /* #958A8F */
-  --faint-foreground: 179 168 173;   /* #B3A8AD */
+  --foreground: 23 23 23;            /* #171717 */
+  --secondary-foreground: 82 82 82;  /* #525252 */
+  --muted-foreground: 112 112 112;   /* #707070 */
+  --faint-foreground: 150 150 150;   /* #969696 */
 
-  --input: 255 255 255;              /* #FFFFFF */
-  --ring: 168 62 93;                 /* #A83E5D */
+  --input: 246 246 246;              /* #f6f6f6 */
+  --ring: 0 149 255;                 /* #0095ff */
 
-  /* Darker status shades so they stay readable on light surfaces */
-  --success: 21 128 61;              /* #15803D */
+  --success: 16 185 129;             /* #10b981 */
   --warning: 180 83 9;               /* #B45309 */
-  --danger: 220 38 38;               /* #DC2626 */
+  --danger: 202 50 20;               /* #ca3214 */
 
-  --shadow-color: 84 27 48;          /* Deep Wine — soft, warm shadows */
-  --shadow-strength: 0.12;
-  --shadow-subtle: 0 1px 2px 0 rgb(33 25 28 / 0.06);
-  --shadow-card: 0 4px 12px 0 rgb(33 25 28 / 0.06);
+  --shadow-color: 0 0 0;
+  --shadow-strength: 0.17;
+  --shadow-subtle: 0 1px 3px 0 rgb(0 0 0 / 0.08);
+  --shadow-card: 0 4px 12px -2px rgb(0 0 0 / 0.1);
 
-  --color-primary: #8F2948;
-  --color-primary-text: #8F2948;
-  --color-foreground: #21191C;
+  --color-primary: #0095ff;
+  --color-primary-text: #0077cc;
+  --color-foreground: #171717;
+  --color-highlight: #f59e0b;
 }
 
 body {
@@ -118,10 +122,25 @@ body {
   min-height: 100vh;
 }
 
-/* Focus ring — Wine Burgundy */
+/* Focus ring */
 *:focus-visible {
   outline: 2px solid rgb(var(--ring));
   outline-offset: 2px;
+}
+
+button:active:not(:disabled),
+[role="button"]:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Custom scrollbars */
@@ -129,13 +148,16 @@ body {
   width: 6px;
   height: 6px;
 }
+
 ::-webkit-scrollbar-track {
   background: rgb(var(--background));
 }
+
 ::-webkit-scrollbar-thumb {
   background: rgb(var(--border));
   border-radius: 3px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
   background: rgb(var(--primary));
 }
