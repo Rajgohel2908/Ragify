@@ -3,11 +3,8 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, AlertCircle, ArrowLeft, CheckCircle2, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
 import RagifyLogo from "@/components/RagifyLogo";
-import ThemeSwitcher from "@/components/ThemeSwitcher";
-import Button from "@/components/ui/Button";
-import Input from "@/components/ui/Input";
 import { getMe, setCsrfToken, formatApiError } from "@/lib/auth";
 
 export default function LoginPage() {
@@ -107,190 +104,134 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-obsidian text-fg flex flex-col">
-      {/* Top Utility Bar */}
-      <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between shrink-0">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-fg transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back to home</span>
-        </Link>
-        <div className="w-24">
-          <ThemeSwitcher />
-        </div>
-      </header>
+    <div className="min-h-screen bg-obsidian text-fg flex items-center justify-center py-10 px-4 sm:px-6 lg:px-8">
+      <div className="w-full max-w-5xl grid lg:grid-cols-12 gap-10 items-center">
+        <div className="lg:col-span-6 w-full max-w-md mx-auto">
+          <div className="mb-6">
+            <Link href="/" className="inline-flex items-center group mb-4">
+              <RagifyLogo size="lg" iconSize={38} />
+            </Link>
+            <h2 className="text-xl font-heading font-semibold text-fg tracking-tight">
+              Sign in to your account
+            </h2>
+            <p className="mt-1 text-xs text-muted">
+              Grounded knowledge retrieval and structured verification
+            </p>
+          </div>
 
-      {/* Main Split Content */}
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 pb-10">
-        <div className="w-full max-w-5xl grid lg:grid-cols-12 gap-10 lg:gap-14 items-center">
-          {/* Left: Form */}
-          <div className="lg:col-span-6 w-full max-w-md mx-auto">
-            <div className="mb-6">
-              <Link href="/" className="inline-flex items-center mb-5">
-                <RagifyLogo size="md" iconSize={32} />
+          <div className="bg-card py-7 px-6 border border-graphite rounded-[14px] sm:px-8">
+          {error && (
+            <div className="mb-6 p-3 rounded-lg bg-crimson/10 border border-crimson/30 flex items-start gap-2.5 text-xs text-crimson">
+              <AlertCircle className="w-4 h-4 text-crimson shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <form className="space-y-5" onSubmit={handleSubmit}>
+            <div>
+              <label className="block text-xs font-medium text-muted mb-1.5">
+                Email
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full h-10 px-3.5 bg-input border border-graphite rounded-[10px] text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-muted">
+                  Password
+                </label>
+                <Link
+                  href="/forgot-password"
+                  className="text-xs text-primary hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className="w-full h-10 px-3.5 bg-input border border-graphite rounded-[10px] text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors pr-10"
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-subtle hover:text-fg transition-colors cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {needsMfa && (
+              <div>
+                <label className="block text-xs font-medium text-primary mb-1.5">
+                  Two-Factor Authentication Code
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.trim())}
+                  placeholder="6-digit code or recovery key"
+                  className="w-full h-10 px-3.5 bg-input border border-primary/50 rounded-lg text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full h-10 px-4 bg-primary text-primary-foreground font-semibold rounded-lg text-sm hover:bg-primary-hover transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              {needsMfa ? "Verify & Continue" : "Sign In"}
+            </button>
+          </form>
+
+          <div className="mt-6 pt-6 border-t border-graphite text-center">
+            <p className="text-xs text-muted">
+              Don&apos;t have an account?{" "}
+              <Link href="/signup" className="text-primary font-medium hover:underline">
+                Create a workspace
               </Link>
-              <h1 className="text-2xl font-heading font-semibold text-fg tracking-tight">
-                Sign in to Ragify
-              </h1>
-              <p className="mt-1.5 text-sm text-muted">
-                Continue to your workspaces, files, and assistants.
+            </p>
+          </div>
+        </div>
+        </div>
+
+        {/* Desktop Evidence Preview Panel */}
+        <div className="hidden lg:block lg:col-span-6">
+          <div className="rounded-[14px] border border-graphite bg-card p-6 space-y-4">
+            <p className="text-xs font-mono text-primary">Evidence Trace</p>
+            <p className="text-sm text-subtle">How many days of annual leave do full-time staff receive?</p>
+            <p className="text-sm text-fg">
+              Full-time staff receive 24 days of paid annual leave per calendar year.
+              <sup className="ml-1 rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[11px] text-primary">1</sup>
+            </p>
+            <div className="ml-5 h-6 w-px bg-primary" />
+            <div className="rounded-[10px] border border-graphite bg-slate p-4 text-xs text-muted space-y-1.5">
+              <div className="font-mono text-subtle">handbook.pdf, page 3</div>
+              <p>
+                Full-time employees are entitled to{" "}
+                <mark className="rounded bg-primary/20 px-1 text-fg">24 days of paid annual leave</mark>{" "}
+                each year.
               </p>
             </div>
-
-            <div className="bg-card p-6 sm:p-8 border border-graphite rounded-[14px]">
-              {error && (
-                <div
-                  role="alert"
-                  aria-live="polite"
-                  className="mb-5 p-3 rounded-[10px] bg-crimson/10 border border-crimson/30 flex items-start gap-2.5 text-xs text-crimson"
-                >
-                  <AlertCircle className="w-4 h-4 text-crimson shrink-0 mt-0.5" />
-                  <span>{error}</span>
-                </div>
-              )}
-
-              <form className="space-y-4" onSubmit={handleSubmit}>
-                <div>
-                  <label htmlFor="login-email" className="block text-[13px] font-medium text-fg mb-1.5">
-                    Email
-                  </label>
-                  <Input
-                    id="login-email"
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="login-password" className="block text-[13px] font-medium text-fg">
-                      Password
-                    </label>
-                    <Link
-                      href="/forgot-password"
-                      className="text-xs font-medium text-primary hover:underline"
-                    >
-                      Forgot password?
-                    </Link>
-                  </div>
-                  <div className="relative">
-                    <Input
-                      id="login-password"
-                      type={showPassword ? "text" : "password"}
-                      required
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      className="pr-10"
-                    />
-                    <button
-                      type="button"
-                      aria-label={showPassword ? "Hide password" : "Show password"}
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 inline-flex items-center justify-center rounded-[8px] text-subtle hover:text-fg hover:bg-slate transition-colors cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                {needsMfa && (
-                  <div className="p-3.5 rounded-[10px] bg-slate border border-primary/40 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="login-totp" className="text-xs font-medium text-primary flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        Two-Factor Authentication Code
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNeedsMfa(false);
-                          setTotpCode("");
-                        }}
-                        className="text-[11px] text-muted hover:text-fg cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                    <Input
-                      id="login-totp"
-                      type="text"
-                      required
-                      autoFocus
-                      autoComplete="one-time-code"
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value.trim())}
-                      placeholder="6-digit code or recovery key"
-                    />
-                  </div>
-                )}
-
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  loading={loading}
-                  className="w-full mt-2"
-                >
-                  {needsMfa ? "Verify & Sign in" : "Sign in"}
-                </Button>
-              </form>
-
-              <div className="mt-6 pt-5 border-t border-graphite text-center">
-                <p className="text-xs text-muted">
-                  New to Ragify?{" "}
-                  <Link href="/signup" className="text-primary font-medium hover:underline">
-                    Create a workspace
-                  </Link>
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Desktop Evidence Preview */}
-          <div className="hidden lg:block lg:col-span-6">
-            <div className="rounded-[14px] border border-graphite bg-card p-7 space-y-5">
-              <div className="flex items-center justify-between border-b border-graphite pb-4">
-                <span className="inline-flex items-center gap-2 text-xs font-medium text-fg">
-                  <CheckCircle2 className="w-4 h-4 text-emerald" />
-                  Verified Workspace Retrieval
-                </span>
-                <span className="font-mono text-[11px] text-subtle">Evidence Trace</span>
-              </div>
-
-              <div className="space-y-3">
-                <p className="text-xs font-medium text-subtle">
-                  How many days of annual leave do full-time staff receive?
-                </p>
-                <p className="text-[15px] text-fg leading-relaxed">
-                  Full-time staff receive 24 days of paid annual leave per calendar year, accrued monthly.
-                  <sup className="ml-1.5 rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary">
-                    1
-                  </sup>
-                </p>
-                <div className="ml-5 h-7 w-px bg-primary" />
-                <div className="rounded-[10px] border border-graphite bg-slate p-4 space-y-1.5">
-                  <div className="font-mono text-[11px] text-subtle">handbook.pdf, page 3</div>
-                  <p className="text-xs text-muted leading-relaxed">
-                    Section 4.2 — Full-time employees are entitled to{" "}
-                    <mark className="rounded bg-primary/20 px-1 text-fg">
-                      24 days of paid annual leave
-                    </mark>{" "}
-                    in each calendar year.
-                  </p>
-                </div>
-              </div>
-            </div>
           </div>
         </div>
-      </main>
+      </div>
     </div>
   );
 }
