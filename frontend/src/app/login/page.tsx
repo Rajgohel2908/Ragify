@@ -163,14 +163,17 @@ export default function LoginPage() {
                   placeholder="••••••••••••"
                   className="w-full h-10 px-3.5 bg-input border border-graphite rounded-[10px] text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none focus:border-primary transition-colors pr-10"
                 />
-                <button
-                  type="button"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-subtle hover:text-fg transition-colors cursor-pointer"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+                <div className="absolute inset-y-0 right-0 flex items-center pr-2 z-10">
+                  <button
+                    type="button"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="p-1.5 rounded-md text-subtle hover:text-fg transition-colors cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
             </div>
 
