@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import { X, BookOpen, FileText, Globe, Sparkles } from "lucide-react";
 
 export interface CitationData {
@@ -24,6 +24,15 @@ export default function CitationDrawer({
   citation: CitationData | null;
   onClose: () => void;
 }) {
+  useEffect(() => {
+    if (!citation) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [citation, onClose]);
+
   if (!citation) return null;
 
   const displayName = citation.source_name || citation.title || "Source Document";
@@ -31,11 +40,14 @@ export default function CitationDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end md:items-stretch md:justify-end"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-carbon border-l border-graphite h-full flex flex-col shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Source Evidence #${citation.chunk_id}`}
+        className="w-full md:max-w-md bg-carbon border-t md:border-t-0 md:border-l border-graphite rounded-t-[14px] md:rounded-none max-h-[85dvh] md:max-h-none md:h-full flex flex-col shadow-card pb-[env(safe-area-inset-bottom)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

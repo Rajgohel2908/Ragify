@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
+import { useReducedMotion } from "framer-motion";
 import {
   Send,
   Plus,
@@ -122,6 +123,7 @@ export default function WorkspaceChatPage() {
   const [streamingMsgId, setStreamingMsgId] = useState<number | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
   const [activeCitation, setActiveCitation] = useState<CitationData | null>(null);
+  const prefersReducedMotion = useReducedMotion();
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -351,14 +353,20 @@ export default function WorkspaceChatPage() {
       const fullContent = assistantMsg?.content || "";
 
       stopStreaming();
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== tempUserId),
-        data.user_message,
-        { ...assistantMsg, content: "" },
-      ]);
-      setSending(false);
-
-      if (fullContent.length > 0) {
+      if (prefersReducedMotion || fullContent.length === 0) {
+        setMessages((prev) => [
+          ...prev.filter((m) => m.id !== tempUserId),
+          data.user_message,
+          assistantMsg,
+        ]);
+        setSending(false);
+      } else {
+        setMessages((prev) => [
+          ...prev.filter((m) => m.id !== tempUserId),
+          data.user_message,
+          { ...assistantMsg, content: "" },
+        ]);
+        setSending(false);
         setStreamingMsgId(assistantMsg.id);
         let cursor = 0;
         const step = Math.max(8, Math.ceil(fullContent.length / 18));
@@ -600,7 +608,7 @@ export default function WorkspaceChatPage() {
   };
 
   return (
-    <div className="h-[calc(100dvh-5.25rem)] md:h-[calc(100vh-5.5rem)] max-w-7xl mx-auto flex rounded-card border border-graphite bg-obsidian overflow-hidden shadow-card relative">
+    <div className="h-[calc(100dvh-7.5rem)] md:h-[calc(100vh-5.5rem)] max-w-7xl mx-auto flex rounded-[14px] border border-graphite bg-obsidian overflow-hidden relative">
       {/* Mobile Backdrop for History Drawer */}
       {sidebarOpen && (
         <div
@@ -902,7 +910,7 @@ export default function WorkspaceChatPage() {
 
         {/* Messages Canvas */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-          <div className="max-w-3xl mx-auto space-y-5">
+          <div className="max-w-[720px] mx-auto space-y-6">
             {loadingMessages ? (
               <div className="py-16 flex flex-col items-center gap-2 text-xs text-muted">
                 <Loader2 className="w-5 h-5 animate-spin text-primary" />
@@ -955,11 +963,11 @@ export default function WorkspaceChatPage() {
                   className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
                 >
                   <div
-                    className={`max-w-[88%] sm:max-w-[80%] rounded-2xl px-4 py-3 text-sm ${
+                    className={
                       msg.role === "user"
-                        ? "bg-primary text-primary-foreground font-medium rounded-br-sm"
-                        : "bg-carbon border border-graphite text-fg rounded-bl-sm"
-                    }`}
+                        ? "max-w-[88%] sm:max-w-[80%] rounded-[14px] px-4 py-2.5 text-[15px] bg-slate border border-graphite text-fg font-medium"
+                        : "w-full text-[15px] leading-relaxed text-fg"
+                    }
                   >
                     {msg.role === "assistant" ? (
                       <div>
@@ -1024,8 +1032,8 @@ export default function WorkspaceChatPage() {
 
         {/* Sticky Bottom Composer */}
         <div className="p-3 sm:p-4 border-t border-graphite bg-carbon shrink-0">
-          <div className="max-w-3xl mx-auto">
-            <div className="flex items-end gap-2 bg-slate border border-graphite rounded-2xl p-2 focus-within:border-primary/60 transition-colors">
+          <div className="max-w-[720px] mx-auto">
+            <div className="flex items-end gap-2 bg-input border border-graphite rounded-[14px] p-2 focus-within:border-primary transition-colors">
               <textarea
                 rows={1}
                 value={input}
@@ -1038,13 +1046,13 @@ export default function WorkspaceChatPage() {
                 }}
                 placeholder={`Ask a question across ${activeScopeLabel}...`}
                 disabled={sending}
-                className="flex-1 bg-transparent px-2.5 py-1.5 text-sm text-fg placeholder-faint focus:outline-none resize-none max-h-36"
+                className="flex-1 bg-transparent px-2.5 py-1.5 text-[16px] sm:text-sm text-fg placeholder-faint focus:outline-none resize-none max-h-36"
               />
               <button
                 type="button"
                 onClick={() => handleSend()}
                 disabled={sending || !input.trim()}
-                className="w-9 h-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
+                className="w-9 h-9 rounded-[10px] bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
               >
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               </button>

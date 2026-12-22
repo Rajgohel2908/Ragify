@@ -45,6 +45,7 @@ export default function SourcesPage() {
   const [maxPages, setMaxPages] = useState<number>(10);
   const [ingesting, setIngesting] = useState<boolean>(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [sourceQuery, setSourceQuery] = useState<string>("");
 
   // Toast state
   const [toast, setToast] = useState<{
@@ -533,22 +534,32 @@ export default function SourcesPage() {
       </div>
 
       {/* Sources Table */}
-      <div className="rounded-card border border-graphite bg-carbon overflow-hidden">
-        <div className="px-6 py-4 border-b border-graphite flex items-center justify-between flex-wrap gap-3">
+      <div className="rounded-[14px] border border-graphite bg-card overflow-hidden">
+        <div className="px-4 sm:px-6 py-4 border-b border-graphite flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-primary" />
             <h3 className="font-heading font-semibold text-base text-fg">
-              Uploaded Documents & Files ({sources.length})
+              Uploaded Documents &amp; Files ({sources.length})
             </h3>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap w-full sm:w-auto">
+            {sources.length > 0 && (
+              <input
+                type="search"
+                value={sourceQuery}
+                onChange={(e) => setSourceQuery(e.target.value)}
+                placeholder="Filter files..."
+                aria-label="Filter files"
+                className="h-8 px-3 rounded-[10px] bg-input border border-graphite text-[16px] sm:text-xs text-fg placeholder:text-faint focus:outline-none focus:border-primary w-full sm:w-44"
+              />
+            )}
             {sources.filter((s) => !s.is_indexed).length > 0 && (
               <button
                 type="button"
                 onClick={handleIndexUnindexed}
                 disabled={batchIndexing}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary hover:bg-primary-hover text-primary-foreground text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-wait cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] bg-primary hover:bg-primary-hover text-primary-foreground text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-wait cursor-pointer"
               >
                 {batchIndexing ? (
                   <>
@@ -559,7 +570,7 @@ export default function SourcesPage() {
                   <>
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>
-                      Index Unindexed Documents ({sources.filter((s) => !s.is_indexed).length})
+                      Index Unindexed ({sources.filter((s) => !s.is_indexed).length})
                     </span>
                   </>
                 )}
@@ -569,7 +580,7 @@ export default function SourcesPage() {
             <button
               type="button"
               onClick={loadSources}
-              className="h-8 px-3 text-xs text-muted hover:text-fg font-medium rounded-lg border border-graphite bg-slate hover:border-steel transition-colors cursor-pointer"
+              className="h-8 px-3 text-xs text-muted hover:text-fg font-medium rounded-[10px] border border-graphite bg-slate hover:border-steel transition-colors cursor-pointer"
             >
               Refresh
             </button>
@@ -577,9 +588,9 @@ export default function SourcesPage() {
         </div>
 
         {loading ? (
-          <div className="p-8 space-y-3">
+          <div className="p-6 space-y-3">
             {[1, 2, 3].map((i) => (
-              <div key={i} className="h-12 bg-slate/50 rounded-lg animate-pulse" />
+              <div key={i} className="h-12 bg-slate rounded-[10px] animate-pulse" />
             ))}
           </div>
         ) : error ? (
@@ -587,28 +598,108 @@ export default function SourcesPage() {
             {error}
           </div>
         ) : sources.length === 0 ? (
-          <div className="p-12 text-center space-y-2">
+          <div className="p-12 text-center space-y-3">
             <Database className="w-8 h-8 text-muted mx-auto opacity-50" />
             <div className="text-sm font-medium text-fg">No sources uploaded yet</div>
             <p className="text-xs text-muted max-w-sm mx-auto">
-              Upload multiple documents above to begin.
+              Upload your first PDF, Word file, spreadsheet, or website link to start asking questions.
             </p>
+            <button
+              type="button"
+              onClick={() => docInputRef.current?.click()}
+              className="inline-flex items-center gap-2 h-9 px-4 rounded-[10px] bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary-hover transition-colors cursor-pointer"
+            >
+              Upload your first file
+            </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate border-b border-graphite text-xs text-muted font-medium">
-                <tr>
-                  <th className="py-3 px-6">Source Name</th>
-                  <th className="py-3 px-6">Type</th>
-                  <th className="py-3 px-6">Index Status</th>
-                  <th className="py-3 px-6">Counts</th>
-                  <th className="py-3 px-6">Date Added</th>
-                  <th className="py-3 px-6 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-graphite/60">
-                {sources.map((s) => {
+          <>
+            {/* Mobile Card Rows */}
+            <div className="md:hidden divide-y divide-graphite">
+              {sources
+                .filter((s) =>
+                  !sourceQuery.trim()
+                    ? true
+                    : s.name.toLowerCase().includes(sourceQuery.trim().toLowerCase())
+                )
+                .map((s) => {
+                  const isStructured = s.name.endsWith(".csv") || s.name.endsWith(".xlsx");
+                  return (
+                    <div key={s.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <Link
+                          href={`/sources/${s.id}`}
+                          className="flex items-center gap-2 font-medium text-sm text-fg hover:text-primary min-w-0"
+                        >
+                          {isStructured ? (
+                            <TableIcon className="w-4 h-4 text-amber shrink-0" />
+                          ) : (
+                            <FileText className="w-4 h-4 text-primary shrink-0" />
+                          )}
+                          <span className="truncate">{s.name}</span>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteModalTarget({ id: s.id, name: s.name })}
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-[10px] text-muted hover:text-crimson shrink-0"
+                          aria-label={`Delete ${s.name}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        {s.is_indexed ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald/10 border border-emerald/30 text-emerald text-[11px] font-medium">
+                            Indexed ({s.chunks_count ?? 0} chunks)
+                          </span>
+                        ) : (
+                          <div className="inline-flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber/10 border border-amber/30 text-amber text-[11px] font-medium">
+                              Unindexed
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleIndexSingle(s.id, s.name)}
+                              disabled={activeSourceIds.includes(s.id)}
+                              className="text-[11px] text-primary hover:underline font-medium"
+                            >
+                              {activeSourceIds.includes(s.id) ? "Indexing..." : "Index Now"}
+                            </button>
+                          </div>
+                        )}
+                        <Link
+                          href={`/sources/${s.id}`}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                        >
+                          Details <ArrowRight className="w-3.5 h-3.5" />
+                        </Link>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate border-b border-graphite text-xs text-muted font-medium">
+                  <tr>
+                    <th className="py-3 px-6">Source Name</th>
+                    <th className="py-3 px-6">Type</th>
+                    <th className="py-3 px-6">Index Status</th>
+                    <th className="py-3 px-6">Counts</th>
+                    <th className="py-3 px-6">Date Added</th>
+                    <th className="py-3 px-6 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-graphite/60">
+                  {sources
+                    .filter((s) =>
+                      !sourceQuery.trim()
+                        ? true
+                        : s.name.toLowerCase().includes(sourceQuery.trim().toLowerCase())
+                    )
+                    .map((s) => {
                   const isStructured = s.name.endsWith(".csv") || s.name.endsWith(".xlsx");
                   return (
                     <tr
@@ -688,6 +779,7 @@ export default function SourcesPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
