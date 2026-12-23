@@ -40,11 +40,19 @@ class ChatMessage(BaseModel):
     content: str
 
 
+class ClientPersonalization(BaseModel):
+    assistant_name: Optional[str] = Field(default=None, max_length=80)
+    tone: Optional[str] = Field(default=None, pattern="^(professional|friendly|concise|custom)$")
+    language: Optional[str] = Field(default=None, max_length=40)
+    instructions: Optional[str] = Field(default=None, max_length=600)
+
+
 class ChatRequest(BaseModel):
-    assistant_slug: str
+    assistant_slug: Optional[str] = None
     message: str
     history: Optional[List[ChatMessage]] = Field(default_factory=list)
     stream: Optional[bool] = False
+    personalization: Optional[ClientPersonalization] = None
 
 
 class HostedChatRequest(BaseModel):
@@ -105,7 +113,60 @@ _BYE_RE = re.compile(
 )
 
 
-def detect_conversational_intent(message: str, assistant_name: str = "Assistant") -> Optional[str]:
+def _build_key_personalized_guidelines(
+    assistant: Optional[Assistant],
+    key_rec: Optional[ApiKey],
+    req_personalization: Optional[ClientPersonalization],
+) -> tuple[Optional[str], str]:
+    """
+    Combine assistant guidelines, API-key persona defaults, and (if enabled)
+    per-request client personalization. Never weakens grounding/citations.
+    Returns (guidelines_text, display_assistant_name).
+    """
+    parts: List[str] = []
+    if assistant:
+        base = _format_assistant_guidelines(assistant.system_prompt)
+        if base:
+            parts.append(base)
+
+    persona = (getattr(key_rec, "persona_config", None) or {}) if key_rec else {}
+    display_name = (
+        (persona.get("assistant_name") or "").strip()
+        or (assistant.name if assistant else "")
+        or "Ragify Assistant"
+    )
+
+    if isinstance(persona, dict) and persona:
+        p_tone = persona.get("tone")
+        if p_tone in TONE_INSTRUCTIONS:
+            parts.append(TONE_INSTRUCTIONS[p_tone])
+        p_lang = (persona.get("response_language") or "").strip()
+        if p_lang and p_lang.lower() != "auto":
+            parts.append(f"Preferred response language: {p_lang}.")
+        p_inst = (persona.get("custom_instructions") or "").strip()
+        if p_inst:
+            parts.append(f"Brand / response instructions: {p_inst}")
+
+    if req_personalization and isinstance(persona, dict) and persona.get("allow_client_overrides"):
+        if req_personalization.assistant_name and req_personalization.assistant_name.strip():
+            display_name = req_personalization.assistant_name.strip()
+        if req_personalization.tone and req_personalization.tone in TONE_INSTRUCTIONS:
+            parts.append(f"Client requested tone: {TONE_INSTRUCTIONS[req_personalization.tone]}")
+        if req_personalization.language and req_personalization.language.strip().lower() != "auto":
+            parts.append(f"Respond in language: {req_personalization.language.strip()}.")
+        if req_personalization.instructions and req_personalization.instructions.strip():
+            parts.append(f"Client style preference: {req_personalization.instructions.strip()}")
+
+    parts.append("Diagrams are disabled for this endpoint; do not output Mermaid code blocks.")
+    combined = "\n".join(parts).strip() if parts else None
+    return combined, display_name
+
+
+def detect_conversational_intent(
+    message: str,
+    assistant_name: str = "Assistant",
+    allow_diagrams: bool = True,
+) -> Optional[str]:
     """
     Detect pure greetings, thanks, or farewells so they receive a natural, friendly
     reply instead of failing the document-retrieval evidence gate.
@@ -116,10 +177,16 @@ def detect_conversational_intent(message: str, assistant_name: str = "Assistant"
         return None
 
     if _GREETING_RE.match(clean):
+        if allow_diagrams:
+            return (
+                f"Hello! I'm **{assistant_name}**. "
+                "Ask me anything about the documents in my knowledge space — I can summarize topics, "
+                "list key points, or even draw diagrams to explain concepts clearly!"
+            )
         return (
             f"Hello! I'm **{assistant_name}**. "
-            "Ask me anything about the documents in my knowledge space — I can summarize topics, "
-            "list key points, or even draw diagrams to explain concepts clearly!"
+            "Ask me anything about the documents in my knowledge space — I can summarize topics "
+            "and answer questions strictly from verified sources."
         )
     if _HOW_ARE_YOU_RE.match(clean):
         return (
@@ -262,50 +329,81 @@ def chat_endpoint(
     db: Session = Depends(get_db),
 ):
     """
-    Public chat API: requires chat session token or secret key (locus_sk_).
-    Binds Scope to assistant's spaces, applies LLM tier guard, logs to queries.
+    Public chat API: requires chat session token or secret key (ragify_sk_).
+    Enforces per-API-key Knowledge Space scoping + personalization (no diagrams, no chat sharing).
     """
     tenant_id, api_key_id, session_id = _resolve_session_or_key(request, db)
     set_tenant_context(db, tenant_id)
 
-    # 1. Resolve Assistant
-    assistant = (
-        db.query(Assistant)
-        .filter(Assistant.tenant_id == tenant_id, Assistant.slug == req.assistant_slug)
-        .first()
+    key_rec = (
+        db.query(ApiKey).filter(ApiKey.id == api_key_id, ApiKey.tenant_id == tenant_id).first()
+        if api_key_id is not None
+        else None
     )
-    if not assistant:
-        raise HTTPException(status_code=404, detail=f"Assistant '{req.assistant_slug}' not found")
+
+    # 1. Resolve Assistant (explicit slug -> key default_assistant_id -> key-only space mode)
+    assistant: Optional[Assistant] = None
+    if req.assistant_slug:
+        assistant = (
+            db.query(Assistant)
+            .filter(Assistant.tenant_id == tenant_id, Assistant.slug == req.assistant_slug)
+            .first()
+        )
+        if not assistant:
+            raise HTTPException(status_code=404, detail=f"Assistant '{req.assistant_slug}' not found")
+    elif key_rec and getattr(key_rec, "default_assistant_id", None):
+        assistant = (
+            db.query(Assistant)
+            .filter(Assistant.tenant_id == tenant_id, Assistant.id == key_rec.default_assistant_id)
+            .first()
+        )
 
     # If assistant is not public, session token (from publishable key) cannot access it
-    if not assistant.is_public and session_id is not None:
+    if assistant and not assistant.is_public and session_id is not None:
         raise HTTPException(
             status_code=403,
             detail="Assistant is private and cannot be accessed via publishable client session"
         )
 
     # 2. Enforce assistant daily RPD limit and LLM Tier Guard
-    if assistant.rate_limit_rpd:
+    if assistant and assistant.rate_limit_rpd:
         check_daily_rate_limit(db, f"assistant:{assistant.id}:rpd", assistant.rate_limit_rpd)
 
-    target_model = assistant.model
+    target_model = assistant.model if assistant else config.GEMINI_MODEL
     assistant_llm = build_assistant_llm_client(assistant)
     if config.LLM_TIER == "unpaid" and target_model != config.FREE_TIER_MODEL:
         target_model = config.FREE_TIER_MODEL
         response.headers["X-Locus-Model-Downgraded"] = "true"
 
-    # 3. Resolve Spaces for Assistant
-    space_links = (
-        db.query(AssistantSpace.space_id)
-        .filter(AssistantSpace.tenant_id == tenant_id, AssistantSpace.assistant_id == assistant.id)
-        .all()
-    )
-    space_ids = [s[0] for s in space_links]
+    # 3. Resolve Spaces (intersect assistant spaces with api_key.allowed_space_ids when set)
+    asst_space_ids: List[int] = []
+    if assistant:
+        space_links = (
+            db.query(AssistantSpace.space_id)
+            .filter(AssistantSpace.tenant_id == tenant_id, AssistantSpace.assistant_id == assistant.id)
+            .all()
+        )
+        asst_space_ids = [s[0] for s in space_links]
 
-    # Bind Scope to assistant's spaces
+    key_space_ids = [int(x) for x in (getattr(key_rec, "allowed_space_ids", None) or [])] if key_rec else []
+    if key_space_ids:
+        if assistant and asst_space_ids:
+            allowed_set = set(key_space_ids)
+            space_ids = [sid for sid in asst_space_ids if sid in allowed_set]
+        else:
+            space_ids = key_space_ids
+    elif assistant:
+        space_ids = asst_space_ids
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide assistant_slug or configure Knowledge Spaces / a default assistant on this API key."
+        )
+
+    # Bind Scope to resolved spaces
     scope = Scope(tenant_id=tenant_id, space_ids=space_ids)
 
-    # Resolve sources bound to assistant's spaces, excluding private/user_scoped semantic tables
+    # Resolve sources bound to resolved spaces, excluding private/user_scoped semantic tables
     source_ids = []
     if space_ids:
         from db import SpaceSource, SemanticTable
@@ -320,8 +418,22 @@ def chat_endpoint(
         }
         source_ids = [sid for sid in raw_sids if sid not in blocked_sids]
 
-    # 3b. Conversational Greeting / Small-Talk Fast-Path
-    greeting_reply = detect_conversational_intent(req.message, assistant.name)
+    guidelines_text, display_name = _build_key_personalized_guidelines(
+        assistant, key_rec, req.personalization
+    )
+    top_k_val = assistant.retrieval_k if assistant else 5
+    min_score_val = assistant.min_score if assistant else 0.20
+    strategy_val = assistant.strategy if assistant else "hybrid"
+    asst_meta = (
+        {"id": assistant.id, "slug": assistant.slug, "name": display_name}
+        if assistant
+        else {"id": None, "slug": None, "name": display_name}
+    )
+
+    # 3b. Conversational Greeting / Small-Talk Fast-Path (diagrams disabled)
+    greeting_reply = detect_conversational_intent(
+        req.message, display_name, allow_diagrams=False
+    )
     if greeting_reply is not None:
         from generation.traces import record_query_trace
         trace_id = record_query_trace(
@@ -341,7 +453,7 @@ def chat_endpoint(
         if req.stream:
             def sse_greeting():
                 yield f"data: {json.dumps({'delta': greeting_reply})}\n\n"
-                yield f"data: {json.dumps({'trace_id': trace_id, 'citations': [], 'status': 'answered', 'model_used': target_model})}\n\n"
+                yield f"data: {json.dumps({'trace_id': trace_id, 'citations': [], 'status': 'answered', 'model_used': target_model, 'shareable': False, 'diagrams_enabled': False})}\n\n"
                 yield "data: [DONE]\n\n"
             return StreamingResponse(sse_greeting(), media_type="text/event-stream")
         return {
@@ -349,12 +461,14 @@ def chat_endpoint(
             "answer": greeting_reply,
             "citations": [],
             "status": "answered",
-            "assistant": {"id": assistant.id, "slug": assistant.slug, "name": assistant.name},
+            "assistant": asst_meta,
             "model_used": target_model,
+            "shareable": False,
+            "diagrams_enabled": False,
             "latency_ms": {"total": 1.0},
         }
 
-    # 4. Execute Scoped Query
+    # 4. Execute Scoped Query (diagrams & sharing disabled for API-key client chat)
     history_payload = [m.model_dump() for m in (req.history or [])]
     if req.stream:
         def sse_generator():
@@ -363,14 +477,15 @@ def chat_endpoint(
                 db=db,
                 question=req.message,
                 source_ids=source_ids,
-                top_k=assistant.retrieval_k,
-                min_score=assistant.min_score,
-                strategy=assistant.strategy,
+                top_k=top_k_val,
+                min_score=min_score_val,
+                strategy=strategy_val,
                 scope=scope,
-                assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
+                assistant_guidelines=guidelines_text,
                 history=history_payload,
                 model_name=target_model,
                 llm_client=assistant_llm,
+                allow_diagrams=False,
             ):
                 if evt["type"] == "delta":
                     yield f"data: {json.dumps({'delta': evt['delta']})}\n\n"
@@ -381,12 +496,12 @@ def chat_endpoint(
                 q_rec = db.query(QueryRecord).filter(QueryRecord.id == final_res.get("query_id")).first()
                 if q_rec:
                     q_rec.space_id = primary_space_id
-                    q_rec.assistant_id = assistant.id
+                    q_rec.assistant_id = assistant.id if assistant else None
                     q_rec.api_key_id = api_key_id
                     db.commit()
             except Exception:
                 db.rollback()
-            yield f"data: {json.dumps({'query_id': final_res.get('query_id'), 'trace_id': final_res.get('trace_id'), 'citations': final_res.get('citations', []), 'claim_grounding': final_res.get('claim_grounding', []), 'status': final_res.get('status', 'answered'), 'model_used': target_model})}\n\n"
+            yield f"data: {json.dumps({'query_id': final_res.get('query_id'), 'trace_id': final_res.get('trace_id'), 'citations': final_res.get('citations', []), 'claim_grounding': final_res.get('claim_grounding', []), 'status': final_res.get('status', 'answered'), 'model_used': target_model, 'shareable': False, 'diagrams_enabled': False})}\n\n"
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse_generator(), media_type="text/event-stream")
@@ -395,14 +510,15 @@ def chat_endpoint(
         db=db,
         question=req.message,
         source_ids=source_ids,
-        top_k=assistant.retrieval_k,
-        min_score=assistant.min_score,
-        strategy=assistant.strategy,
+        top_k=top_k_val,
+        min_score=min_score_val,
+        strategy=strategy_val,
         scope=scope,
-        assistant_guidelines=_format_assistant_guidelines(assistant.system_prompt),
+        assistant_guidelines=guidelines_text,
         history=history_payload,
         model_name=target_model,
         llm_client=assistant_llm,
+        allow_diagrams=False,
     )
 
     # 5. Log to queries with tenant_id, space_id, assistant_id, api_key_id
@@ -415,7 +531,7 @@ def chat_endpoint(
         )
         if q_record:
             q_record.space_id = primary_space_id
-            q_record.assistant_id = assistant.id
+            q_record.assistant_id = assistant.id if assistant else None
             q_record.api_key_id = api_key_id
             db.commit()
     except Exception:
@@ -436,12 +552,10 @@ def chat_endpoint(
         "citations": result.get("citations", []),
         "claim_grounding": result.get("claim_grounding", []),
         "status": result.get("status"),
-        "assistant": {
-            "id": assistant.id,
-            "slug": assistant.slug,
-            "name": assistant.name,
-        },
+        "assistant": asst_meta,
         "model_used": target_model,
+        "shareable": False,
+        "diagrams_enabled": False,
         "latency_ms": result.get("latency_ms", {}),
     }
 

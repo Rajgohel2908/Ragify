@@ -1083,8 +1083,15 @@ export default function AssistantsPage() {
   // ═══════════════════════════════════════════════════════════════════════════
   if (selectedAssistantId && selectedAssistantData) {
     const asst = selectedAssistantData;
-    const hostedUrl = typeof window !== "undefined" ? `${window.location.origin}/a/${asst.slug}` : `/a/${asst.slug}`;
-    const embedCode = `<script src="${typeof window !== "undefined" ? window.location.origin : ""}/widget.js" data-assistant="${asst.slug}" async></script>`;
+    const publicOrigin = (
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      (typeof window !== "undefined" &&
+      !/^(localhost|127\.0\.0\.1|10\.|192\.168\.)/.test(window.location.hostname)
+        ? window.location.origin
+        : "https://ragify.rajgohel.tech")
+    ).replace(/\/+$/, "");
+    const hostedUrl = `${publicOrigin}/a/${asst.slug}`;
+    const embedCode = `<script src="${publicOrigin}/widget.js" data-assistant="${asst.slug}" async></script>`;
 
     return (
       <div className="max-w-6xl mx-auto space-y-6">

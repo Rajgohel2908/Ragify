@@ -416,7 +416,17 @@ def evaluate_calibrated_gate(
             "coverage_fail": active_cfg.coverage_fail,
             "coverage_weak": active_cfg.coverage_weak,
         }
-        if top_dense < dense_fail and top_bm25 < bm25_fail:
+        # When all query key terms match (cov >= 1.0) and both dense & lexical signals are
+        # non-trivial (e.g., short broad queries like "tell me about seminar" without reranker),
+        # treat as borderline weak_evidence so strict grounded generation can still answer.
+        broad_term_hit = (
+            (min_score_override is None or min_score_override <= max(active_cfg.dense_fail, 0.30))
+            and (min_bm25_override is None or min_bm25_override <= active_cfg.min_bm25)
+            and cov >= 1.0
+            and top_bm25 >= 0.25
+            and top_dense >= 0.22
+        )
+        if top_dense < dense_fail and top_bm25 < bm25_fail and not broad_term_hit:
             decision = "insufficient_evidence"
             sig_reason = "low_dense_and_bm25"
         elif cov < active_cfg.coverage_fail and top_dense < 0.55:

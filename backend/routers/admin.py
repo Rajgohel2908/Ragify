@@ -22,6 +22,7 @@ from auth.dependencies import AuthContext, require_platform_admin
 from db import (
     ApiKey,
     Assistant,
+    AssistantSpace,
     AuthEvent,
     Chunk,
     Connector,
@@ -614,10 +615,24 @@ def list_assistants_and_keys(
             a_rows = db.query(Assistant).all()
             s_rows = db.query(Space).all()
             k_rows = db.query(ApiKey).all()
+            as_links = db.query(AssistantSpace).all()
             q_count = db.query(QueryRecord).filter(QueryRecord.assistant_id.isnot(None)).count()
             traffic_by_tenant.append({"tenant": tname, "assistants": len(a_rows), "queries": q_count})
 
+            space_name_map = {s.id: s.name for s in s_rows}
+            asst_name_map = {a.id: a.name for a in a_rows}
+            asst_spaces_map: dict = {}
+            for link in as_links:
+                if link.space_id in space_name_map:
+                    asst_spaces_map.setdefault(link.assistant_id, []).append(space_name_map[link.space_id])
+
             for a in a_rows:
+                raw_utc = getattr(a, "user_token_config", None) or {}
+                llm_cfg = (
+                    raw_utc.get("llm_config")
+                    if isinstance(raw_utc, dict) and isinstance(raw_utc.get("llm_config"), dict)
+                    else {}
+                )
                 assistants_out.append({
                     "id": a.id,
                     "tenant_id": tid,
@@ -625,8 +640,12 @@ def list_assistants_and_keys(
                     "name": a.name,
                     "slug": a.slug,
                     "model": a.model,
+                    "llm_provider": llm_cfg.get("provider") or "platform",
                     "strategy": a.strategy,
                     "is_public": a.is_public,
+                    "allow_diagrams": bool(getattr(a, "allow_diagrams", True)),
+                    "strict_citations": bool(getattr(a, "strict_citations", True)),
+                    "space_names": asst_spaces_map.get(a.id, []),
                     "rate_limit_rpm": a.rate_limit_rpm,
                     "rate_limit_rpd": a.rate_limit_rpd,
                     "created_at": _iso(a.created_at),
@@ -641,6 +660,8 @@ def list_assistants_and_keys(
                     "created_at": _iso(s.created_at),
                 })
             for k in k_rows:
+                k_space_ids = k.allowed_space_ids if isinstance(k.allowed_space_ids, list) else []
+                k_persona = k.persona_config if isinstance(k.persona_config, dict) else {}
                 keys_out.append({
                     "id": k.id,
                     "tenant_id": tid,
@@ -648,6 +669,11 @@ def list_assistants_and_keys(
                     "name": k.name,
                     "kind": k.kind,
                     "key_prefix": k.key_prefix,
+                    "allowed_space_ids": k_space_ids,
+                    "allowed_space_names": [space_name_map[sid] for sid in k_space_ids if sid in space_name_map],
+                    "default_assistant_id": k.default_assistant_id,
+                    "default_assistant_name": asst_name_map.get(k.default_assistant_id) if k.default_assistant_id else None,
+                    "persona_config": k_persona,
                     "rate_limit_rpm": k.rate_limit_rpm,
                     "revoked_at": _iso(k.revoked_at),
                     "last_used_at": _iso(k.last_used_at),

@@ -111,7 +111,7 @@ export default function Hero() {
             <br />
             into an AI
             <br />
-            <span className="text-muted">that proves every answer.</span>
+            <span className="text-muted">that proves every <span className="text-primary">answer.</span></span>
           </motion.h1>
 
           <motion.p

@@ -212,8 +212,8 @@ export default function AdminOverviewPage() {
           <StackedBarTrendChart
             data={data?.ingestion_timeseries || []}
             bars={[
-              { key: "sources", name: "Sources", color: "#8F2948" },
-              { key: "documents", name: "Documents", color: "#D98BA1" },
+              { key: "sources", name: "Sources", color: "#0067b8" },
+              { key: "documents", name: "Documents", color: "#4db2ff" },
             ]}
           />
         </ChartCard>

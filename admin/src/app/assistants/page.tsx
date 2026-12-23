@@ -53,6 +53,8 @@ export default function AssistantsPage() {
         (a.name || "").toLowerCase().includes(q) ||
         (a.slug || "").toLowerCase().includes(q) ||
         (a.model || "").toLowerCase().includes(q) ||
+        (a.llm_provider || "").toLowerCase().includes(q) ||
+        (a.space_names || []).some((sn: string) => sn.toLowerCase().includes(q)) ||
         (a.tenant_name || "").toLowerCase().includes(q)
     );
   }, [data, q]);
@@ -76,6 +78,9 @@ export default function AssistantsPage() {
         (k.name || "").toLowerCase().includes(q) ||
         (k.key_prefix || "").toLowerCase().includes(q) ||
         (k.kind || "").toLowerCase().includes(q) ||
+        (k.default_assistant_name || "").toLowerCase().includes(q) ||
+        (k.persona_config?.assistant_name || "").toLowerCase().includes(q) ||
+        (k.allowed_space_names || []).some((sn: string) => sn.toLowerCase().includes(q)) ||
         (k.tenant_name || "").toLowerCase().includes(q)
     );
   }, [data, q]);
@@ -187,8 +192,9 @@ export default function AssistantsPage() {
             <tr className="border-b border-graphite text-[11px] font-mono uppercase text-muted">
               <th className="py-2.5 px-4">Name</th>
               <th className="py-2.5 px-4">Tenant</th>
-              <th className="py-2.5 px-4">Model</th>
-              <th className="py-2.5 px-4">Strategy</th>
+              <th className="py-2.5 px-4">Spaces</th>
+              <th className="py-2.5 px-4">Model / LLM</th>
+              <th className="py-2.5 px-4">Features</th>
               <th className="py-2.5 px-4">Visibility</th>
               <th className="py-2.5 px-4">Limits (RPM / RPD)</th>
             </tr>
@@ -205,8 +211,35 @@ export default function AssistantsPage() {
                     {a.tenant_name}
                   </Link>
                 </td>
-                <td className="py-2.5 px-4 font-mono">{a.model || "default"}</td>
-                <td className="py-2.5 px-4 font-mono">{a.strategy}</td>
+                <td className="py-2.5 px-4">
+                  {a.space_names && a.space_names.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {a.space_names.map((sn: string, idx: number) => (
+                        <span key={idx} className="px-1.5 py-0.5 rounded bg-slate border border-graphite text-[10px] font-mono text-fg">
+                          {sn}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-subtle text-[11px]">All / Unscoped</span>
+                  )}
+                </td>
+                <td className="py-2.5 px-4">
+                  <div className="font-mono text-fg">{a.model || "default"}</div>
+                  <div className="text-[10px] font-mono text-subtle">
+                    {a.llm_provider || "platform"} · {a.strategy}
+                  </div>
+                </td>
+                <td className="py-2.5 px-4">
+                  <div className="flex flex-wrap gap-1">
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${a.strict_citations !== false ? "bg-emerald/10 border-emerald/30 text-emerald" : "bg-slate border-graphite text-subtle"}`}>
+                      {a.strict_citations !== false ? "Strict" : "Flexible"}
+                    </span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${a.allow_diagrams !== false ? "bg-primary/10 border-primary/30 text-primary" : "bg-slate border-graphite text-subtle"}`}>
+                      {a.allow_diagrams !== false ? "Diagrams" : "No Diagrams"}
+                    </span>
+                  </div>
+                </td>
                 <td className="py-2.5 px-4">
                   <StatusBadge status={a.is_public ? "active" : "paused"} label={a.is_public ? "Public" : "Private"} />
                 </td>
@@ -215,7 +248,7 @@ export default function AssistantsPage() {
             ))}
             {!loading && assistants.length === 0 && (
               <tr>
-                <td colSpan={6} className="py-8 text-center text-muted text-xs">
+                <td colSpan={7} className="py-8 text-center text-muted text-xs">
                   No assistants found.
                 </td>
               </tr>
@@ -292,8 +325,9 @@ export default function AssistantsPage() {
             <tr className="border-b border-graphite text-[11px] font-mono uppercase text-muted">
               <th className="py-2.5 px-4">Name</th>
               <th className="py-2.5 px-4">Tenant</th>
-              <th className="py-2.5 px-4">Prefix</th>
-              <th className="py-2.5 px-4">Kind</th>
+              <th className="py-2.5 px-4">Prefix / Kind</th>
+              <th className="py-2.5 px-4">Spaces Scope</th>
+              <th className="py-2.5 px-4">Personalization &amp; Policy</th>
               <th className="py-2.5 px-4">RPM</th>
               <th className="py-2.5 px-4">Last Used</th>
               <th className="py-2.5 px-4">Status</th>
@@ -301,16 +335,67 @@ export default function AssistantsPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-graphite">
-            {keysPg.pagedItems.map((k: any) => (
+            {keysPg.pagedItems.map((k: any) => {
+              const p = k.persona_config || {};
+              return (
               <tr key={`${k.tenant_id}-${k.id}`} className="hover:bg-slate/60 transition-colors">
-                <td className="py-2.5 px-4 font-semibold text-fg">{k.name}</td>
+                <td className="py-2.5 px-4">
+                  <div className="font-semibold text-fg">{k.name}</div>
+                  {k.default_assistant_name && (
+                    <div className="text-[10px] font-mono text-primary">
+                      Asst: {k.default_assistant_name}
+                    </div>
+                  )}
+                </td>
                 <td className="py-2.5 px-4">
                   <Link href={`/tenants/${k.tenant_id}`} className="text-muted hover:text-primary font-medium">
                     {k.tenant_name}
                   </Link>
                 </td>
-                <td className="py-2.5 px-4 font-mono">{k.key_prefix}...</td>
-                <td className="py-2.5 px-4 font-mono uppercase">{k.kind}</td>
+                <td className="py-2.5 px-4 font-mono">
+                  <div>{k.key_prefix}...</div>
+                  <div className="text-[10px] uppercase text-subtle">{k.kind}</div>
+                </td>
+                <td className="py-2.5 px-4">
+                  {k.allowed_space_names && k.allowed_space_names.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {k.allowed_space_names.map((sn: string, idx: number) => (
+                        <span key={idx} className="px-1.5 py-0.5 rounded bg-primary/10 border border-primary/30 text-[10px] font-mono text-primary">
+                          {sn}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-subtle text-[11px]">Unrestricted</span>
+                  )}
+                </td>
+                <td className="py-2.5 px-4">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {p.assistant_name && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate border border-graphite text-[10px] text-fg">
+                        {p.assistant_name}
+                      </span>
+                    )}
+                    {p.tone && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate border border-graphite text-[10px] font-mono text-muted">
+                        {p.tone}
+                      </span>
+                    )}
+                    {p.response_language && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate border border-graphite text-[10px] font-mono text-muted uppercase">
+                        {p.response_language}
+                      </span>
+                    )}
+                    {p.allow_client_overrides && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald/10 border border-emerald/30 text-[10px] font-mono text-emerald">
+                        Overrides On
+                      </span>
+                    )}
+                    <span className="px-1.5 py-0.5 rounded bg-slate border border-graphite text-[10px] font-mono text-subtle">
+                      No Diagrams · No Share
+                    </span>
+                  </div>
+                </td>
                 <td className="py-2.5 px-4 font-mono">{k.rate_limit_rpm ?? "—"}</td>
                 <td className="py-2.5 px-4 font-mono text-[11px] text-subtle">
                   {k.last_used_at ? new Date(k.last_used_at).toLocaleString() : "Never"}
@@ -327,10 +412,11 @@ export default function AssistantsPage() {
                   )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
             {!loading && apiKeys.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-8 text-center text-muted text-xs">
+                <td colSpan={9} className="py-8 text-center text-muted text-xs">
                   No API keys found.
                 </td>
               </tr>

@@ -19,7 +19,7 @@ import {
   YAxis,
 } from "recharts";
 
-export const CHART_COLORS = ["#A83E5D", "#C05272", "#D98BA1", "#8F2948", "#541B30"];
+export const CHART_COLORS = ["#008ff5", "#4db2ff", "#99d5ff", "#0067b8", "#005299"];
 
 const tooltipStyle: React.CSSProperties = {
   backgroundColor: "rgb(var(--card))",
@@ -63,9 +63,9 @@ export function QueriesLatencyChart({ data }: { data: any[] }) {
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={data} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
         <defs>
-          <linearGradient id="wineGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#A83E5D" stopOpacity={0.45} />
-            <stop offset="95%" stopColor="#A83E5D" stopOpacity={0} />
+          <linearGradient id="navyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="5%" stopColor="#008ff5" stopOpacity={0.45} />
+            <stop offset="95%" stopColor="#008ff5" stopOpacity={0} />
           </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border))" />
@@ -74,8 +74,8 @@ export function QueriesLatencyChart({ data }: { data: any[] }) {
         <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10, fill: "rgb(var(--muted-foreground))" }} />
         <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} />
         <Legend wrapperStyle={{ fontSize: "11px" }} />
-        <Area yAxisId="left" type="monotone" dataKey="queries" name="Queries" stroke="#C05272" fill="url(#wineGrad)" strokeWidth={2} />
-        <Line yAxisId="right" type="monotone" dataKey="avg_latency_ms" name="Avg Latency (ms)" stroke="#D98BA1" dot={false} strokeWidth={1.8} />
+        <Area yAxisId="left" type="monotone" dataKey="queries" name="Queries" stroke="#008ff5" fill="url(#navyGrad)" strokeWidth={2} />
+        <Line yAxisId="right" type="monotone" dataKey="avg_latency_ms" name="Avg Latency (ms)" stroke="#4db2ff" dot={false} strokeWidth={1.8} />
       </AreaChart>
     </ResponsiveContainer>
   );
@@ -134,7 +134,7 @@ export function CategoryBarChart({
   xKey,
   yKey,
   name,
-  color = "#A83E5D",
+  color = "#008ff5",
 }: {
   data: any[];
   xKey: string;

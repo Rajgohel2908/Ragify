@@ -343,8 +343,8 @@ def build_rag_prompt(
             )
 
     weak_evidence_instruction = (
-        "\n9. WEAK EVIDENCE CAUTION: Retrieval confidence for this query is partial/weak. "
-        "Include ONLY facts explicitly verified word-for-word in primary <chunk> tags, and state clearly what was NOT found."
+        "\n9. GROUNDED EXTRACTION: Extract and summarize all relevant facts directly stated in primary <chunk> tags with exact [chunk_id] citations. "
+        "Do NOT invent or extrapolate anything outside the chunks; only return empty answer_segments if NO primary <chunk> contains any fact about the topic."
         if strict_weak_evidence
         else ""
     )
@@ -410,7 +410,7 @@ def build_rag_prompt(
         "RULES:\n"
         "1. Answer only from the provided context. If the context does not contain the answer, say so. "
         "Do not use outside knowledge. Do not infer unstated values.\n"
-        "2. Answer any question (including 'what is X' or 'define X') whenever the context chunks explain, describe, or give examples of the concept. "
+        "2. Answer any question (including 'what is X', 'define X', or 'tell me about X') whenever the context chunks mention, describe, or give details/outcomes/examples of the topic — extract and summarize all relevant facts present in primary <chunk> tags. "
         "Only state that the information is not available if the context truly has no relevant facts.\n"
         "3. Cite your sources by placing [chunk_id] markers immediately after each factual claim (e.g. 'Employees are entitled to 24 days [12].'). "
         "Cite ONLY primary <chunk id=\"...\"> blocks; NEVER cite <context_only> or <conversation_history> blocks as evidence.\n"
@@ -1693,6 +1693,11 @@ def execute_query(
     prompt_chunks = []
     eff_dense_min = min_score if min_score is not None else gate_cfg.dense_fail
     eff_bm25_min = min_bm25 if min_bm25 is not None else gate_cfg.min_bm25
+    eff_bm25_prompt_min = (
+        min(eff_bm25_min, 0.25)
+        if evidence.get("passed") and evidence.get("decision") == "weak_evidence"
+        else eff_bm25_min
+    )
     eff_rerank_min = min_rerank if min_rerank is not None else gate_cfg.rerank_fail
     for c in retrieved_chunks:
         sig = c.get("signals", {})
@@ -1704,7 +1709,7 @@ def execute_query(
         elif strategy == "hybrid":
             dense_s = sig.get("dense_score")
             lex_s = sig.get("lexical_score")
-            include = ((dense_s is not None and dense_s >= eff_dense_min) or (lex_s is not None and lex_s >= eff_bm25_min))
+            include = ((dense_s is not None and dense_s >= eff_dense_min) or (lex_s is not None and lex_s >= eff_bm25_prompt_min))
         elif strategy == "hybrid_rerank":
             include = (c["score"] >= eff_rerank_min)
 
@@ -1791,7 +1796,14 @@ def execute_query(
             nli_model=nli_model,
         )
 
-        if hardened_enforce and (not ver_res["passed"]) and verifier_cfg.max_regenerations > 0:
+        _ev_vals = (evidence or {}).get("values") or {}
+        _false_refusal = (
+            ver_res.get("raw_status") == "insufficient_evidence"
+            and _ev_vals.get("matched_terms_count", 0) >= 1
+            and (_ev_vals.get("top_bm25") or 0.0) >= 0.25
+            and bool(prompt_chunks)
+        )
+        if hardened_enforce and (not ver_res["passed"] or _false_refusal) and verifier_cfg.max_regenerations > 0:
             initial_failed_claims = list(ver_res.get("failed_claims") or [])
             regen_prompt = build_regeneration_prompt(
                 base_prompt=prompt,
@@ -1799,6 +1811,11 @@ def execute_query(
                 uncovered_parts=(ver_res.get("coverage") or {}).get("uncovered_parts") or [],
                 strict=(gate_decision_label == "weak_evidence"),
             )
+            if _false_refusal:
+                regen_prompt += (
+                    "\n\nCORRECTION: One or more primary <chunk> tags DO contain information matching the user's topic. "
+                    "Do NOT return empty answer_segments; extract the relevant titles, details, or outcomes directly from those primary <chunk> tags with exact [chunk_id] citations and verbatim quotes."
+                )
             regenerate_calls = 1
             raw_answer_retry = llm.generate(regen_prompt)
             ver_retry = verify_generated_answer(

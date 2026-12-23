@@ -1,7 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Sora:wght@600;700&display=swap');
-@import url('https://api.fontshare.com/v2/css?f[]=satoshi@300,400,500&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Niconne&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Niconne&family=Sora:wght@600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -12,76 +9,90 @@
   --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-ragify-l: 'Niconne', cursive;
-  --font-ragify-serif: 'Instrument Serif', Georgia, serif;
-  --font-ragify-sans: 'Satoshi', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-ragify-sans: var(--font-inter);
   --font-locus-l: var(--font-ragify-l);
-  --font-locus-serif: var(--font-ragify-serif);
   --font-locus-sans: var(--font-ragify-sans);
 }
 
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --background: 9 9 9;
-  --sidebar: 16 16 16;
-  --card: 20 20 20;
-  --surface: 20 20 20;
-  --surface-elevated: 27 23 25;
-  --primary: 168 62 93;
-  --primary-hover: 192 82 114;
-  --primary-soft: 53 25 35;
-  --primary-foreground: 255 255 255;
-  --primary-text: 217 139 161;
-  --border: 41 35 38;
-  --border-strong: 58 50 54;
-  --foreground: 245 245 245;
-  --secondary-foreground: 163 163 163;
-  --muted-foreground: 115 115 115;
-  --faint-foreground: 82 82 82;
-  --input: 17 17 17;
-  --ring: 192 82 114;
-  --success: 34 197 94;
-  --warning: 245 158 11;
-  --danger: 239 68 68;
+  --background: 19 19 19;
+  --sidebar: 23 23 23;
+  --card: 23 23 23;
+  --surface: 28 28 28;
+  --surface-elevated: 36 36 36;
+  --input: 28 28 28;
+
+  --border: 38 38 38;
+  --border-strong: 56 56 56;
+
+  --foreground: 226 232 240;
+  --secondary-foreground: 196 196 196;
+  --muted-foreground: 162 162 162;
+  --faint-foreground: 138 138 138;
+
+  --primary: 0 143 245;
+  --primary-hover: 51 165 247;
+  --primary-foreground: 11 18 32;
+  --primary-text: 77 178 255;
+  --primary-soft: 16 38 58;
+  --highlight: 15 55 90;
+  --ring: 0 149 255;
+
+  --success: 52 211 153;
+  --warning: 251 191 36;
+  --danger: 248 113 113;
+
   --shadow-color: 0 0 0;
   --shadow-strength: 1;
-  --shadow-subtle: 0 1px 2px 0 rgb(0 0 0 / 0.4);
-  --shadow-card: 0 4px 12px 0 rgb(0 0 0 / 0.5);
-  --color-primary: #A83E5D;
-  --color-primary-text: #D98BA1;
-  --color-foreground: #F5F5F5;
+  --shadow-subtle: 0 1px 2px 0 rgb(0 0 0 / 0.35);
+  --shadow-card: 0 10px 28px -4px rgb(0 0 0 / 0.5);
+
+  --color-primary: #008ff5;
+  --color-primary-text: #4db2ff;
+  --color-foreground: #e2e8f0;
+  --color-highlight: #0f375a;
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --background: 248 246 246;
-  --sidebar: 255 255 255;
+  --background: 252 252 252;
+  --sidebar: 246 246 246;
   --card: 255 255 255;
-  --surface: 247 243 245;
-  --surface-elevated: 243 236 239;
-  --primary: 143 41 72;
-  --primary-hover: 168 62 93;
-  --primary-soft: 245 232 237;
-  --primary-foreground: 255 255 255;
-  --primary-text: 143 41 72;
-  --border: 232 221 225;
-  --border-strong: 216 203 209;
-  --foreground: 33 25 28;
-  --secondary-foreground: 113 102 107;
-  --muted-foreground: 149 138 143;
-  --faint-foreground: 179 168 173;
+  --surface: 237 237 237;
+  --surface-elevated: 255 255 255;
   --input: 255 255 255;
-  --ring: 168 62 93;
-  --success: 21 128 61;
-  --warning: 180 83 9;
-  --danger: 220 38 38;
-  --shadow-color: 84 27 48;
-  --shadow-strength: 0.12;
-  --shadow-subtle: 0 1px 2px 0 rgb(33 25 28 / 0.06);
-  --shadow-card: 0 4px 12px 0 rgb(33 25 28 / 0.06);
-  --color-primary: #8F2948;
-  --color-primary-text: #8F2948;
-  --color-foreground: #21191C;
+
+  --border: 223 223 223;
+  --border-strong: 196 196 196;
+
+  --foreground: 23 23 23;
+  --secondary-foreground: 64 64 64;
+  --muted-foreground: 92 92 92;
+  --faint-foreground: 112 112 112;
+
+  --primary: 0 149 255;
+  --primary-hover: 51 170 255;
+  --primary-foreground: 30 39 35;
+  --primary-text: 0 103 184;
+  --primary-soft: 229 244 255;
+  --highlight: 204 234 255;
+  --ring: 0 103 184;
+
+  --success: 4 120 87;
+  --warning: 161 72 8;
+  --danger: 184 45 17;
+
+  --shadow-color: 0 0 0;
+  --shadow-strength: 0.14;
+  --shadow-subtle: 0 1px 2px 0 rgb(0 0 0 / 0.06);
+  --shadow-card: 0 8px 24px -4px rgb(0 0 0 / 0.08);
+
+  --color-primary: #0095ff;
+  --color-primary-text: #0067b8;
+  --color-foreground: #171717;
+  --color-highlight: #cceaff;
 }
 
 body {
@@ -90,4 +101,48 @@ body {
   font-family: var(--font-inter), sans-serif;
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
+}
+
+*:focus-visible {
+  outline: 2px solid rgb(var(--ring));
+  outline-offset: 2px;
+}
+
+button:active:not(:disabled),
+[role="button"]:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgb(var(--background));
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--border));
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--primary));
 }

@@ -452,6 +452,16 @@ def startup():
         print("[WARN] No OCR engine available; image and scanned-PDF OCR unavailable.")
 
     print("[OK] Ragify ready. DB tables ready. Uploads dir ready.")
+    try:
+        import socket as _socket
+        _port = os.getenv("PORT", "8000")
+        with _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM) as _s:
+            _s.connect(("8.8.8.8", 80))
+            _lan_ip = _s.getsockname()[0]
+        print(f"     Local:   http://127.0.0.1:{_port}")
+        print(f"     Network: http://{_lan_ip}:{_port}")
+    except Exception:
+        pass
 
 
 def _backfill_source_versions():

@@ -9,7 +9,10 @@ export function ThemeSwitcher() {
   return (
     <button
       type="button"
-      onClick={toggleTheme}
+      onClick={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        toggleTheme({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+      }}
       title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
       className="p-2 rounded-lg border border-graphite bg-card hover:bg-elevated text-muted hover:text-fg transition-colors"
     >

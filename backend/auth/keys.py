@@ -42,6 +42,9 @@ def generate_api_key(
     name: str,
     kind: str,  # 'pk' | 'sk'
     allowed_origins: Optional[List[str]] = None,
+    allowed_space_ids: Optional[List[int]] = None,
+    default_assistant_id: Optional[int] = None,
+    persona_config: Optional[dict] = None,
     rate_limit_rpm: int = 60,
     expires_at: Optional[datetime] = None,
 ) -> Tuple[str, ApiKey]:
@@ -64,6 +67,9 @@ def generate_api_key(
         name=name,
         kind=kind,
         allowed_origins=allowed_origins or [],
+        allowed_space_ids=allowed_space_ids or [],
+        default_assistant_id=default_assistant_id,
+        persona_config=persona_config or {},
         rate_limit_rpm=rate_limit_rpm,
         expires_at=expires_at,
         created_at=datetime.now(timezone.utc),

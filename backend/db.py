@@ -665,7 +665,7 @@ class Tenant(Base):
     plan = Column(Text, nullable=False, default="free")
     status = Column(Text, nullable=False, default="active")
     limits = Column(JSONB, nullable=False, default=dict)
-    settings = Column(JSONB, nullable=False, default=dict)
+    settings = Column(JSONB, nullable=False, default=dict, server_default=text("'{}'"))
     support_access_until = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -826,6 +826,9 @@ class ApiKey(Base):
     name = Column(Text, nullable=False)
     kind = Column(String(4), nullable=False)  # 'pk' or 'sk'
     allowed_origins = Column(TextArray, nullable=False, default=list)
+    allowed_space_ids = Column(JSONB, nullable=False, default=list)
+    default_assistant_id = Column(Integer, ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True)
+    persona_config = Column(JSONB, nullable=False, default=dict)
     rate_limit_rpm = Column(Integer, nullable=False, default=60)
     expires_at = Column(DateTime, nullable=True)
     revoked_at = Column(DateTime, nullable=True)
@@ -1112,7 +1115,7 @@ def init_db():
         "018_product_features.sql", "019_platform_settings.sql", "020_shared_chats.sql",
         "021_phase_h0_traces.sql", "022_phase_h3_context_provenance.sql", "023_phase_h4_semantic_cache.sql",
         "024_phase_h7_infra_embeddings.sql", "025_phase_h8_online_loop.sql", "026_phase_v6_chunk_origin_flag.sql",
-        "027_assistants_chat_byo_llm_and_limits.sql",
+        "027_assistants_chat_byo_llm_and_limits.sql", "028_api_key_spaces_and_persona.sql",
     ):
         migration_path = Path(__file__).parent / "migrations" / fname
         if migration_path.exists():
